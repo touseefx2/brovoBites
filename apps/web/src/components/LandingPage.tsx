@@ -343,8 +343,8 @@ function DealCard({
         <MenuMediaImage
           src={src}
           alt={product.name}
-          // Widths match the swipe row on phones and the 2 / 3-column grid above that.
-          sizes="(max-width: 767px) 84vw, (max-width: 1099px) 50vw, 400px"
+          // Widths match the swipe row on phones and the 2 / 3 / 4-column grid above that.
+          sizes="(max-width: 767px) 84vw, (max-width: 1099px) 50vw, (max-width: 1199px) 33vw, 320px"
           quality={80}
           deferOffscreen
           shimmer
@@ -787,6 +787,11 @@ function MenuSkeleton({ label }: { label: string }) {
       </div>
     </div>
   );
+}
+
+/** Shortcut tiles are a quick jump: a trailing "(10 PM – 3 AM)" stays on the section title, not here. */
+function tileName(name: string): string {
+  return name.replace(/\s*\([^)]*\)\s*$/, "").trim() || name;
 }
 
 export function LandingPage() {
@@ -1422,7 +1427,7 @@ export function LandingPage() {
                           shimmer
                         />
                       </span>
-                      <span className="landing-tile-name">{category.name}</span>
+                      <span className="landing-tile-name">{tileName(category.name)}</span>
                       <span className="landing-tile-count">{countLabel(items)}</span>
                     </a>
                   </li>

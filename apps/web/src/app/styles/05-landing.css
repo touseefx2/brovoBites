@@ -1773,7 +1773,7 @@ html[dir="rtl"] .landing-part-title-text ~ .landing-part-title-line {
 
 .landing-item-media {
   position: relative;
-  aspect-ratio: 5 / 4;
+  aspect-ratio: 5 / 4; /* menu photos are 5:4 (admin upload is 800×640) — this shows them whole */
   overflow: hidden;
   border-radius: 0.85rem;
   /* Static placeholder: an animated background-position repaints every frame, and on
@@ -3202,5 +3202,20 @@ html[lang="ur"] .landing-section-copy {
 @media (min-width: 1100px) {
   .landing-deals {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+/* Desktop: 4 deals a row, like the item grid — big-brand menus show 1.5–2 rows per screen. */
+@media (min-width: 1200px) {
+  .landing-deals {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .landing .landing-deal-name {
+    font-size: 1.18rem;
+  }
+
+  .landing .landing-deal-price .landing-price-badge {
+    font-size: 1.2rem;
   }
 }
