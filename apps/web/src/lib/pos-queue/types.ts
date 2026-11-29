@@ -157,10 +157,10 @@ export function isQueueFailed(q: QueuedOrder): boolean {
   return q.status === "failed" || q.stockStatus === "failed";
 }
 
-export type MutationKind = "edit" | "cancel" | "refund" | "delete" | "payment" | "restore";
+export type MutationKind = "edit" | "cancel" | "refund" | "delete" | "payment" | "restore" | "unrefund";
 
 /** Why sync dropped a change (OrderConflictError reason on the cloud). */
-export type MutationDropReason = "deleted" | "cancelled" | "refunded" | "paid" | "unpaid" | "restored";
+export type MutationDropReason = "deleted" | "cancelled" | "refunded" | "paid" | "unpaid" | "restored" | "unrefunded";
 
 /** Offline edit / cancel / refund / delete / payment — synced after create queue. */
 export interface QueuedMutation {

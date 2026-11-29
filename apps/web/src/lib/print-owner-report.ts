@@ -146,6 +146,7 @@ const EVENT_ICON: Record<ReportEventKind, string> = {
   payment: PATH.banknote,
   cancel: PATH.xCircle,
   restore: PATH.undo,
+  refundUndo: PATH.undo,
   refund: PATH.undo,
   delete: PATH.trash,
   expenseAdd: PATH.receipt,

@@ -23,6 +23,8 @@ export type LogViewKind =
   | "orderPayment"
   /** A cancel undone: the order is a sale again (not an edit). */
   | "orderRestore"
+  /** The owner undid the refund(s): the money is back, a full sale again. */
+  | "orderRefundUndo"
   | "expenseAdd"
   | "expenseEdit"
   | "expenseDelete"
@@ -242,12 +244,19 @@ export function isRestoreLog(log: ActivityLog): boolean {
   return (log.change?.kind === "order" && !!log.change.restored) || /^Restored order/i.test(log.summary);
 }
 
+/** The owner undid an order's refund(s) (logged as an order "update" with `change.refundUndo`). */
+export function isRefundUndoLog(log: ActivityLog): boolean {
+  if (log.entityType !== "order" || log.action !== "update") return false;
+  return (log.change?.kind === "order" && !!log.change.refundUndo) || /^Refund undone/i.test(log.summary);
+}
+
 /**
  * An order refund (logged as an order "update"). Only order logs — an expense
  * whose text mentions "refund" is not one.
  */
 export function isRefundLog(log: ActivityLog): boolean {
   if (log.entityType !== "order" || log.action !== "update") return false;
+  if (isRefundUndoLog(log)) return false;
   return (log.change?.kind === "order" && !!log.change.refund) || /^refund/i.test(log.summary);
 }
 
@@ -292,6 +301,14 @@ export function buildLogView(log: ActivityLog): LogView {
         if (items) view.afterItemsText = items[1];
       }
       splitNotes(log.detail, view, /^(Cancel undone|Items:)/i);
+      return view;
+    }
+
+    if (isRefundUndoLog(log)) {
+      view.kind = "orderRefundUndo";
+      if (after) view.after = after;
+      view.amount = (change?.kind === "order" ? change.refundUndo?.amount : undefined) ?? firstAmount(log.summary);
+      splitNotes(log.detail, view, /^(Refund undone|Stock taken again)/i);
       return view;
     }
 

@@ -67,6 +67,8 @@ export async function listLocalActivityLogs(
                 ? `Refunded order ${num} · ${formatPkr(m.refundAmount ?? 0)} · by ${by}`
                 : m.kind === "restore"
                   ? `Restored order ${num} · ${formatPkr(m.orderAfter.total)} · by ${by}`
+                  : m.kind === "unrefund"
+                    ? `Refund undone for order ${num} · ${formatPkr(o.refundAmount ?? 0)} · by ${by}`
                   : pay
                   ? pay.summary
                   : `Changed order ${num} · by ${by}`;
@@ -82,10 +84,12 @@ export async function listLocalActivityLogs(
         ...(m.kind === "refund" && m.refundReason ? { detail: m.refundReason } : {}),
         ...(pay ? { detail: pay.detail } : {}),
         ...(m.kind === "restore" ? { detail: "Cancel undone" } : {}),
+        ...(m.kind === "unrefund" ? { detail: "Refund undone" } : {}),
         change: {
           kind: "order",
           before: orderLogSnapshot(o),
-          ...(m.kind === "edit" || m.kind === "restore" || pay ? { after: orderLogSnapshot(m.orderAfter) } : {}),
+          ...(m.kind === "edit" || m.kind === "restore" || m.kind === "unrefund" || pay ? { after: orderLogSnapshot(m.orderAfter) } : {}),
+          ...(m.kind === "unrefund" ? { refundUndo: { amount: o.refundAmount ?? 0 } } : {}),
           ...(m.kind === "restore" ? { restored: true } : {}),
           ...(pay ? { payment: pay.payment } : {}),
           ...(m.kind === "refund"

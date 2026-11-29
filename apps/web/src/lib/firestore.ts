@@ -983,7 +983,7 @@ export async function syncQueuedOrderToFirestore(params: {
  * the order payment pending (no money came in, so none can go back).
  */
 export class OrderConflictError extends Error {
-  constructor(public reason: "deleted" | "cancelled" | "refunded" | "paid" | "unpaid" | "restored") {
+  constructor(public reason: "deleted" | "cancelled" | "refunded" | "paid" | "unpaid" | "restored" | "unrefunded") {
     super(
       reason === "paid"
         ? "Order payment was already changed before this synced"
@@ -991,6 +991,8 @@ export class OrderConflictError extends Error {
           ? "Order payment is pending — it cannot be refunded"
           : reason === "restored"
             ? "Order was already restored (not cancelled) before this synced"
+            : reason === "unrefunded"
+              ? "The refund was already undone (or changed) before this synced"
             : `Order was ${reason} before this edit synced`,
     );
     this.name = "OrderConflictError";
@@ -1684,6 +1686,167 @@ export async function restoreOrder(params: {
 
   const fresh = await readDocAfterWrite(orderRef, asOrder);
   return { order: fresh ?? order, skippedDuplicate: meta.skippedDuplicate };
+}
+
+/**
+ * Undo the refund(s) of an order — OWNER ONLY (rules: staff paths keep every
+ * refund field unchanged). The refunded money is back: refundAmount → 0, an
+ * entry is appended to `refundUndos` (the drawer counts the cash coming back
+ * at its time; `refunds` keeps when it left). The order is a full sale again
+ * and can be edited. If the refund was full, its stock went back to the shelf:
+ * the sale takes it again, and the sale "life" moves on (restoredCount + 1) so
+ * a later cancel / full refund gives back under a new key (restockKey).
+ */
+export async function undoRefund(params: {
+  orderId: string;
+  user: AppUser;
+  /** POS offline queue — idempotency (appliedClientMutationIds) + fixed log id. */
+  clientMutationId?: string;
+  /** POS offline queue — when the undo was done (drawer / log / stock time). */
+  occurredAt?: string;
+  /**
+   * POS offline queue — the refund total the owner saw. A different live
+   * total (refunded again / undone elsewhere) makes this undo stale: dropped.
+   */
+  expectedRefund?: number;
+  /** POS offline queue — the copy it was made on (a retry takes its items). */
+  fallbackOrder?: Order;
+  /** POS offline queue — aborted when the sync gave up waiting. */
+  signal?: AbortSignal;
+}): Promise<{ order?: Order; skippedDuplicate: boolean }> {
+  const { orderId, user, clientMutationId } = params;
+  const db = getClientDb();
+  const orderRef = doc(db, "orders", orderId);
+  const at = params.occurredAt ?? shopNow().toISOString();
+  const actorName = user.displayName || user.email;
+
+  const meta = await runTransaction(db, async (tx) => {
+    params.signal?.throwIfAborted();
+    const snap = await tx.get(orderRef);
+    if (!snap.exists()) throw new OrderConflictError("deleted");
+    const data = snap.data();
+    const live = asOrder(snap.id, data);
+    const appliedIds = Array.isArray(data.appliedClientMutationIds)
+      ? (data.appliedClientMutationIds as string[])
+      : [];
+    if (clientMutationId && appliedIds.includes(clientMutationId)) {
+      // Landed already: finish the stock step / log with the undo it recorded.
+      const undos = live.refundUndos ?? [];
+      const mine = undos[undos.length - 1];
+      const base = params.fallbackOrder ?? live;
+      const lifeNow = Number(data.restoredCount ?? 0);
+      const wasFullDup = base ? isFullyRefunded(base) : false;
+      return {
+        order: live,
+        amount: mine?.amount ?? 0,
+        wasFull: wasFullDup,
+        items: base.items,
+        life: lifeNow,
+        // The life the full refund gave its stock back in (bumped by this undo).
+        prevLife: wasFullDup ? Math.max(0, lifeNow - 1) : lifeNow,
+        skippedDuplicate: true,
+        before: orderLogSnapshot(base),
+      };
+    }
+    if (live.status === "cancelled") {
+      if (clientMutationId) throw new OrderConflictError("cancelled");
+      throw new Error("Cancelled order — restore it first");
+    }
+    const refunded = money(live.refundAmount ?? 0);
+    if (!(refunded > 0)) {
+      if (clientMutationId) throw new OrderConflictError("unrefunded");
+      throw new Error("This order has no refund");
+    }
+    if (clientMutationId && params.expectedRefund !== undefined && money(params.expectedRefund) !== refunded) {
+      throw new OrderConflictError("unrefunded");
+    }
+    const wasFull = isFullyRefunded(live);
+    const life = Number(data.restoredCount ?? 0) + (wasFull ? 1 : 0);
+    const refundUndos = [...(Array.isArray(data.refundUndos) ? data.refundUndos : []), { amount: refunded, at }];
+    tx.set(
+      orderRef,
+      {
+        refundAmount: 0,
+        refundUndos,
+        ...(wasFull ? { restoredCount: life } : {}),
+        // Never back in time (the drawer finds the order by updatedAt).
+        updatedAt: typeof data.updatedAt === "string" && data.updatedAt > at ? data.updatedAt : at,
+        updatedBy: user.uid,
+        updatedByName: actorName,
+        updatedAtServer: params.occurredAt ? deleteField() : serverTimestamp(),
+        ...uploadStamp(user.uid),
+        ...(clientMutationId
+          ? { lastClientMutationId: clientMutationId, appliedClientMutationIds: [...appliedIds, clientMutationId].slice(-40) }
+          : {}),
+      },
+      { merge: true },
+    );
+    const after: Order = { ...live, refundAmount: 0, refundUndos, restoredCount: life || undefined };
+    return {
+      order: after,
+      amount: refunded,
+      wasFull,
+      items: live.items,
+      life,
+      prevLife: Number(data.restoredCount ?? 0),
+      skippedDuplicate: false,
+      before: orderLogSnapshot(live),
+    };
+  });
+
+  // A full refund put the stock back: the sale takes it again. First make sure
+  // that give-back happened (the refund's own stock step may have failed and
+  // be waiting for a retry on another PC, which would then see refundAmount 0
+  // and skip it): same fixed key, so a give-back that exists is "already".
+  params.signal?.throwIfAborted();
+  if (meta.wasFull) {
+    await restoreStockForOrder({
+      branchId: meta.order.branchId,
+      items: meta.items,
+      user,
+      notes: `Refund #${meta.order.orderNumber}`,
+      idempotencyKey: restockKey(orderId, meta.prevLife),
+      occurredAt: at,
+      saleAt: meta.order.createdAt,
+    });
+    params.signal?.throwIfAborted();
+    await deductStockForOrder({
+      branchId: meta.order.branchId,
+      items: meta.items,
+      user,
+      idempotencyKey: clientMutationId
+        ? `unrefund_${orderId}_${clientMutationId}`
+        : `unrefund_${orderId}_r${meta.life}`,
+      occurredAt: at,
+      saleAt: meta.order.createdAt,
+      signal: params.signal,
+    });
+  }
+
+  params.signal?.throwIfAborted();
+  try {
+    await writeActivityLog({
+      branchId: meta.order.branchId,
+      entityType: "order",
+      entityId: orderId,
+      action: "update",
+      summary: `Refund undone for order #${meta.order.orderNumber} · ${formatPkr(meta.amount)} · by ${actorName}`,
+      detail: meta.wasFull ? "Refund undone · Stock taken again" : "Refund undone",
+      change: {
+        kind: "order",
+        before: meta.before,
+        after: orderLogSnapshot({ ...meta.order, refundAmount: 0 }),
+        refundUndo: { amount: meta.amount },
+      },
+      user,
+      ...queuedLogFields(clientMutationId, params.occurredAt),
+    });
+  } catch {
+    // ignore audit failure
+  }
+
+  const fresh = await readDocAfterWrite(orderRef, asOrder);
+  return { order: fresh ?? meta.order, skippedDuplicate: meta.skippedDuplicate };
 }
 
 export async function deleteOrder(

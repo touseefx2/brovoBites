@@ -17,6 +17,7 @@ export function visibleDropReason(m: QueuedMutation): SyncIssueReason | null {
   if (m.kind === "refund" && m.droppedReason === "unpaid") return "refundUnpaid";
   // The cashier thinks the sale is back (or gone): the drawer may not match.
   if (m.kind === "restore") return "restoreDropped";
+  if (m.kind === "unrefund") return "unrefundDropped";
   if (m.kind === "cancel" && m.droppedReason === "restored") return "cancelRestored";
   return null;
 }
@@ -60,13 +61,15 @@ export type SyncIssueReason =
   /** Restore NOT saved: the order was cancelled / restored again elsewhere first (i18n: restoreDropped). */
   | "restoreDropped"
   /** Cancel NOT saved: the order was restored on another device meanwhile (i18n: cancelRestoredDropped). */
-  | "cancelRestored";
+  | "cancelRestored"
+  /** Refund undo NOT saved: the order's refund changed / was undone elsewhere first (i18n: unrefundDropped). */
+  | "unrefundDropped";
 
 export type SyncIssue = {
   id: string;
   kind: "sale" | "change" | "expense";
   /** Mutation / expense action. */
-  action?: "edit" | "cancel" | "delete" | "refund" | "payment" | "restore" | "create" | "update";
+  action?: "edit" | "cancel" | "delete" | "refund" | "payment" | "restore" | "unrefund" | "create" | "update";
   /** action "payment": mark paid, or set back to payment pending. */
   paymentTo?: "paid" | "pending";
   /** Dropped by the cloud (never applied) — state is "failed" (needs attention). */
@@ -147,7 +150,7 @@ export async function listSyncIssues(
       else reason = online ? failReason(m.lastErrorCode) : "offline";
       failedOrders.add(m.orderId);
     } else if (
-      (m.kind === "delete" || (m.kind === "payment" && m.paymentTo === "pending")) &&
+      (m.kind === "delete" || m.kind === "unrefund" || (m.kind === "payment" && m.paymentTo === "pending")) &&
       !isOwner
     ) {
       reason = "ownerOnly";

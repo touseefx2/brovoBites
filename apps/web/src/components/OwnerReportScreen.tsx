@@ -2138,7 +2138,7 @@ const FILTERS: { id: FilterId; key: MessageKey; kinds: ReportEventKind[] }[] = [
   { id: "edits", key: "orFilterEdits", kinds: ["edit"] },
   { id: "payments", key: "orFilterPayments", kinds: ["payment"] },
   { id: "cancels", key: "orFilterCancels", kinds: ["cancel", "restore"] },
-  { id: "refunds", key: "orFilterRefunds", kinds: ["refund"] },
+  { id: "refunds", key: "orFilterRefunds", kinds: ["refund", "refundUndo"] },
   { id: "deletes", key: "orFilterDeletes", kinds: ["delete"] },
   { id: "expenses", key: "orFilterExpenses", kinds: ["expenseAdd", "expenseEdit", "expenseDelete"] },
 ];
@@ -2169,6 +2169,7 @@ const EVENT_ICON: Record<ReportEventKind, string> = {
   payment: PATH.banknote,
   cancel: PATH.xCircle,
   restore: PATH.undo,
+  refundUndo: PATH.undo,
   refund: PATH.undo,
   delete: PATH.trash,
   expenseAdd: PATH.receipt,

@@ -600,6 +600,11 @@ export default function CashDrawerPage() {
                   {t("totalRefunds")}: <span className="font-semibold text-orange-600" dir="ltr">{formatPkr(todayStats.cashRefunds)}</span>
                 </div>
               )}
+              {todayStats.refundsUndone > 0 && (
+                <div className="border-t border-[var(--border)] px-4 py-2 text-xs text-[var(--muted)]" data-testid="drawer-refunds-undone">
+                  {t("refundsUndone")}: <span className="font-semibold text-green-700" dir="ltr">+{formatPkr(todayStats.refundsUndone)}</span>
+                </div>
+              )}
               {todayStats.collected > 0 && (
                 <div className="border-t border-[var(--border)] px-4 py-2 text-xs text-[var(--muted)]" data-testid="drawer-collected">
                   {t("oldBillsCollected")} ({todayStats.collectedOrders}):{" "}

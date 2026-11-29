@@ -338,3 +338,57 @@ describe("drawerCash — restore (cancel undone)", () => {
     expect(inDrawer(W2, [o])).toBe(0);
   });
 });
+
+describe("drawerCash — refund undone by the owner", () => {
+  const MID = Date.parse("2026-11-25T14:00:00.000Z");
+  const W1: DrawerWindow = { fromMs: FROM, toMs: MID - 1, reopened: false };
+  const W2: DrawerWindow = { fromMs: MID, toMs: TO, reopened: true };
+  const at = (hhmm: string) => `2026-11-25T${hhmm}:00.000Z`;
+  const inDrawer = (win: DrawerWindow, orders: Order[]) =>
+    drawerCash({ dateKey: DAY, window: win, dayStartMs: FROM, ownerUids: new Set([OWNER]), orders, expenses: [], openingBalance: 0 }).expected;
+
+  it("refund in one drawer, undone in the next: the money left then and came back later", () => {
+    const o = order({
+      createdAt: at("12:00"),
+      refundAmount: 0, // undone
+      refunds: [{ amount: 300, at: at("12:30") }],
+      refundUndos: [{ amount: 300, at: at("15:00") }],
+    });
+    expect(inDrawer(W1, [o])).toBe(700);
+    expect(inDrawer(W2, [o])).toBe(300);
+    expect(run([o]).expected).toBe(1000);
+    // Shown as two lines, both in Expected: refunds out, refunds undone back.
+    const whole = run([o]);
+    expect(whole.cashRefunds).toBe(300);
+    expect(whole.refundsUndone).toBe(300);
+  });
+
+  it("refund and undo in the same drawer net to nothing", () => {
+    const o = order({ refundAmount: 0, refunds: [{ amount: 1000, at: at("12:30") }], refundUndos: [{ amount: 1000, at: at("12:40") }] });
+    expect(inDrawer(W1, [o])).toBe(1000);
+  });
+
+  it("undone, then refunded again: both refunds and the undo each at their own time", () => {
+    const o = order({
+      createdAt: at("12:00"),
+      refundAmount: 200,
+      refunds: [{ amount: 300, at: at("12:30") }, { amount: 200, at: at("15:30") }],
+      refundUndos: [{ amount: 300, at: at("15:00") }],
+    });
+    expect(inDrawer(W1, [o])).toBe(700);
+    expect(inDrawer(W2, [o])).toBe(100); // +300 back, −200 out
+  });
+
+  it("an undone refund then a cancel: the cancel hands back the whole bill", () => {
+    const o = order({
+      status: "cancelled",
+      createdAt: at("12:00"),
+      refundAmount: 0,
+      refunds: [{ amount: 300, at: at("12:30") }],
+      refundUndos: [{ amount: 300, at: at("12:40") }],
+      cancelledAt: at("12:50"),
+      updatedAt: at("12:50"),
+    });
+    expect(inDrawer(W1, [o])).toBe(0);
+  });
+});

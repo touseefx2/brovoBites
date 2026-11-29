@@ -11,6 +11,7 @@ import {
   canMarkOrderPaid,
   canMarkOrderUnpaid,
   canRestoreOrder,
+  canUndoRefund,
   isPaymentMethod,
   money,
   orderRefundableAmount,
@@ -245,6 +246,39 @@ export async function enqueueOrderRestore(params: {
     orderAfter,
     user: params.user,
     ...(restoresCancelId ? { restoresCancelId } : {}),
+    occurredAt: now,
+  });
+  return orderAfter;
+}
+
+/**
+ * Queue an undo of the order's refund(s) — OWNER ONLY. The refunded money is
+ * back (refundAmount → 0); a full refund's stock is taken again. The order can
+ * then be edited. Returns orderAfter for UI. Caller should kickSync().
+ */
+export async function enqueueOrderUnrefund(params: { order: Order; user: AppUser }): Promise<Order> {
+  // The time decides which drawer gets the money back.
+  assertPcClockUsable();
+  const order = await latestQueuedOrder(params.order);
+  if (!canUndoRefund(params.user, order)) throw new Error("Only the owner can undo a refund.");
+  const now = shopNow().toISOString();
+  const amount = money(order.refundAmount ?? 0);
+  const full = orderRefundableAmount(order) <= 0;
+  const orderAfter: Order = {
+    ...order,
+    refundAmount: 0,
+    refundUndos: [...(order.refundUndos ?? []), { amount, at: now }],
+    ...(full ? { restoredCount: (order.restoredCount ?? 0) + 1 } : {}),
+    updatedAt: now,
+    updatedBy: params.user.uid,
+    updatedByName: params.user.displayName || params.user.email,
+  };
+  await enqueueMutation({
+    kind: "unrefund",
+    orderId: order.id,
+    orderBefore: order,
+    orderAfter,
+    user: params.user,
     occurredAt: now,
   });
   return orderAfter;

@@ -17,7 +17,7 @@ import { LoadError, PageSpinner } from "@/components/Loading";
 import { ActivityLogList } from "@/components/ActivityLogPanel";
 import { useRetryOnReconnect } from "@/lib/use-retry-on-reconnect";
 import { listLocalActivityLogs, subscribeQueue } from "@/lib/pos-queue";
-import { isPaymentLog, isRefundLog, isRestoreLog } from "@/lib/activity-change";
+import { isPaymentLog, isRefundLog, isRefundUndoLog, isRestoreLog } from "@/lib/activity-change";
 import { mergeActivityLogs } from "@/lib/activity-merge";
 import {
   fetchBranches,
@@ -252,7 +252,8 @@ function ActivityPageInner() {
 
       // Payments (received / set back to pending) are their own kind, not edits.
       if (actionFilter === "refund") {
-        if (!isRefundLog(log)) return false;
+        // Refunds and their undos.
+        if (!isRefundLog(log) && !isRefundUndoLog(log)) return false;
       } else if (actionFilter === "payment") {
         if (!isPaymentLog(log)) return false;
       } else if (actionFilter === "cancel") {
@@ -260,7 +261,7 @@ function ActivityPageInner() {
         if (log.action !== "cancel" && !isRestoreLog(log)) return false;
       } else if (actionFilter !== "all") {
         if (log.action !== actionFilter) return false;
-        if (actionFilter === "update" && (isRefundLog(log) || isPaymentLog(log) || isRestoreLog(log))) return false;
+        if (actionFilter === "update" && (isRefundLog(log) || isPaymentLog(log) || isRestoreLog(log) || isRefundUndoLog(log))) return false;
       }
 
       if (q) {

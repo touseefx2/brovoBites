@@ -23,6 +23,7 @@ import {
   canMarkOrderUnpaid,
   canRefundOrder,
   canRestoreOrder,
+  canUndoRefund,
   CUSTOM_DEAL_ID,
   dealParts,
   DEFAULT_SETTINGS,
@@ -54,6 +55,7 @@ import {
   enqueueOrderPayment,
   enqueueOrderRefund,
   enqueueOrderRestore,
+  enqueueOrderUnrefund,
   kickSync,
 } from "@/lib/pos-queue";
 import { buildReceiptHtml, printReceipt, receiptLabels, type ReceiptCopy } from "@/lib/print-receipt";
@@ -140,11 +142,13 @@ export function OrderDetailSheet({
   onDeleted: (orderId: string) => void;
 }) {
   const { t, locale, dir } = useLocale();
-  // A restore keeps the sheet open on the restored order (to edit it right
-  // away) until the parent hands in a copy that is no longer cancelled.
+  // A restore / refund undo keeps the sheet open on the result (to edit it
+  // right away) until the parent hands in a copy that is at least as new.
   const [restoredOrder, setRestoredOrder] = useState<Order | null>(null);
   const order =
-    restoredOrder && restoredOrder.id === orderProp.id && orderProp.status === "cancelled"
+    restoredOrder &&
+    restoredOrder.id === orderProp.id &&
+    (orderProp.updatedAt ?? "") < (restoredOrder.updatedAt ?? "")
       ? restoredOrder
       : orderProp;
   const [draft, setDraft] = useState<OrderItem[]>(() => cloneItems(order.items));
@@ -178,6 +182,7 @@ export function OrderDetailSheet({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [confirmRestore, setConfirmRestore] = useState(false);
+  const [confirmUnrefund, setConfirmUnrefund] = useState(false);
   const [confirmSave, setConfirmSave] = useState(false);
   const [confirmRefund, setConfirmRefund] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -361,6 +366,8 @@ export function OrderDetailSheet({
     !(user.role !== "owner" && pcClockBlocksSales()) &&
     canRestoreOrder(user, order, shopNow().getTime(), dayHours);
   const allowRestore = isCancelled && mayRestoreNow();
+  // Owner only: take a refund back (the order is a full sale again, editable).
+  const allowUnrefund = canUndoRefund(user, order);
   const allowDelete = canDeleteOrder(user);
   const mayRefundNow = () =>
     !staffWaitsForHours &&
@@ -682,6 +689,28 @@ export function OrderDetailSheet({
     } catch (e) {
       setError(e instanceof PcClockWrongError ? t("pcClockBlocked") : mapFirebaseError(e, locale));
       setConfirmRestore(false);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onUnrefund() {
+    setBusy(true);
+    setError(null);
+    try {
+      const after = await enqueueOrderUnrefund({ order, user });
+      setConfirmUnrefund(false);
+      setRestoredOrder(after);
+      onSaved(after);
+      void kickSync();
+      showSuccess(
+        t("refundUndoneSuccessTitle"),
+        t("refundUndoneSuccessBody").replace("{n}", formatOrderNumber(after.orderNumber)),
+        true,
+      );
+    } catch (e) {
+      setError(e instanceof PcClockWrongError ? t("pcClockBlocked") : mapFirebaseError(e, locale));
+      setConfirmUnrefund(false);
     } finally {
       setBusy(false);
     }
@@ -1659,7 +1688,32 @@ export function OrderDetailSheet({
               </div>
             ) : null}
 
-            {!refundFormOpen && !isCancelled && !allowEdit && !staffWaitsForHours ? (
+            {!refundFormOpen && allowUnrefund ? (
+              <div
+                className="mt-2 flex flex-col gap-2 rounded-xl border border-amber-200 bg-amber-50/80 p-3 sm:flex-row sm:items-center sm:justify-between dark:border-amber-400/30 dark:bg-amber-950/40"
+                data-testid="order-refunded-panel"
+              >
+                <p className="text-xs font-medium leading-snug text-amber-900 dark:text-amber-100">
+                  {t("refundedOrderHint").replace("{amount}", formatPkr(refundedSoFar))}
+                </p>
+                <button
+                  type="button"
+                  className="inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-amber-600 px-4 text-sm font-bold text-white shadow-sm transition hover:bg-amber-700 disabled:opacity-50 pointer-coarse:min-h-11"
+                  disabled={busy}
+                  onClick={() => {
+                    setError(null);
+                    setConfirmUnrefund(true);
+                  }}
+                  data-testid="order-undo-refund"
+                >
+                  <svg className="size-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                    <path d="M3 12a9 9 0 1 0 3-6.7" />
+                    <path d="M3 4v5h5" />
+                  </svg>
+                  {t("undoRefund")}
+                </button>
+              </div>
+            ) : !refundFormOpen && !isCancelled && !allowEdit && !staffWaitsForHours ? (
               <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-center text-xs font-medium text-amber-800">
                 {hasRefund
                   ? t("orderRefundedNoEdit")
@@ -1872,6 +1926,26 @@ export function OrderDetailSheet({
           ) : null}
         </div>
       </div>
+
+      <ConfirmDialog
+        open={confirmUnrefund}
+        title={t("undoRefundTitle")}
+        message={[
+          t("confirmUndoRefund"),
+          order.paymentMethod === "cash" ? t("undoRefundCashNote").replace("{amount}", formatPkr(refundedSoFar)) : "",
+          refundableAmount <= 0 ? t("undoRefundStockNote") : "",
+        ]
+          .filter(Boolean)
+          .join(" ")}
+        confirmLabel={t("undoRefund")}
+        cancelLabel={t("no")}
+        busy={busy}
+        focusConfirm
+        onCancel={() => {
+          if (!busy) setConfirmUnrefund(false);
+        }}
+        onConfirm={() => void onUnrefund()}
+      />
 
       <ConfirmDialog
         open={confirmRestore}

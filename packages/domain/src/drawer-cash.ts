@@ -48,7 +48,9 @@ export function drawerWindow(
  * refund has taken over refundedAt.
  */
 export function refundsInWindow(o: Order, inWindow: (iso: string | undefined) => boolean): number {
-  const refunded = o.refundAmount ?? 0;
+  // Every refund ever given: what is refunded now + what was undone since.
+  const undone = (o.refundUndos ?? []).reduce((s, u) => s + (u.amount || 0), 0);
+  const refunded = money((o.refundAmount ?? 0) + undone);
   let logged = 0;
   let sum = 0;
   for (const r of o.refunds ?? []) {
@@ -61,7 +63,14 @@ export function refundsInWindow(o: Order, inWindow: (iso: string | undefined) =>
   if (unlogged > 0 && inWindow(o.refunds?.length ? o.createdAt : (o.refundedAt ?? o.createdAt))) {
     sum += unlogged;
   }
-  return sum;
+  return money(sum);
+}
+
+/** Refund money that came back into the drawer inside the window (the owner undid a refund). */
+export function refundUndosInWindow(o: Order, inWindow: (iso: string | undefined) => boolean): number {
+  let sum = 0;
+  for (const u of o.refundUndos ?? []) if (inWindow(u.at)) sum += u.amount || 0;
+  return money(sum);
 }
 
 export interface DrawerCash {
@@ -71,6 +80,8 @@ export interface DrawerCash {
   collected: number;
   collectedOrders: number;
   cashRefunds: number;
+  /** Refunds the owner undid in the window: that cash is back in the drawer. */
+  refundsUndone: number;
   cashExpenses: number;
   /** Cash sales of the window still payment pending — not in the drawer. */
   unpaid: number;
@@ -170,7 +181,8 @@ export function drawerCash(params: {
     for (const r of o.restores) {
       const cancelMs = ms(r.cancelAt);
       if (o.paidAt && ms(o.paidAt) > cancelMs) continue;
-      const refundedBefore = refundsInWindow(o, (iso) => ms(iso) <= cancelMs);
+      const before = (iso: string | undefined) => ms(iso) <= cancelMs;
+      const refundedBefore = refundsInWindow(o, before) - refundUndosInWindow(o, before);
       const amount = Math.max(0, o.total - refundedBefore);
       if (inWindow(r.cancelAt)) restoredNet -= amount;
       if (inWindow(r.at)) restoredNet += amount;
@@ -179,6 +191,7 @@ export function drawerCash(params: {
   const cashSales = soldHere - cancelledHere + restoredNet;
 
   const cashRefunds = cashOrders.reduce((s, o) => s + refundsInWindow(o, inWindow), 0);
+  const refundsUndone = money(cashOrders.reduce((s, o) => s + refundUndosInWindow(o, inWindow), 0));
 
   const cashExpenses = params.expenses
     .filter(
@@ -191,12 +204,13 @@ export function drawerCash(params: {
   const unpaidList = cashOrders.filter((o) => isOrderUnpaid(o) && inWindow(o.createdAt));
   const unpaid = unpaidList.reduce((s, o) => s + Math.max(0, o.total - (o.refundAmount ?? 0)), 0);
 
-  const expected = money(params.openingBalance + cashSales + collected - cashExpenses - cashRefunds);
+  const expected = money(params.openingBalance + cashSales + collected - cashExpenses - cashRefunds + refundsUndone);
   return {
     cashSales,
     collected: money(collected),
     collectedOrders: collectedList.length,
     cashRefunds,
+    refundsUndone,
     cashExpenses,
     unpaid: money(unpaid),
     unpaidOrders: unpaidList.length,

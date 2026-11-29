@@ -16,6 +16,7 @@ export {
   type Order,
   type OrderRefund,
   type OrderRestoreEntry,
+  type OrderRefundUndo,
   type ShopSettings,
   type ReceiptPaper,
   type ReviewMessageLang,
@@ -70,6 +71,7 @@ export {
   drawerWindow,
   drawerCash,
   refundsInWindow,
+  refundUndosInWindow,
 } from "./drawer-cash";
 
 export {
@@ -136,6 +138,7 @@ export {
   canMarkOrderPaid,
   canMarkOrderUnpaid,
   canRestoreOrder,
+  canUndoRefund,
   restockKey,
   defaultLandingPath,
   formatOrderNumber,

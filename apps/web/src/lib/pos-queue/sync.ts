@@ -19,6 +19,7 @@ import {
   getCloudLastOrderNumber,
   refundOrder,
   restoreOrder,
+  undoRefund,
   setOrderPayment,
   deleteExpense,
   syncQueuedExpenseToFirestore,
@@ -573,7 +574,7 @@ async function doSync(
       // login instead of failing (or half-applying) it. Same for setting a
       // payment back to pending.
       if (
-        (m.kind === "delete" || (m.kind === "payment" && m.paymentTo === "pending")) &&
+        (m.kind === "delete" || m.kind === "unrefund" || (m.kind === "payment" && m.paymentTo === "pending")) &&
         user.role !== "owner"
       ) {
         blocked.add(m.orderId);
@@ -937,6 +938,16 @@ async function syncOneMutation(m: QueuedMutation, epoch: number): Promise<void> 
           clientMutationId: m.mutationId,
           // The tap time — the order's paidAt, never the sync time.
           occurredAt,
+          signal,
+        });
+      } else if (m.kind === "unrefund") {
+        await undoRefund({
+          orderId: m.orderId,
+          user,
+          clientMutationId: m.mutationId,
+          occurredAt,
+          expectedRefund: m.orderBefore?.refundAmount ?? undefined,
+          fallbackOrder: m.orderBefore,
           signal,
         });
       } else if (m.kind === "restore") {

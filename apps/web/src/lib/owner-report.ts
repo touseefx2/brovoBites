@@ -19,7 +19,7 @@ import {
   type BusinessDayHours,
   type ItemMadeRow,
 } from "@bravobites/domain";
-import { isRestoreLog, paymentFromLog } from "@/lib/activity-change";
+import { isRefundUndoLog, isRestoreLog, paymentFromLog } from "@/lib/activity-change";
 import { computeDayReport, paymentBucket, type DayReport } from "@/lib/day-report";
 
 /**
@@ -38,6 +38,8 @@ export type ReportEventKind =
   | "cancel"
   /** A cancel undone: the order is a sale again (not an edit). */
   | "restore"
+  /** The owner undid a refund: the money is back (not an edit, no flag). */
+  | "refundUndo"
   | "refund"
   | "delete"
   | "expenseAdd"
@@ -362,6 +364,9 @@ export function eventFromLog(log: ActivityLog, pending = false): ReportEvent | n
     const payment = paymentFromLog(log);
     if (payment) {
       return { ...base, kind: "payment", orderNumber, amount: payment.amount, paymentTo: payment.to, method: payment.method };
+    }
+    if (isRefundUndoLog(log)) {
+      return { ...base, kind: "refundUndo", orderNumber, amount: order?.refundUndo?.amount ?? firstAmount(log.summary) };
     }
     // A cancel undone is logged as an "update" but is not an edit either.
     if (isRestoreLog(log)) {

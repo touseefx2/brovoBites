@@ -13,6 +13,7 @@ export {
   enqueueOrderPayment,
   enqueueOrderRefund,
   enqueueOrderRestore,
+  enqueueOrderUnrefund,
   isOrderCreatePending,
 } from "./mutations";
 export {

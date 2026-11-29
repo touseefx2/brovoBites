@@ -113,6 +113,7 @@ service cloud.firestore {
           'restores',
           'restoreTake',
           'restoredCount',
+          'refundUndos',
           'refundAmount',
           'refundReason',
           'refundedAt',
@@ -312,7 +313,8 @@ service cloud.firestore {
         'refunds',
         'appliedClientMutationIds',
         'lastClientMutationId',
-        // Cancel / restore history: never on a new sale (the drawer trusts it).
+        // Cancel / restore / refund-undo history: never on a new sale (the drawer trusts it).
+        'refundUndos',
         'cancelledAt',
         'restores',
         'restoreTake',

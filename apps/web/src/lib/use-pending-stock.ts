@@ -108,6 +108,11 @@ export function usePendingStock(opts: { branchIds: string[]; inventory: Inventor
       const at = m.occurredAt ?? new Date(m.enqueuedAt).toISOString();
       const by = { uid: m.user.uid, name: m.user.displayName || m.user.email };
       const { orderBefore: before, orderAfter: after } = m;
+      // Refund undone: a full refund's stock is taken again.
+      if (m.kind === "unrefund") {
+        if (isFullyRefunded(before)) add(before, before.items, -1, at, m.mutationId, by);
+        continue;
+      }
       // Restored: the cancel gave the stock back, the sale takes it again.
       if (m.kind === "restore") {
         if (!isFullyRefunded(before)) add(before, before.items, -1, at, m.mutationId, by);

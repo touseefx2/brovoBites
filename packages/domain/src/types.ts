@@ -255,6 +255,18 @@ export interface Order {
    * same, whatever the order became since (edited, refunded).
    */
   restoreTake?: { id: string; items: OrderItem[]; take: boolean };
+  /**
+   * Refunds undone by the owner (append-only): each puts the whole refunded
+   * amount back (refundAmount → 0) — the refund money is in the drawer again
+   * at `at`. `refunds` keeps the original refunds (when the cash left).
+   */
+  refundUndos?: OrderRefundUndo[];
+}
+
+export interface OrderRefundUndo {
+  amount: number;
+  /** ISO shop time of the undo. */
+  at: string;
 }
 
 export interface OrderRestoreEntry {
@@ -451,6 +463,8 @@ export type ActivityChange =
       payment?: { to: "paid" | "pending"; method: PaymentMethod; amount: number };
       /** A cancel undone: the order is a sale again (before = cancelled bill, after = restored). */
       restored?: boolean;
+      /** The owner undid the order's refund(s): this much came back. */
+      refundUndo?: { amount: number };
     }
   | {
       kind: "expense";

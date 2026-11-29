@@ -1579,3 +1579,62 @@ describe("orders — restore a cancelled order (undo cancel)", () => {
     );
   });
 });
+
+describe("orders — owner undoes a refund", () => {
+  const refunded = (extra: Record<string, unknown> = {}) => ({
+    branchId: "main",
+    createdBy: "staff1",
+    orderNumber: 400,
+    status: "completed",
+    paymentMethod: "cash",
+    createdAt: "2026-10-04T10:00:00.000Z",
+    subtotal: 500,
+    total: 500,
+    items: [{ productId: "p", qty: 1 }],
+    refundAmount: 200,
+    refundCount: 1,
+    refunds: [{ amount: 200, at: "2026-10-04T10:30:00.000Z" }],
+    createdAtServer: Timestamp.now(),
+    ...extra,
+  });
+  // What undoRefund writes.
+  const undo = (by: string) => ({
+    refundAmount: 0,
+    refundUndos: [{ amount: 200, at: "2026-10-04T11:00:00.000Z" }],
+    updatedAt: "2026-10-04T11:00:00.000Z",
+    updatedBy: by,
+    updatedByName: "Someone",
+  });
+
+  beforeEach(async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "orders/rf-own"), refunded());
+    });
+  });
+
+  it("the owner undoes it; staff (even on their own order) can't", async () => {
+    await assertFails(updateDoc(doc(staffAuth(), "orders/rf-own"), undo("staff1")));
+    await assertFails(updateDoc(doc(staffAuth(), "orders/rf-own"), { refundUndos: [{ amount: 1, at: "x" }], updatedBy: "staff1" }));
+    await assertSucceeds(updateDoc(doc(ownerAuth(), "orders/rf-own"), undo("owner1")));
+  });
+
+  it("after the undo, staff can refund again (the log keeps the old entry) and a new sale never carries undos", async () => {
+    await assertSucceeds(updateDoc(doc(ownerAuth(), "orders/rf-own"), undo("owner1")));
+    await assertSucceeds(
+      updateDoc(doc(staffAuth(), "orders/rf-own"), {
+        refundAmount: 100,
+        refundReason: "Again",
+        refundedAt: "2026-10-04T12:00:00.000Z",
+        refundedBy: "staff1",
+        refundedByName: "Staff",
+        refundCount: 2,
+        refunds: [{ amount: 200, at: "2026-10-04T10:30:00.000Z" }, { amount: 100, at: "2026-10-04T12:00:00.000Z" }],
+      }),
+    );
+    const { refundAmount: _a, refundCount: _c, refunds: _r, ...sale } = refunded({ orderNumber: 401 });
+    void _a; void _c; void _r;
+    const fresh = { ...sale, createdAtServer: serverTimestamp() };
+    await assertFails(setDoc(doc(staffAuth(), "orders/new-undo"), { ...fresh, refundUndos: [{ amount: 1, at: "x" }] }));
+    await assertSucceeds(setDoc(doc(staffAuth(), "orders/new-plain"), fresh));
+  });
+});

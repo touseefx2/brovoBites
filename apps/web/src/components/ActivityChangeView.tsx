@@ -424,12 +424,12 @@ export function ActivityChangeView({
     );
   }
 
-  if (view.kind === "orderRestore") {
+  if (view.kind === "orderRestore" || view.kind === "orderRefundUndo") {
     const bill = view.after ?? view.before;
     return (
       <div className="space-y-2" data-testid="log-view" data-kind={view.kind}>
         <p className="flex flex-wrap items-baseline gap-x-1.5 text-sm">
-          <span className="text-stone-500">{t("lgRestoredBill")}</span>
+          <span className="text-stone-500">{t(view.kind === "orderRestore" ? "lgRestoredBill" : "lgRefundUndone")}</span>
           {view.amount != null ? <Money value={view.amount} className="font-bold text-emerald-700" /> : null}
           {bill ? (
             <span className="text-xs text-stone-500">

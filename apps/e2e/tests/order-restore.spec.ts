@@ -222,3 +222,100 @@ test("edit order: delivery charges Auto (shop fee) | Manual — saved and kept w
   await expect(sheet.locator("footer")).toContainText(`Rs ${(380 + shopFee).toLocaleString("en-US")}`);
   await context.close();
 });
+
+test("owner undoes a full refund: money back, stock taken again, order editable, can refund again", async ({ browser }) => {
+  test.setTimeout(240_000);
+  const owner = await ownerToken();
+  const NAME = "Chicken Tikka Spring Roll"; // Rs 410
+  const [product] = await queryDocs("products", { name: NAME });
+  expect(product).toBeTruthy();
+  const PID = product!.id;
+  expect(await queryDocs("inventory", { branchId: "main", productId: PID })).toHaveLength(0);
+  const invPath = `inventory/${tag("inv-unrefund")}`;
+  const cleanup = [invPath];
+  const seeded = await commitAdmin([
+    updateWrite(
+      invPath,
+      {
+        branchId: "main",
+        productId: PID,
+        productName: NAME,
+        currentStock: 5,
+        lowStockThreshold: 1,
+        unit: "pcs",
+        lastUpdated: new Date().toISOString(),
+        createdBy: owner.uid,
+        createdByName: "E2E Owner",
+        createdAt: new Date(Date.now() - 60_000).toISOString(),
+      },
+      { serverTime: ["lastUpdatedServer"], exists: false },
+    ),
+  ]);
+  expect(seeded.status, seeded.body).toBe(200);
+  const stock = () => getDoc(invPath).then((d) => d?.data.currentStock);
+  try {
+    const { context, page } = await newSession(browser, "owner");
+    const pos = new Pos(page);
+    await pos.goto();
+    const customer = tag("unrefund");
+    const sale = await pos.sell(NAME, customer);
+    await pos.waitAllSynced(60_000);
+    await expect.poll(stock, { timeout: 30_000 }).toBe(4);
+
+    // Full refund → stock back.
+    let sheet = await pos.openOrder(customer);
+    await sheet.getByRole("button", { name: "Refund order" }).click();
+    await sheet.locator('input[type="number"]').fill("410");
+    await sheet.getByPlaceholder("e.g. wrong item, quality issue").fill("E2E full refund");
+    await sheet.getByRole("button", { name: "Confirm refund" }).click();
+    await confirmAlert(page, "Confirm this refund?");
+    await acknowledgeSuccess(page, "Refund processed");
+    await waitForOne("orders", { customerName: customer }, (d) => d.data.refundAmount === 410);
+    await expect.poll(stock, { timeout: 45_000 }).toBe(5);
+    await pos.waitAllSynced(60_000);
+
+    // Owner: undo the refund — the order is a full sale again and editable.
+    sheet = await pos.openOrder(customer);
+    await expect(sheet.getByTestId("order-refunded-panel")).toBeVisible();
+    await expect(sheet.getByRole("button", { name: "Save changes" })).toHaveCount(0);
+    await sheet.getByTestId("order-undo-refund").click();
+    await confirmAlert(page, "Undo this refund?", "Undo refund");
+    await acknowledgeSuccess(page, "Refund undone");
+    await expect(sheet).toBeVisible();
+    await expect(sheet.getByTestId("order-refunded-panel")).toHaveCount(0);
+    await expect(sheet.getByTestId("order-menu-picker")).toBeVisible();
+    await expect(sheet.getByRole("button", { name: "Save changes" })).toBeVisible();
+
+    const undone = await waitForOne("orders", { customerName: customer }, (d) => d.data.refundAmount === 0);
+    expect(undone.id).toBe(sale.id);
+    expect(undone.data.refundUndos).toEqual([expect.objectContaining({ amount: 410 })]);
+    expect(undone.data.restoredCount).toBe(1); // a full refund's give-back ended a "life"
+    await expect.poll(stock, { timeout: 45_000 }).toBe(4);
+    const takes = (await queryDocs("stockMovements", { productId: PID, movementType: "sale" })).filter((d) =>
+      d.id.startsWith(`unrefund_${sale.id}_`),
+    );
+    expect(takes).toHaveLength(1);
+    cleanup.push(`stockMovements/${takes[0]!.id}`, `stockMovements/${sale.id}__${PID}`, `stockMovements/restock_${sale.id}__${PID}`);
+    await expect
+      .poll(async () =>
+        (await queryDocs("activityLogs", { entityId: sale.id, action: "update" })).some((d) =>
+          String(d.data.summary).startsWith("Refund undone"),
+        ),
+      )
+      .toBe(true);
+    await pos.waitAllSynced(60_000);
+
+    // Refund again (partial): a fresh refund on the restored sale.
+    await sheet.getByRole("button", { name: "Refund order" }).click();
+    await sheet.locator('input[type="number"]').fill("100");
+    await sheet.getByPlaceholder("e.g. wrong item, quality issue").fill("E2E second refund");
+    await sheet.getByRole("button", { name: "Confirm refund" }).click();
+    await confirmAlert(page, "Confirm this refund?");
+    await acknowledgeSuccess(page, "Refund processed");
+    const again = await waitForOne("orders", { customerName: customer }, (d) => d.data.refundAmount === 100);
+    expect((again.data.refunds as unknown[]).length).toBe(2);
+    await context.close();
+  } finally {
+    await commitAdmin(cleanup.map((p) => deleteWrite(p)));
+  }
+});

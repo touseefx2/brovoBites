@@ -17,6 +17,7 @@ import type {
   OrderItem,
   OrderRefund,
   OrderRestoreEntry,
+  OrderRefundUndo,
   OrderType,
   PaymentMethod,
   Product,
@@ -194,6 +195,7 @@ export function asOrder(id: string, data: DocumentData): Order {
     ...(data.refundCount ? { refundCount: Number(data.refundCount) } : {}),
     ...(Number(data.restoredCount) > 0 ? { restoredCount: Number(data.restoredCount) } : {}),
     ...(Array.isArray(data.restores) ? { restores: asOrderRestores(data.restores) } : {}),
+    ...(Array.isArray(data.refundUndos) ? { refundUndos: asOrderRefundUndos(data.refundUndos) } : {}),
     ...(asRestoreTake(data.restoreTake) ? { restoreTake: asRestoreTake(data.restoreTake)! } : {}),
     ...(typeof data.cancelledAt === "string" && data.cancelledAt ? { cancelledAt: data.cancelledAt } : {}),
     ...(Array.isArray(data.refunds) ? { refunds: asOrderRefunds(data.refunds) } : {}),
@@ -234,6 +236,16 @@ export function asOrderRestores(raw: unknown[]): OrderRestoreEntry[] {
     const cancelAt = typeof e.cancelAt === "string" ? e.cancelAt : (firestoreTimeToIso(e.cancelAt) ?? "");
     const at = typeof e.at === "string" ? e.at : "";
     return cancelAt && at ? [{ cancelAt, at }] : [];
+  });
+}
+
+/** Refunds the owner undid (Order.refundUndos). */
+export function asOrderRefundUndos(raw: unknown[]): OrderRefundUndo[] {
+  return raw.flatMap((r) => {
+    const e = (r && typeof r === "object" ? r : {}) as Record<string, unknown>;
+    const amount = Number(e.amount) || 0;
+    const at = typeof e.at === "string" ? e.at : "";
+    return amount > 0 && at ? [{ amount, at }] : [];
   });
 }
 

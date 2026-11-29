@@ -138,6 +138,20 @@ export function canRestoreOrder(
 }
 
 /**
+ * Undo the refund(s) of an order: OWNER ONLY (the refund money is back in the
+ * drawer; the order is a full sale again and can be edited). Not on a
+ * cancelled order (restore it first) or one with nothing refunded.
+ */
+export function canUndoRefund(
+  user: AppUser,
+  order: { status: OrderStatus; refundAmount?: number | null },
+): boolean {
+  if (!user.isActive || user.role !== "owner") return false;
+  if (order.status === "cancelled") return false;
+  return (order.refundAmount ?? 0) > 0;
+}
+
+/**
  * Id prefix of the stock given back when an order stops being a sale (cancel,
  * delete, full refund). One give-back per sale "life": after a restore the
  * next one gets its own key, so it is not skipped as already done.
