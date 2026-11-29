@@ -18,6 +18,7 @@ import {
   deleteOrder,
   getCloudLastOrderNumber,
   refundOrder,
+  restoreOrder,
   setOrderPayment,
   deleteExpense,
   syncQueuedExpenseToFirestore,
@@ -920,6 +921,7 @@ async function syncOneMutation(m: QueuedMutation, epoch: number): Promise<void> 
           refundReason: m.refundReason ?? "",
           user,
           clientMutationId: m.mutationId,
+          restoredCount: m.orderBefore?.restoredCount,
           occurredAt,
           signal,
         });
@@ -935,6 +937,18 @@ async function syncOneMutation(m: QueuedMutation, epoch: number): Promise<void> 
           clientMutationId: m.mutationId,
           // The tap time — the order's paidAt, never the sync time.
           occurredAt,
+          signal,
+        });
+      } else if (m.kind === "restore") {
+        await restoreOrder({
+          orderId: m.orderId,
+          user,
+          clientMutationId: m.mutationId,
+          occurredAt,
+          // Only undo the cancel it was made on (never a newer one from elsewhere).
+          expectedRestoredCount: m.orderBefore?.restoredCount ?? 0,
+          cancelMutationId: m.restoresCancelId,
+          fallbackOrder: m.orderBefore,
           signal,
         });
       } else {

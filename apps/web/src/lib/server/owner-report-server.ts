@@ -193,6 +193,7 @@ export async function buildServerOwnerReport(
     fromKey: dateKey,
     toKey: dateKey,
     collectedOrders,
+    hours: businessDayHoursFromSettings(settings),
     ownerUids: new Set(ownerSnap.docs.map((d) => d.id)),
     catalog: {
       categories: catSnap.docs.map((d) => asCategory(d.id, d.data())),

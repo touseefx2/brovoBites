@@ -1726,3 +1726,190 @@ html[lang="ur"] .pos-dialog-title {
     min-height: 44px;
   }
 }
+
+/* ── Desktop POS: compact menu — more items on one screen ── */
+@media (min-width: 1024px) {
+  .pos-cat-btn,
+  html[dir="rtl"] .pos-cat-btn {
+    min-height: 48px;
+    gap: 0.5rem;
+    padding: 0.35rem 0.5rem;
+    border-radius: 12px;
+  }
+  .pos-cat-img,
+  .pos-cat-icon-all {
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+  }
+  .pos-cat-icon-all svg {
+    width: 18px;
+    height: 18px;
+  }
+  .pos-cat-label {
+    font-size: 0.8125rem;
+    line-height: 1.2;
+  }
+  .pos-cat-count {
+    font-size: 0.6875rem;
+  }
+  .pos-menu-search-bar .input.pos-menu-search {
+    min-height: 44px;
+  }
+  .pos-grid-head {
+    margin-bottom: 0.55rem;
+  }
+  .pos-grid-title {
+    font-size: 1.25rem;
+  }
+  .pos-product-grid {
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 0.7rem;
+  }
+  .pos-product-card {
+    border-radius: 14px;
+  }
+  .pos-product-media {
+    aspect-ratio: 16 / 11;
+  }
+  .pos-product-info {
+    gap: 0.25rem;
+    padding: 0.5rem 0.6rem 0.55rem;
+  }
+  .pos-product-name {
+    font-size: 0.8125rem;
+  }
+  .pos-product-deal {
+    font-size: 0.6875rem;
+    line-height: 1.3;
+  }
+  .pos-product-amount {
+    font-size: 1rem;
+  }
+  .pos-product-add {
+    width: 30px;
+    height: 30px;
+  }
+  .pos-product-add svg {
+    width: 16px;
+    height: 16px;
+  }
+}
+@media (min-width: 1700px) {
+  .pos-product-grid {
+    grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  }
+}
+
+/* ── Edit order: menu beside the bill (OrderMenuPicker) — compact cards ── */
+.order-menu-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.6rem;
+}
+@media (min-width: 640px) {
+  .order-menu-grid {
+    grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  }
+}
+@media (min-width: 1536px) {
+  .order-menu-grid {
+    grid-template-columns: repeat(auto-fill, minmax(146px, 1fr));
+  }
+}
+.order-menu-card {
+  border-radius: 14px;
+  box-shadow: 0 1px 2px rgba(42, 20, 14, 0.06);
+}
+@media (hover: hover) {
+  .order-menu-card:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 2px 4px rgba(42, 20, 14, 0.08), 0 8px 16px rgba(42, 20, 14, 0.08);
+  }
+}
+.order-menu-card .pos-product-media {
+  aspect-ratio: 16 / 11;
+}
+.order-menu-card .pos-product-info {
+  gap: 0.2rem;
+  padding: 0.45rem 0.55rem 0.5rem;
+}
+.order-menu-card .pos-product-name {
+  font-size: 0.8125rem;
+  line-height: 1.2;
+}
+.order-menu-card .pos-product-deal {
+  -webkit-line-clamp: 1;
+  line-clamp: 1;
+  font-size: 0.6875rem;
+}
+.order-menu-card .pos-product-amount {
+  font-size: 0.95rem;
+}
+.order-menu-card .pos-product-add {
+  width: 28px;
+  height: 28px;
+}
+.order-menu-card .pos-product-add svg {
+  width: 15px;
+  height: 15px;
+}
+/* Already on the order: a ring + "×2" badge on the photo (pops when it changes). */
+.pos-product-card.order-menu-card-on {
+  border-color: rgba(215, 54, 43, 0.55);
+  box-shadow: 0 0 0 2px rgba(215, 54, 43, 0.16), 0 4px 12px rgba(42, 20, 14, 0.06);
+}
+.order-menu-count {
+  position: absolute;
+  top: 0.4rem;
+  inset-inline-end: 0.4rem;
+  z-index: 1;
+  min-width: 1.75rem;
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
+  background: var(--bb-red-600);
+  color: #fff;
+  font-size: 0.75rem;
+  font-weight: 800;
+  text-align: center;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+  animation: order-count-pop 0.28s var(--bb-ease-out, ease-out);
+}
+@keyframes order-count-pop {
+  0% { transform: scale(0.6); }
+  60% { transform: scale(1.18); }
+  100% { transform: scale(1); }
+}
+.order-menu-chips {
+  scrollbar-width: none;
+}
+.order-menu-chips::-webkit-scrollbar {
+  display: none;
+}
+.pos-product-card:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+/* The bill line just added / changed from the menu. */
+.order-line-flash {
+  animation: order-line-flash 1.2s ease-out;
+}
+/* Same flash under another name: a second tap on the same line replays it. */
+.order-line-flash-b {
+  animation: order-line-flash-b 1.2s ease-out;
+}
+@keyframes order-line-flash-b {
+  0%, 30% { background: #fff1d6; }
+  100% { background: transparent; }
+}
+@keyframes order-line-flash {
+  0%, 30% { background: #fff1d6; }
+  100% { background: transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .order-menu-count,
+  .order-line-flash,
+  .order-line-flash-b {
+    animation: none;
+  }
+}

@@ -22,6 +22,7 @@ import {
   canMarkOrderPaid,
   canMarkOrderUnpaid,
   canRefundOrder,
+  canRestoreOrder,
   CUSTOM_DEAL_ID,
   dealParts,
   DEFAULT_SETTINGS,
@@ -41,6 +42,7 @@ import { useLocale } from "@/i18n/locale-context";
 import { PcClockWrongError, pcClockBlocksSales, shopNow } from "@/lib/shop-clock";
 import { mapFirebaseError } from "@/lib/errors";
 import {
+  fetchCategories,
   fetchProducts,
   orderItemsTotal,
   sanitizeOrderItems,
@@ -51,6 +53,7 @@ import {
   enqueueOrderEdit,
   enqueueOrderPayment,
   enqueueOrderRefund,
+  enqueueOrderRestore,
   kickSync,
 } from "@/lib/pos-queue";
 import { buildReceiptHtml, printReceipt, receiptLabels, type ReceiptCopy } from "@/lib/print-receipt";
@@ -60,6 +63,10 @@ import { reviewUrlOf } from "@/lib/review-request";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { DealEditorSheet, type DealEditResult } from "@/components/DealEditorSheet";
 import { resolveProductImage } from "@/lib/menu-images";
+import { OrderMenuPicker } from "@/components/OrderMenuPicker";
+
+/** Same breakpoint as Tailwind's lg: the menu sits beside the bill. */
+const WIDE_QUERY = "(min-width: 1024px)";
 
 function cloneItems(items: OrderItem[]): OrderItem[] {
   return items.map((i) => ({ ...i }));
@@ -84,6 +91,13 @@ function norm(s: string | undefined): string {
   return (s || "").trim();
 }
 
+/** Delivery charges controls for a saved order: its own fee is kept (Manual) unless it is the shop's fee (Auto). */
+function dlvDraftFromOrder(order: Order, shopFee: number): { manual: boolean; amount: number } {
+  if ((order.orderType ?? "dine-in") !== "delivery") return { manual: false, amount: 0 };
+  const saved = money(order.deliveryCharges ?? 0);
+  return saved === shopFee ? { manual: false, amount: 0 } : { manual: true, amount: saved };
+}
+
 /** Restore editable discount controls from a saved order (incl. legacy amount-only). */
 function discountDraftFromOrder(order: Order): {
   type: DiscountType;
@@ -99,7 +113,7 @@ function discountDraftFromOrder(order: Order): {
 }
 
 export function OrderDetailSheet({
-  order,
+  order: orderProp,
   user,
   settings,
   branchName,
@@ -126,6 +140,13 @@ export function OrderDetailSheet({
   onDeleted: (orderId: string) => void;
 }) {
   const { t, locale, dir } = useLocale();
+  // A restore keeps the sheet open on the restored order (to edit it right
+  // away) until the parent hands in a copy that is no longer cancelled.
+  const [restoredOrder, setRestoredOrder] = useState<Order | null>(null);
+  const order =
+    restoredOrder && restoredOrder.id === orderProp.id && orderProp.status === "cancelled"
+      ? restoredOrder
+      : orderProp;
   const [draft, setDraft] = useState<OrderItem[]>(() => cloneItems(order.items));
   const [draftOrderType, setDraftOrderType] = useState<OrderType>(
     () => order.orderType ?? "dine-in",
@@ -156,13 +177,14 @@ export function OrderDetailSheet({
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
+  const [confirmRestore, setConfirmRestore] = useState(false);
   const [confirmSave, setConfirmSave] = useState(false);
   const [confirmRefund, setConfirmRefund] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [products, setProducts] = useState<Product[]>(() =>
     catalogProducts?.filter((p) => p.isActive) ?? [],
   );
-  const [pickerSearch, setPickerSearch] = useState("");
+  const [menuCategories, setMenuCategories] = useState<Category[]>(() => catalogCategories ?? []);
   const [productsLoading, setProductsLoading] = useState(false);
   const [refundFormOpen, setRefundFormOpen] = useState(false);
   const [refundAmt, setRefundAmt] = useState(0);
@@ -176,6 +198,8 @@ export function OrderDetailSheet({
   const [successNotice, setSuccessNotice] = useState<{
     title: string;
     message: string;
+    /** OK keeps the sheet open (restore: edit it next). */
+    stay?: boolean;
   } | null>(null);
   const [printPreviewOpen, setPrintPreviewOpen] = useState(false);
   const [printCopies, setPrintCopies] = useState<Set<ReceiptCopy>>(() => {
@@ -193,13 +217,14 @@ export function OrderDetailSheet({
   const resolvedBranch =
     (order.branchName || branchName || "").trim() || null;
 
-  function showSuccess(title: string, message: string) {
-    setSuccessNotice({ title, message });
+  function showSuccess(title: string, message: string, stay = false) {
+    setSuccessNotice({ title, message, stay });
   }
 
   function dismissSuccess() {
+    const stay = successNotice?.stay;
     setSuccessNotice(null);
-    onClose();
+    if (!stay) onClose();
   }
 
   useEffect(() => {
@@ -215,18 +240,28 @@ export function OrderDetailSheet({
     setDraftDiscountValue(d.value);
     setError(null);
     setPayMethod(isPaymentMethod(order.paymentMethod) ? order.paymentMethod : "cash");
+    const fee = money(settings?.deliveryCharges ?? 0);
+    const dlv = dlvDraftFromOrder(order, fee);
+    setDlvManual(dlv.manual);
+    setDlvAmount(dlv.amount);
+    setDlvAutoFee(fee);
+    // Settings arriving later must not reset a fee being typed: order only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [order]);
 
   const shopDeliveryFee = money(settings?.deliveryCharges ?? 0);
+  // Delivery charges, as at checkout: Auto = the shop's fee (Settings),
+  // Manual = typed. Opened on the fee the order was sold with: Manual when it
+  // differs from today's shop fee (a fee of 0 isn't stored — missing is 0).
+  const [dlvManual, setDlvManual] = useState(() => dlvDraftFromOrder(order, shopDeliveryFee).manual);
+  const [dlvAmount, setDlvAmount] = useState(() => dlvDraftFromOrder(order, shopDeliveryFee).amount);
+  // Auto's fee is locked when chosen (as checkout locks it): a Settings change
+  // arriving while the sheet is open never changes an untouched order.
+  const [dlvAutoFee, setDlvAutoFee] = useState(() => shopDeliveryFee);
   const draftDeliveryCharges = useMemo(() => {
     if (draftOrderType !== "delivery") return 0;
-    const prevType = order.orderType ?? "dine-in";
-    if (prevType === "delivery") {
-      // A fee of 0 isn't stored — missing means 0, never today's shop fee.
-      return money(order.deliveryCharges ?? 0);
-    }
-    return shopDeliveryFee;
-  }, [draftOrderType, order.orderType, order.deliveryCharges, shopDeliveryFee]);
+    return dlvManual ? money(dlvAmount) : dlvAutoFee;
+  }, [draftOrderType, dlvManual, dlvAmount, dlvAutoFee]);
 
   const itemsDirty = useMemo(
     () => !itemsEqual(sanitizeOrderItems(draft), sanitizeOrderItems(order.items)),
@@ -321,6 +356,11 @@ export function OrderDetailSheet({
       user.permissions,
     );
   const allowCancel = !isCancelled && mayCancelNow();
+  const mayRestoreNow = () =>
+    !staffWaitsForHours &&
+    !(user.role !== "owner" && pcClockBlocksSales()) &&
+    canRestoreOrder(user, order, shopNow().getTime(), dayHours);
+  const allowRestore = isCancelled && mayRestoreNow();
   const allowDelete = canDeleteOrder(user);
   const mayRefundNow = () =>
     !staffWaitsForHours &&
@@ -345,23 +385,29 @@ export function OrderDetailSheet({
     setProductsLoading(true);
     try {
       // Menu is shared across branches (SHARED_MENU_ID) — do not filter by order.branchId.
-      const all = await fetchProducts();
+      const [all, cats] = await Promise.all([
+        fetchProducts(),
+        catalogCategories?.length ? Promise.resolve(catalogCategories) : fetchCategories().catch(() => []),
+      ]);
       setProducts(all.filter((p) => p.isActive));
+      setMenuCategories(cats.filter((c) => c.isActive !== false));
     } catch {
       // silent — picker just shows empty
     } finally {
       setProductsLoading(false);
     }
-  }, [products.length, catalogProducts]);
+  }, [products.length, catalogProducts, catalogCategories]);
 
   useEffect(() => {
     if (!catalogProducts) return;
     setProducts(catalogProducts.filter((p) => p.isActive));
   }, [catalogProducts]);
+  useEffect(() => {
+    if (catalogCategories?.length) setMenuCategories(catalogCategories);
+  }, [catalogCategories]);
 
   function openPicker() {
     setPickerOpen(true);
-    setPickerSearch("");
     void loadProducts();
   }
 
@@ -374,6 +420,8 @@ export function OrderDetailSheet({
         (d.variationId ?? "") === (variationId ?? "") &&
         !d.changed,
     );
+    // Show the cashier which bill line it went to.
+    setFlash((f) => ({ index: existing >= 0 ? existing : draft.length, n: (f?.n ?? 0) + 1 }));
     if (existing >= 0) {
       setQty(existing, draft[existing].qty + 1);
     } else {
@@ -392,8 +440,18 @@ export function OrderDetailSheet({
         },
       ]);
     }
-    setPickerOpen(false);
   }
+
+  /** The bill line the last menu tap went to (highlight + scrolled into view). */
+  const [flash, setFlash] = useState<{ index: number; n: number } | null>(null);
+  useEffect(() => {
+    if (!flash) return;
+    const el = document.querySelector<HTMLElement>(`[data-testid="order-detail-sheet"] [data-line="${flash.index}"]`);
+    el?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    // Once played, forget it: a later remove / split shifts the indexes.
+    const timer = setTimeout(() => setFlash(null), 1300);
+    return () => clearTimeout(timer);
+  }, [flash]);
 
   /* ── Change a deal on a saved order (same editor as the POS cart) ── */
   const [dealEditIndex, setDealEditIndex] = useState<number | null>(null);
@@ -405,6 +463,24 @@ export function OrderDetailSheet({
     return productById.get(item.productId)?.type === "bundle";
   }
 
+  // Wide screens (lg) show the menu beside the bill while editing; smaller
+  // ones open it over the bill with "Add item".
+  const [isWide, setIsWide] = useState(
+    () => typeof window !== "undefined" && Boolean(window.matchMedia?.(WIDE_QUERY).matches),
+  );
+  useEffect(() => {
+    const mq = window.matchMedia?.(WIDE_QUERY);
+    if (!mq) return;
+    const on = () => setIsWide(mq.matches);
+    on();
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, []);
+  useEffect(() => {
+    if (allowEdit && isWide) void loadProducts();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allowEdit, isWide]);
+
   // Deal lines need the menu to show a Customize button (POS has it already; admin loads it once).
   useEffect(() => {
     if (!allowEdit) return;
@@ -413,6 +489,7 @@ export function OrderDetailSheet({
   }, [allowEdit]);
 
   function applyOrderDealEdit(result: DealEditResult) {
+    setFlash(null);
     const index = dealEditIndex;
     setDealEditIndex(null);
     if (index == null) return;
@@ -443,13 +520,16 @@ export function OrderDetailSheet({
     });
   }
 
-  const filteredProducts = useMemo(() => {
-    const q = pickerSearch.trim().toLowerCase();
-    if (!q) return products;
-    return products.filter((p) => p.name.toLowerCase().includes(q));
-  }, [products, pickerSearch]);
+  /** Units of each product on the draft (badge on the menu cards). */
+  const countByProduct = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const i of draft) m.set(i.productId, (m.get(i.productId) ?? 0) + i.qty);
+    return m;
+  }, [draft]);
 
   function setQty(index: number, qty: number) {
+    // A line removed: the flash index would point at the next one.
+    if (Math.floor(qty) <= 0) setFlash(null);
     setDraft((list) =>
       list
         .map((item, i) => {
@@ -466,6 +546,7 @@ export function OrderDetailSheet({
   }
 
   function removeLine(index: number) {
+    setFlash(null);
     setDraft((list) => list.filter((_, i) => i !== index));
   }
 
@@ -574,6 +655,33 @@ export function OrderDetailSheet({
     } catch (e) {
       setError(mapFirebaseError(e, locale));
       setConfirmCancel(false);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function onRestore() {
+    if (!mayRestoreNow()) {
+      setError(t("editWindowExpired"));
+      setConfirmRestore(false);
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const restored = await enqueueOrderRestore({ order, user, hours: dayHours });
+      setConfirmRestore(false);
+      setRestoredOrder(restored);
+      onSaved(restored);
+      void kickSync();
+      showSuccess(
+        t("orderRestoredSuccessTitle"),
+        t("orderRestoredSuccessBody").replace("{n}", formatOrderNumber(restored.orderNumber)),
+        true,
+      );
+    } catch (e) {
+      setError(e instanceof PcClockWrongError ? t("pcClockBlocked") : mapFirebaseError(e, locale));
+      setConfirmRestore(false);
     } finally {
       setBusy(false);
     }
@@ -767,7 +875,7 @@ export function OrderDetailSheet({
     "min-h-11 w-full rounded-xl border border-stone-200 bg-white px-3 text-sm text-stone-900 outline-none transition placeholder:text-stone-400 focus:border-[var(--gold)] focus:ring-2 focus:ring-[var(--gold)]/25 disabled:opacity-60 pointer-coarse:text-base sm:pointer-fine:min-h-9";
   const segWrap = "flex gap-1 rounded-xl bg-stone-100 p-0.5 ring-1 ring-stone-200/80";
   const segBtn = (on: boolean) =>
-    `min-h-8 flex-1 rounded-lg px-2 text-[13px] font-semibold transition disabled:opacity-50 pointer-coarse:min-h-11 ${
+    `min-h-8 flex-1 whitespace-nowrap rounded-lg px-2 text-[13px] font-semibold transition disabled:opacity-50 pointer-coarse:min-h-11 ${
       on
         ? "pos-seg-on"
         : "text-stone-600 hover:bg-white hover:text-stone-900"
@@ -793,17 +901,26 @@ export function OrderDetailSheet({
             if (!busy) onClose();
           }}
         />
-        <div className="relative z-10 flex max-h-[min(96dvh,52rem)] w-full max-w-2xl flex-col overflow-hidden rounded-t-[1.25rem] bg-[#fff4e8] shadow-[0_24px_80px_rgba(0,0,0,0.4)] sm:max-h-[min(92dvh,52rem)] sm:rounded-[1.25rem]">
+        <div
+          className={`relative z-10 flex max-h-[min(96dvh,52rem)] w-full max-w-2xl flex-col overflow-hidden rounded-t-[1.25rem] bg-[#fff4e8] shadow-[0_24px_80px_rgba(0,0,0,0.4)] sm:max-h-[min(92dvh,52rem)] sm:rounded-[1.25rem] ${
+            // Editing: a tall sheet; from lg the menu sits beside the bill (like the POS).
+            allowEdit
+              ? "h-[96dvh] sm:h-[min(92dvh,52rem)] lg:h-[min(94dvh,58rem)] lg:max-h-[min(94dvh,58rem)] lg:max-w-[min(96vw,86rem)]"
+              : ""
+          }`}
+          data-testid="order-detail-sheet"
+        >
           {/* Header — espresso rail: order #, status, who / when */}
-          <header className="modal-dark-head shrink-0 px-4 pb-3.5 pt-4 sm:px-6">
-            <div className="flex items-start justify-between gap-3">
+          {/* Compact: one meta line, so the bill gets the height. */}
+          <header className="modal-dark-head shrink-0 px-4 pb-2.5 pt-3 sm:px-5">
+            <div className="flex items-center justify-between gap-3">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                   <span className="text-xs font-bold uppercase tracking-[0.2em] text-[#f0b028]">
                     {t("order")}
                   </span>
                   <h3
-                    className="font-mono text-[1.6rem] font-bold leading-none tracking-tight text-[#fff4e8] sm:text-[1.75rem]"
+                    className="font-mono text-[1.35rem] font-bold leading-none tracking-tight text-[#fff4e8] sm:text-[1.5rem]"
                     dir="ltr"
                   >
                     #{formatOrderNumber(order.orderNumber)}
@@ -840,16 +957,15 @@ export function OrderDetailSheet({
                     </span>
                   ) : null}
                 </div>
-                <p className="mt-2 text-xs leading-snug text-[#e9d5c1]">
-                  <span dir="ltr">{formatOrderDateTime(order.createdAt)}</span>
+                <p className="mt-1 text-xs leading-snug text-[#cbb3a0]">
+                  <span dir="ltr" className="text-[#e9d5c1]">{formatOrderDateTime(order.createdAt)}</span>
                   {resolvedBranch ? (
                     <>
                       <span className="mx-1.5 text-[#8f7563]">·</span>
-                      {resolvedBranch}
+                      <span className="text-[#e9d5c1]">{resolvedBranch}</span>
                     </>
                   ) : null}
-                </p>
-                <p className="mt-1 text-xs leading-snug text-[#cbb3a0]">
+                  <span className="mx-1.5 text-[#8f7563]">·</span>
                   {t("orderByPrefix")}{" "}
                   <span className="font-semibold capitalize text-[#fff4e8]">
                     {order.createdByName || "—"}
@@ -867,7 +983,7 @@ export function OrderDetailSheet({
               </div>
               <button
                 type="button"
-                className="inline-flex size-10 shrink-0 items-center justify-center rounded-full pointer-coarse:size-11 border border-[rgba(240,176,40,0.28)] bg-white/10 text-[#fff4e8] transition hover:bg-[rgba(240,176,40,0.18)] hover:text-white disabled:opacity-50"
+                className="inline-flex size-9 shrink-0 items-center justify-center rounded-full pointer-coarse:size-11 border border-[rgba(240,176,40,0.28)] bg-white/10 text-[#fff4e8] transition hover:bg-[rgba(240,176,40,0.18)] hover:text-white disabled:opacity-50"
                 disabled={busy}
                 onClick={onClose}
                 aria-label={t("close")}
@@ -879,7 +995,26 @@ export function OrderDetailSheet({
             </div>
           </header>
 
-          {/* Body — one scroll region: details → items → picker */}
+          <div className="flex min-h-0 flex-1">
+          {/* Wide screens: the menu beside the bill — tap to add, like the POS. */}
+          {allowEdit && isWide ? (
+            <aside className="flex min-h-0 min-w-0 flex-1 flex-col border-e border-stone-200" aria-label={t("menu")}>
+              <OrderMenuPicker
+                products={products}
+                categories={menuCategories}
+                loading={productsLoading}
+                countByProduct={countByProduct}
+                disabled={busy}
+                onAdd={addProduct}
+              />
+            </aside>
+          ) : null}
+          <div
+            className={`flex min-h-0 min-w-0 flex-1 flex-col ${
+              allowEdit && isWide ? "w-[26rem] flex-none xl:w-[29rem] 2xl:w-[32rem]" : ""
+            }`}
+          >
+          {/* Bill — one scroll region: payment → items → order details */}
           <div className="min-h-0 flex-auto space-y-3 overflow-y-auto overscroll-contain px-3 py-3 sm:px-5">
             {error ? <div className="toast-error">{error}</div> : null}
 
@@ -996,10 +1131,184 @@ export function OrderDetailSheet({
               </section>
             ) : null}
 
+            {!allowEdit ? (
+              <section className="flex flex-wrap gap-1.5 rounded-2xl border border-stone-200/80 bg-white p-3 shadow-[0_1px_3px_rgba(42,20,14,0.05)]">
+                <span className="pos-seg-on rounded-lg px-2.5 py-1 text-xs font-bold">
+                  {draftOrderType === "takeaway"
+                    ? t("takeaway")
+                    : draftOrderType === "delivery"
+                      ? t("delivery")
+                      : t("dineIn")}
+                </span>
+                <span className="pos-seg-on rounded-lg px-2.5 py-1 text-xs font-bold">
+                  {draftPayment === "card"
+                    ? t("card")
+                    : draftPayment === "digital"
+                      ? t("digital")
+                      : t("cash")}
+                </span>
+                {norm(order.tableNumber) ? (
+                  <span className="rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1 text-xs font-semibold text-stone-800" dir="ltr">
+                    T{norm(order.tableNumber)}
+                  </span>
+                ) : null}
+                {norm(order.customerName) ? (
+                  <span className="rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1 text-xs font-semibold capitalize text-stone-800">
+                    {norm(order.customerName)}
+                  </span>
+                ) : null}
+                {norm(order.customerPhone) ? (
+                  <span className="rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1 text-xs font-semibold text-stone-800" dir="ltr">
+                    {norm(order.customerPhone)}
+                  </span>
+                ) : null}
+                {norm(order.deliveryAddress) ? (
+                  <span className="max-w-full truncate rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1 text-xs font-semibold text-stone-800">
+                    {norm(order.deliveryAddress)}
+                  </span>
+                ) : null}
+              </section>
+            ) : null}
+
+            {/* Line items */}
+            <section>
+              <div className="mb-2 flex items-baseline justify-between px-1">
+                <p className={sectionTitle}>{t("orderItemsTitle")}</p>
+                <p className="text-xs font-medium text-stone-500" dir="ltr">
+                  {itemCount} {t("itemsCount")}
+                </p>
+              </div>
+              {draft.length === 0 ? (
+                <p className="rounded-2xl border border-dashed border-stone-300 bg-white py-8 text-center text-sm text-stone-500">
+                  {t("orderMustHaveItem")}
+                </p>
+              ) : (
+                <ul className="divide-y divide-stone-100 overflow-hidden rounded-2xl border border-stone-200/80 bg-white shadow-[0_1px_3px_rgba(42,20,14,0.05)]">
+                  {draft.map((item, index) => (
+                    <li
+                      key={`${item.productId}-${item.variationId ?? ""}-${index}`}
+                      data-line={index}
+                      className={`px-3 py-2.5 sm:px-4 ${
+                        flash?.index === index ? (flash.n % 2 ? "order-line-flash" : "order-line-flash-b") : ""
+                      }`}
+                    >
+                      {/* Name gets the full width; amount at the end (like the POS cart). */}
+                      <div className="flex items-start gap-3">
+                        <p className="line-clamp-2 min-w-0 flex-1 text-sm font-semibold leading-snug text-stone-900">
+                          {item.productName}
+                        </p>
+                        <p className="shrink-0 text-sm font-bold tabular-nums text-stone-900" dir="ltr">
+                          {formatPkr(lineTotal(item.unitPrice, item.qty))}
+                        </p>
+                      </div>
+                      <div className="mt-0.5 flex items-center gap-2">
+                        <div className="min-w-0 flex-1">
+                        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                          {item.variationLabel ? (
+                            <span className="pos-variant-chip inline-flex max-w-full truncate">
+                              {item.variationLabel}
+                            </span>
+                          ) : null}
+                          <span className="text-[11px] tabular-nums text-stone-500" dir="ltr">
+                            {item.qty} × {formatPkr(item.unitPrice)}
+                          </span>
+                        </div>
+                        {item.parts?.length ? (
+                          <p className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-stone-600">
+                            {item.changed && item.productId !== CUSTOM_DEAL_ID ? (
+                              <span className="pos-variant-chip me-1.5">{t("dealCustomized")}</span>
+                            ) : null}
+                            {item.parts.map(partText).join(" · ")}
+                          </p>
+                        ) : null}
+                        {item.note ? (
+                          <p className="mt-0.5 truncate text-[11px] italic text-stone-500">
+                            ↳ {item.note}
+                          </p>
+                        ) : null}
+                          {allowEdit ? (
+                            <div className="mt-1.5 empty:hidden">
+                              {!isCancelled && canCustomizeItem(item) ? (
+                                <button
+                                  type="button"
+                                  className="pos-cart-customize-btn"
+                                  disabled={busy}
+                                  onClick={() => setDealEditIndex(index)}
+                                >
+                                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>
+                                  {t("customizeDeal")}
+                                </button>
+                              ) : null}
+                            </div>
+                          ) : null}
+                        </div>
+                        {allowEdit ? (
+                          <div className="flex shrink-0 items-center gap-1">
+                            <div className="inline-flex shrink-0 items-center rounded-full bg-stone-100 p-0.5 ring-1 ring-stone-200">
+                              <button
+                                type="button"
+                                className="inline-flex size-8 items-center justify-center rounded-full text-lg font-semibold text-stone-700 transition hover:bg-white hover:shadow-sm disabled:opacity-40 pointer-coarse:size-10"
+                                disabled={busy}
+                                onClick={() => setQty(index, item.qty - 1)}
+                                aria-label="−"
+                              >
+                                −
+                              </button>
+                              <span className="min-w-7 text-center text-sm font-bold tabular-nums text-stone-900">
+                                {item.qty}
+                              </span>
+                              <button
+                                type="button"
+                                className="inline-flex size-8 items-center justify-center rounded-full text-lg font-semibold text-stone-700 transition hover:bg-white hover:shadow-sm disabled:opacity-40 pointer-coarse:size-10"
+                                disabled={busy}
+                                onClick={() => setQty(index, item.qty + 1)}
+                                aria-label="+"
+                              >
+                                +
+                              </button>
+                            </div>
+                            <button
+                              type="button"
+                              className="inline-flex size-8 shrink-0 items-center justify-center rounded-full text-stone-400 transition hover:bg-red-50 hover:text-red-600 disabled:opacity-40 pointer-coarse:size-10"
+                              disabled={busy}
+                              onClick={() => removeLine(index)}
+                              aria-label={t("remove")}
+                              title={t("remove")}
+                            >
+                              <svg className="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+                                <path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6" strokeLinecap="round" strokeLinejoin="round" />
+                              </svg>
+                            </button>
+                          </div>
+                        ) : null}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+
+              {allowEdit && !isCancelled && !isWide ? (
+                <button
+                  type="button"
+                  data-testid="order-add-items"
+                  className="mt-2 inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-2xl border border-dashed border-[var(--gold)]/50 bg-white/60 text-sm font-semibold text-[var(--gold-deep)] transition hover:border-[var(--gold)] hover:bg-white disabled:opacity-50"
+                  onClick={openPicker}
+                  disabled={busy}
+                >
+                  <svg className="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden>
+                    <path d="M12 5v14M5 12h14" strokeLinecap="round" />
+                  </svg>
+                  {t("addItems")}
+                </button>
+              ) : null}
+
+            </section>
+
             {allowEdit ? (
               <section className="space-y-2.5 rounded-2xl border border-stone-200/80 bg-white p-3 shadow-[0_1px_3px_rgba(42,20,14,0.05)] sm:px-4">
                 <p className={sectionTitle}>{t("orderDetailsTitle")}</p>
-                <div className="grid gap-2.5 sm:grid-cols-2">
+                {/* Beside the menu (lg) the bill column is narrow: one segment per row. */}
+                <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-1">
                   <div>
                     <p className={fieldLabel}>{t("orderType")}</p>
                     <div className={segWrap}>
@@ -1012,6 +1321,8 @@ export function OrderDetailSheet({
                           onClick={() => {
                             setDraftOrderType(opt.id);
                             if (opt.id !== "delivery") setDraftDeliveryAddress("");
+                            // Becoming a delivery now: Auto takes today's shop fee.
+                            if (opt.id === "delivery" && draftOrderType !== "delivery") setDlvAutoFee(shopDeliveryFee);
                             if (opt.id !== "dine-in") setDraftTableNumber("");
                           }}
                           className={segBtn(draftOrderType === opt.id)}
@@ -1089,7 +1400,7 @@ export function OrderDetailSheet({
                     </label>
                   ) : null}
                   {draftOrderType === "delivery" ? (
-                    <label className="block min-w-0">
+                    <label className="block min-w-0 sm:col-span-2">
                       <span className={fieldLabel}>
                         {t("deliveryAddressLabel")}
                         <span className="font-normal text-stone-400">({t("fieldOptional")})</span>
@@ -1105,8 +1416,90 @@ export function OrderDetailSheet({
                       />
                     </label>
                   ) : null}
+                  {draftOrderType === "delivery" ? (
+                    <div className="min-w-0 sm:col-span-2" data-testid="order-dlv">
+                      <p className={fieldLabel}>{t("deliveryCharges")}</p>
+                      {/* Same shape as checkout: Auto | Manual, then the amount. */}
+                      <div className="flex gap-2">
+                        <div
+                          className="grid shrink-0 grid-cols-2 gap-0.5 rounded-xl bg-stone-100 p-1 ring-1 ring-stone-200/80"
+                          role="radiogroup"
+                          aria-label={t("deliveryCharges")}
+                        >
+                          {([false, true] as const).map((manual) => (
+                            <button
+                              key={manual ? "manual" : "auto"}
+                              type="button"
+                              role="radio"
+                              disabled={busy}
+                              aria-checked={dlvManual === manual}
+                              title={manual ? t("manualDeliveryCharges") : t("autoDeliveryCharges")}
+                              data-testid={manual ? "order-dlv-manual" : "order-dlv-auto"}
+                              className={`h-9 min-w-10 rounded-lg px-2.5 text-xs font-extrabold transition pointer-coarse:h-11 pointer-coarse:min-w-11 ${
+                                dlvManual === manual ? "pos-seg-on" : "text-stone-600 hover:bg-white hover:text-stone-900"
+                              }`}
+                              onClick={() => {
+                                if (dlvManual === manual) return;
+                                setDlvManual(manual);
+                                // Auto chosen now: today's shop fee.
+                                if (!manual) setDlvAutoFee(shopDeliveryFee);
+                                // Manual starts from the fee shown now, ready to change.
+                                if (manual) setDlvAmount(draftDeliveryCharges);
+                              }}
+                            >
+                              {manual ? t("dlvManual") : t("dlvAuto")}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="relative min-w-0 flex-1">
+                          {dlvManual ? (
+                            <>
+                              <input
+                                type="text"
+                                inputMode="decimal"
+                                disabled={busy}
+                                value={dlvAmount || ""}
+                                placeholder="0"
+                                onChange={(e) => {
+                                  const raw = e.target.value.replace(/[^\d.]/g, "");
+                                  setDlvAmount(Math.max(0, Number(raw) || 0));
+                                }}
+                                className={`${fieldInput} pe-9 tabular-nums`}
+                                dir="ltr"
+                                aria-label={t("manualDeliveryCharges")}
+                                data-testid="order-dlv-amount"
+                              />
+                              {dlvAmount ? (
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  className="absolute end-1 top-1/2 flex size-8 -translate-y-1/2 items-center justify-center rounded-full text-stone-500 hover:bg-stone-100 hover:text-stone-900 disabled:opacity-50 pointer-coarse:end-0 pointer-coarse:size-11"
+                                  aria-label={t("clear")}
+                                  onClick={() => setDlvAmount(0)}
+                                >
+                                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" aria-hidden>
+                                    <path d="M18 6 6 18M6 6l12 12" />
+                                  </svg>
+                                </button>
+                              ) : null}
+                            </>
+                          ) : (
+                            // Auto: the shop's delivery fee (Settings), read-only.
+                            <p
+                              className={`${fieldInput} flex items-center justify-between gap-2 bg-stone-50 text-stone-700`}
+                              data-testid="order-dlv-auto-amount"
+                            >
+                              <span className="font-semibold tabular-nums" dir="ltr">{formatPkr(dlvAutoFee)}</span>
+                              <span className="truncate text-[11px] font-medium text-stone-500">{t("autoDeliveryCharges")}</span>
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  ) : null}
                   {canEditDiscount ? (
-                    <div className="min-w-0">
+                    // Full row: the segment + amount need the width (narrow bill column).
+                    <div className={`min-w-0 ${draftOrderType === "delivery" ? "sm:col-span-2" : ""}`}>
                       <p className={fieldLabel}>{t("discount")}</p>
                       <div className="flex gap-2">
                         <div className="grid shrink-0 grid-cols-2 gap-0.5 rounded-xl bg-stone-100 p-1 ring-1 ring-stone-200/80">
@@ -1174,235 +1567,7 @@ export function OrderDetailSheet({
                   ) : null}
                 </div>
               </section>
-            ) : (
-              <section className="flex flex-wrap gap-1.5 rounded-2xl border border-stone-200/80 bg-white p-3 shadow-[0_1px_3px_rgba(42,20,14,0.05)]">
-                <span className="pos-seg-on rounded-lg px-2.5 py-1 text-xs font-bold">
-                  {draftOrderType === "takeaway"
-                    ? t("takeaway")
-                    : draftOrderType === "delivery"
-                      ? t("delivery")
-                      : t("dineIn")}
-                </span>
-                <span className="pos-seg-on rounded-lg px-2.5 py-1 text-xs font-bold">
-                  {draftPayment === "card"
-                    ? t("card")
-                    : draftPayment === "digital"
-                      ? t("digital")
-                      : t("cash")}
-                </span>
-                {norm(order.tableNumber) ? (
-                  <span className="rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1 text-xs font-semibold text-stone-800" dir="ltr">
-                    T{norm(order.tableNumber)}
-                  </span>
-                ) : null}
-                {norm(order.customerName) ? (
-                  <span className="rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1 text-xs font-semibold capitalize text-stone-800">
-                    {norm(order.customerName)}
-                  </span>
-                ) : null}
-                {norm(order.customerPhone) ? (
-                  <span className="rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1 text-xs font-semibold text-stone-800" dir="ltr">
-                    {norm(order.customerPhone)}
-                  </span>
-                ) : null}
-                {norm(order.deliveryAddress) ? (
-                  <span className="max-w-full truncate rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1 text-xs font-semibold text-stone-800">
-                    {norm(order.deliveryAddress)}
-                  </span>
-                ) : null}
-              </section>
-            )}
-
-            {/* Line items */}
-            <section>
-              <div className="mb-2 flex items-baseline justify-between px-1">
-                <p className={sectionTitle}>{t("orderItemsTitle")}</p>
-                <p className="text-xs font-medium text-stone-500" dir="ltr">
-                  {itemCount} {t("itemsCount")}
-                </p>
-              </div>
-              {draft.length === 0 ? (
-                <p className="rounded-2xl border border-dashed border-stone-300 bg-white py-8 text-center text-sm text-stone-500">
-                  {t("orderMustHaveItem")}
-                </p>
-              ) : (
-                <ul className="divide-y divide-stone-100 overflow-hidden rounded-2xl border border-stone-200/80 bg-white shadow-[0_1px_3px_rgba(42,20,14,0.05)]">
-                  {draft.map((item, index) => (
-                    <li
-                      key={`${item.productId}-${item.variationId ?? ""}-${index}`}
-                      className="flex items-center gap-2 px-3 py-2.5 sm:gap-3 sm:px-4"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-semibold leading-snug text-stone-900">
-                          {item.productName}
-                        </p>
-                        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                          {item.variationLabel ? (
-                            <span className="pos-variant-chip inline-flex max-w-full truncate">
-                              {item.variationLabel}
-                            </span>
-                          ) : null}
-                          <span className="text-[11px] tabular-nums text-stone-500" dir="ltr">
-                            {item.qty} × {formatPkr(item.unitPrice)}
-                          </span>
-                        </div>
-                        {item.parts?.length ? (
-                          <p className="mt-0.5 text-[11px] leading-snug text-stone-600">
-                            {item.changed && item.productId !== CUSTOM_DEAL_ID ? (
-                              <span className="pos-variant-chip me-1.5">{t("dealCustomized")}</span>
-                            ) : null}
-                            {item.parts.map(partText).join(" · ")}
-                          </p>
-                        ) : null}
-                        {allowEdit && !isCancelled && canCustomizeItem(item) ? (
-                          <button
-                            type="button"
-                            className="pos-cart-customize-btn mt-1.5"
-                            disabled={busy}
-                            onClick={() => setDealEditIndex(index)}
-                          >
-                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg>
-                            {t("customizeDeal")}
-                          </button>
-                        ) : null}
-                        {item.note ? (
-                          <p className="mt-0.5 truncate text-[11px] italic text-stone-500">
-                            ↳ {item.note}
-                          </p>
-                        ) : null}
-                      </div>
-
-                      {allowEdit ? (
-                        <div className="inline-flex shrink-0 items-center rounded-full bg-stone-100 p-0.5 ring-1 ring-stone-200">
-                          <button
-                            type="button"
-                            className="inline-flex size-9 items-center justify-center rounded-full text-lg font-semibold text-stone-700 transition hover:bg-white hover:shadow-sm disabled:opacity-40 pointer-coarse:size-11"
-                            disabled={busy}
-                            onClick={() => setQty(index, item.qty - 1)}
-                            aria-label="−"
-                          >
-                            −
-                          </button>
-                          <span className="min-w-7 text-center text-sm font-bold tabular-nums text-stone-900">
-                            {item.qty}
-                          </span>
-                          <button
-                            type="button"
-                            className="inline-flex size-9 items-center justify-center rounded-full text-lg font-semibold text-stone-700 transition hover:bg-white hover:shadow-sm disabled:opacity-40 pointer-coarse:size-11"
-                            disabled={busy}
-                            onClick={() => setQty(index, item.qty + 1)}
-                            aria-label="+"
-                          >
-                            +
-                          </button>
-                        </div>
-                      ) : (
-                        <span className="shrink-0 text-sm font-semibold tabular-nums text-stone-500">
-                          ×{item.qty}
-                        </span>
-                      )}
-
-                      <p
-                        className="w-[4.75rem] shrink-0 text-end text-sm font-bold tabular-nums text-stone-900 sm:w-[5.25rem]"
-                        dir="ltr"
-                      >
-                        {formatPkr(lineTotal(item.unitPrice, item.qty))}
-                      </p>
-
-                      {allowEdit ? (
-                        <button
-                          type="button"
-                          className="inline-flex size-9 shrink-0 items-center justify-center rounded-full text-stone-400 transition hover:bg-red-50 hover:text-red-600 disabled:opacity-40 pointer-coarse:size-11"
-                          disabled={busy}
-                          onClick={() => removeLine(index)}
-                          aria-label={t("remove")}
-                          title={t("remove")}
-                        >
-                          <svg className="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
-                            <path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6" strokeLinecap="round" strokeLinejoin="round" />
-                          </svg>
-                        </button>
-                      ) : null}
-                    </li>
-                  ))}
-                </ul>
-              )}
-
-              {allowEdit && !isCancelled && !pickerOpen ? (
-                <button
-                  type="button"
-                  className="mt-2 inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-2xl border border-dashed border-[var(--gold)]/50 bg-white/60 text-sm font-semibold text-[var(--gold-deep)] transition hover:border-[var(--gold)] hover:bg-white disabled:opacity-50"
-                  onClick={openPicker}
-                  disabled={busy}
-                >
-                  <svg className="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden>
-                    <path d="M12 5v14M5 12h14" strokeLinecap="round" />
-                  </svg>
-                  {t("addItems")}
-                </button>
-              ) : null}
-
-              {pickerOpen ? (
-                <div className="mt-2 overflow-hidden rounded-2xl border border-[var(--gold)]/40 bg-white shadow-[0_4px_16px_rgba(42,20,14,0.08)]">
-                  <div className="flex items-center gap-2 border-b border-stone-100 p-2">
-                    <input
-                      type="search"
-                      value={pickerSearch}
-                      onChange={(e) => setPickerSearch(e.target.value)}
-                      placeholder={t("searchMenu")}
-                      className="min-h-10 flex-1 rounded-xl border-0 bg-stone-100 px-3 text-sm outline-none focus:ring-2 focus:ring-[var(--gold)]/40 pointer-coarse:min-h-11 pointer-coarse:text-base"
-                      autoFocus
-                    />
-                    <button
-                      type="button"
-                      className="inline-flex min-h-10 shrink-0 items-center rounded-xl px-3 text-sm font-semibold text-stone-600 hover:bg-stone-100 pointer-coarse:min-h-11"
-                      onClick={() => setPickerOpen(false)}
-                    >
-                      {t("close")}
-                    </button>
-                  </div>
-                  <div className="max-h-56 overflow-y-auto p-1.5">
-                    {productsLoading ? (
-                      <p className="py-4 text-center text-xs text-stone-500">{t("loading")}</p>
-                    ) : filteredProducts.length === 0 ? (
-                      <p className="py-4 text-center text-xs text-stone-500">{t("noResults")}</p>
-                    ) : (
-                      filteredProducts.map((p) =>
-                        p.variations.length > 0 ? (
-                          p.variations.map((v) => (
-                            <button
-                              key={`${p.id}-${v.id}`}
-                              type="button"
-                              className="flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-start transition hover:bg-[#fff1df]"
-                              onClick={() => addProduct(p, v.id, v.label, v.price)}
-                            >
-                              <span className="text-sm font-medium text-stone-900">
-                                {p.name} <span className="text-stone-500">({v.label})</span>
-                              </span>
-                              <span className="text-xs font-bold text-[var(--gold-deep)]" dir="ltr">
-                                {formatPkr(v.price)}
-                              </span>
-                            </button>
-                          ))
-                        ) : (
-                          <button
-                            key={p.id}
-                            type="button"
-                            className="flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-start transition hover:bg-[#fff1df]"
-                            onClick={() => addProduct(p)}
-                          >
-                            <span className="text-sm font-medium text-stone-900">{p.name}</span>
-                            <span className="text-xs font-bold text-[var(--gold-deep)]" dir="ltr">
-                              {formatPkr(p.basePrice)}
-                            </span>
-                          </button>
-                        ),
-                      )
-                    )}
-                  </div>
-                </div>
-              ) : null}
-            </section>
+            ) : null}
           </div>
 
           {/* Footer — totals, primary actions, then secondary (refund / cancel / delete) */}
@@ -1513,18 +1678,53 @@ export function OrderDetailSheet({
               </p>
             ) : null}
 
+            {!refundFormOpen && isCancelled ? (
+              <div
+                className="mt-2 flex flex-col gap-2 rounded-xl border border-teal-200 bg-teal-50/70 p-3 sm:flex-row sm:items-center sm:justify-between dark:border-teal-400/30 dark:bg-teal-950/40"
+                data-testid="order-cancelled-panel"
+              >
+                <p className="text-xs font-medium leading-snug text-teal-900 dark:text-teal-100">
+                  {allowRestore
+                    ? t("cancelledOrderHint")
+                    : staffClockBlocked
+                      ? t("pcClockBlocked")
+                      : t("orderCancelledSuccessTitle")}
+                </p>
+                {allowRestore ? (
+                  <button
+                    type="button"
+                    className="inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-teal-700 px-4 text-sm font-bold text-white shadow-sm transition hover:bg-teal-800 disabled:opacity-50 pointer-coarse:min-h-11"
+                    disabled={busy}
+                    onClick={() => {
+                      setError(null);
+                      setConfirmRestore(true);
+                    }}
+                    data-testid="order-restore"
+                  >
+                    <svg className="size-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                      <path d="M3 12a9 9 0 1 0 3-6.7" />
+                      <path d="M3 4v5h5" />
+                    </svg>
+                    {t("restoreOrder")}
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+
             {!refundFormOpen && (allowRefund || allowCancel || allowDelete) ? (
-              <div className="mt-3 border-t border-stone-100 pt-3">
+              <div className="mt-2.5 border-t border-stone-100 pt-2.5">
                 {/* Labelled so "Cancel" reads as cancelling the ORDER, not closing this popup (✕ does that). */}
-                <p className="mb-2 text-[10px] font-bold uppercase tracking-[0.16em] text-stone-400">
+                <p className="mb-1.5 text-[10px] font-bold uppercase tracking-[0.16em] text-stone-400">
                   {t("orderActions")}
                 </p>
+                {/* One row: short visible words, full names for screen readers. */}
                 <div className="grid auto-cols-fr grid-flow-col gap-2">
                   {allowRefund ? (
                     <button
                       type="button"
-                      className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-xl pointer-coarse:min-h-11 border border-amber-200 bg-amber-50/60 px-2 text-xs font-semibold text-amber-800 transition hover:border-amber-300 hover:bg-amber-50 disabled:opacity-50 sm:text-[13px]"
+                      className="inline-flex min-h-9 items-center justify-center gap-1 rounded-xl pointer-coarse:min-h-11 border border-amber-200 bg-amber-50/60 whitespace-nowrap px-1.5 text-xs font-semibold text-amber-800 transition hover:border-amber-300 hover:bg-amber-50 disabled:opacity-50 sm:text-[13px]"
                       disabled={busy}
+                      aria-label={t("refundOrder")}
                       onClick={() => {
                         setRefundAmt(refundableAmount);
                         setRefundReason("");
@@ -1535,13 +1735,13 @@ export function OrderDetailSheet({
                         <path d="M9 14 4 9l5-5" />
                         <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
                       </svg>
-                      {t("refundOrder")}
+                      {t("refundShort")}
                     </button>
                   ) : null}
                   {allowCancel ? (
                     <button
                       type="button"
-                      className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-xl pointer-coarse:min-h-11 border border-orange-300 bg-orange-50 px-2 text-xs font-semibold text-orange-700 transition hover:border-orange-400 hover:bg-orange-100 disabled:opacity-50 sm:text-[13px]"
+                      className="inline-flex min-h-9 items-center justify-center gap-1 rounded-xl pointer-coarse:min-h-11 border border-orange-300 bg-orange-50 whitespace-nowrap px-1.5 text-xs font-semibold text-orange-700 transition hover:border-orange-400 hover:bg-orange-100 disabled:opacity-50 sm:text-[13px]"
                       disabled={busy}
                       onClick={() => setConfirmCancel(true)}
                     >
@@ -1549,20 +1749,21 @@ export function OrderDetailSheet({
                         <circle cx="12" cy="12" r="9" />
                         <path d="m5.7 5.7 12.6 12.6" />
                       </svg>
-                      {t("cancelThisOrder")}
+                      {t("cancelOrderShort")}
                     </button>
                   ) : null}
                   {allowDelete ? (
                     <button
                       type="button"
-                      className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-xl pointer-coarse:min-h-11 border border-red-200 bg-white px-2 text-xs font-semibold text-red-600 transition hover:border-red-300 hover:bg-red-50 disabled:opacity-50 sm:text-[13px]"
+                      className="inline-flex min-h-9 items-center justify-center gap-1 rounded-xl pointer-coarse:min-h-11 border border-red-200 whitespace-nowrap bg-white px-1.5 text-xs font-semibold text-red-600 transition hover:border-red-300 hover:bg-red-50 disabled:opacity-50 sm:text-[13px]"
                       disabled={busy}
+                      aria-label={t("deleteOrder")}
                       onClick={() => setConfirmDelete(true)}
                     >
                       <svg className="size-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
                         <path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6" />
                       </svg>
-                      {t("deleteOrder")}
+                      {t("deleteShort")}
                     </button>
                   ) : null}
                 </div>
@@ -1651,8 +1852,44 @@ export function OrderDetailSheet({
               </div>
             ) : null}
           </footer>
+          </div>
+          </div>
+
+          {/* Smaller screens: the menu covers the sheet; Done goes back to the bill. */}
+          {allowEdit && pickerOpen && !isWide ? (
+            <div className="absolute inset-0 z-20 flex flex-col">
+              <OrderMenuPicker
+                products={products}
+                categories={menuCategories}
+                loading={productsLoading}
+                countByProduct={countByProduct}
+                disabled={busy}
+                onAdd={addProduct}
+                onDone={() => setPickerOpen(false)}
+                addedCount={itemCount}
+              />
+            </div>
+          ) : null}
         </div>
       </div>
+
+      <ConfirmDialog
+        open={confirmRestore}
+        title={t("restoreOrderTitle")}
+        message={
+          order.paymentMethod === "cash" && !isUnpaid
+            ? `${t("confirmRestoreOrder")} ${t("restoreOrderCashNote")}`
+            : t("confirmRestoreOrder")
+        }
+        confirmLabel={t("restoreOrder")}
+        cancelLabel={t("no")}
+        busy={busy}
+        focusConfirm
+        onCancel={() => {
+          if (!busy) setConfirmRestore(false);
+        }}
+        onConfirm={() => void onRestore()}
+      />
 
       <ConfirmDialog
         open={confirmSave}

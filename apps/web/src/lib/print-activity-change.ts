@@ -204,6 +204,15 @@ export function logDetailHtml(log: ActivityLog, t: T, opts: { bills?: boolean } 
     return wrap(head + lines + bill);
   }
 
+  if (view.kind === "orderRestore") {
+    const b = view.after ?? view.before;
+    const head = `<p class="ld-tot"><span class="dim">${e(t("lgRestoredBill"))}</span>${
+      view.amount != null ? ` ${money(view.amount, "b pos")}` : ""
+    }${b ? ` <span class="dim sm">· ${e(t(b.paymentMethod))}${b.paymentStatus === "pending" ? ` · ${e(t("paymentUnpaid"))}` : ""}</span>` : ""}</p>`;
+    const bill = bills && (b || view.afterItemsText) ? `<div class="bills one">${billCard(t, t("lgBill"), b, view.afterItemsText)}</div>` : "";
+    return wrap(head + bill);
+  }
+
   if (view.kind === "orderCancel" || view.kind === "orderDelete" || view.kind === "orderRefund") {
     const b = view.before;
     let headLine: string;
@@ -303,6 +312,11 @@ export function logDetailSlipHtml(log: ActivityLog, t: T, opts: { bills?: boolea
     for (const l of view.lines) parts.push(`<div class="ln">${MARK[l.kind].sym} ${e(keepRs(changeLineText(l, t)))}</div>`);
     const b = view.after ?? view.before;
     if (bills && b) parts.push(slipBill(t, t("lgBill"), b));
+  } else if (view.kind === "orderRestore") {
+    const amount = view.amount != null ? ` <bdi dir="ltr">${e(keepRs(formatPkr(view.amount)))}</bdi>` : "";
+    parts.push(`<div><b>${e(t("lgRestoredBill"))}:</b>${amount}</div>`);
+    const b = view.after ?? view.before;
+    if (bills && (b || view.afterItemsText)) parts.push(slipBill(t, t("lgBill"), b, view.afterItemsText));
   } else if (view.kind === "orderCancel" || view.kind === "orderDelete" || view.kind === "orderRefund") {
     if (view.kind === "orderRefund") {
       parts.push(`<div><b>${e(t("lgRefund"))}:</b> <bdi dir="ltr">${e(formatPkr(view.refund?.amount ?? 0))}</bdi></div>`);

@@ -33,7 +33,7 @@ test.describe("owner powers", () => {
     await pos.waitAllSynced(45_000);
 
     const sheet = await pos.openOrder(customer);
-    await expect(sheet.getByRole("button", { name: "Add item", exact: true })).toBeVisible();
+    await expect(sheet.getByTestId("order-menu-picker")).toBeVisible(); // editable: menu beside the bill
     await sheet.getByRole("button", { name: "Delete order" }).click();
     await confirmAlert(page, "Delete this order permanently?");
     await acknowledgeSuccess(page, "Order deleted");
@@ -69,8 +69,8 @@ test.describe("owner powers", () => {
     const sheet = orderSheet(page);
     await expect(sheet).toBeVisible();
     // Owner has every control on a staff order.
-    await expect(sheet.getByRole("button", { name: "Add item", exact: true })).toBeVisible();
-    await expect(sheet.getByRole("button", { name: "Cancel this order" })).toBeVisible();
+    await expect(sheet.getByTestId("order-menu-picker")).toBeVisible(); // editable: menu beside the bill
+    await expect(sheet.getByRole("button", { name: "Cancel order" })).toBeVisible();
     await expect(sheet.getByRole("button", { name: "Delete order" })).toBeVisible();
 
     await sheet.getByRole("button", { name: "Refund order" }).click();

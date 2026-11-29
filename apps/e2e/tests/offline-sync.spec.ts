@@ -222,7 +222,7 @@ test.describe("offline POS", () => {
 
     const sheet = await pos.openOrder(customer);
     await expect(sheet.getByRole("button", { name: "Delete order" })).toHaveCount(0);
-    await sheet.getByRole("button", { name: "Cancel this order" }).click();
+    await sheet.getByRole("button", { name: "Cancel order" }).click();
     await confirmAlert(page, "Cancel this order?");
     await acknowledgeSuccess(page, "Order cancelled");
 

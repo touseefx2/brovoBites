@@ -27,6 +27,8 @@ const REASON_KEY: Record<SyncIssueReason, MessageKey> = {
   noAnswer: "syncReasonNoAnswer",
   paymentDropped: "paymentChangeDropped",
   refundUnpaid: "refundUnpaidDropped",
+  restoreDropped: "restoreDropped",
+  cancelRestored: "cancelRestoredDropped",
 };
 
 const ACTION_KEY: Record<NonNullable<SyncIssue["action"]>, MessageKey> = {
@@ -37,6 +39,7 @@ const ACTION_KEY: Record<NonNullable<SyncIssue["action"]>, MessageKey> = {
   delete: "activityDelete",
   refund: "activityRefund",
   payment: "activityPayment",
+  restore: "activityRestore",
 };
 
 /**

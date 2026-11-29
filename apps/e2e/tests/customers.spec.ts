@@ -235,7 +235,7 @@ test.describe("customers", () => {
 
     // Cancel B's only sale: B had no note, so B goes; A untouched.
     const sheet = await pos.openOrder(`${n2} Khan`);
-    await sheet.getByRole("button", { name: "Cancel this order" }).click();
+    await sheet.getByRole("button", { name: "Cancel order" }).click();
     await confirmAlert(page, "Cancel this order?");
     await acknowledgeSuccess(page, "Order cancelled");
     await expect.poll(async () => await customer(B.key), { timeout: 60_000 }).toBeNull();

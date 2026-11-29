@@ -424,6 +424,35 @@ export function ActivityChangeView({
     );
   }
 
+  if (view.kind === "orderRestore") {
+    const bill = view.after ?? view.before;
+    return (
+      <div className="space-y-2" data-testid="log-view" data-kind={view.kind}>
+        <p className="flex flex-wrap items-baseline gap-x-1.5 text-sm">
+          <span className="text-stone-500">{t("lgRestoredBill")}</span>
+          {view.amount != null ? <Money value={view.amount} className="font-bold text-emerald-700" /> : null}
+          {bill ? (
+            <span className="text-xs text-stone-500">
+              · {t(bill.paymentMethod)}
+              {bill.paymentStatus === "pending" ? ` · ${t("paymentUnpaid")}` : ""} ·{" "}
+              {(() => {
+                const n = bill.items.reduce((s, i) => s + i.qty, 0);
+                return n === 1 ? t("lgItemOne") : fill(t("lgItemsN"), { n });
+              })()}
+            </span>
+          ) : null}
+        </p>
+        {bill || view.afterItemsText ? (
+          <>
+            {billsOpen ? null : <Toggle open={open} onClick={() => setOpen((v) => !v)} show={t("lgShowItems")} hide={t("lgHideBill")} />}
+            {open ? <BillCard title={t("lgBill")} bill={bill} itemsText={view.afterItemsText} /> : null}
+          </>
+        ) : null}
+        {footer}
+      </div>
+    );
+  }
+
   if (view.kind === "orderCancel" || view.kind === "orderDelete" || view.kind === "orderRefund") {
     const b = view.before;
     return (

@@ -127,22 +127,56 @@ export function drawerCash(params: {
   const collectedList = cashOrders.filter((o) => paidInWindow(o, inWindow));
   const collected = collectedList.reduce((s, o) => s + o.total, 0);
 
-  // A cancel hands back what is left after refunds; it was done at updatedAt.
+  // A cancel hands back what is left after refunds; it was done at
+  // cancelledAt (older orders: updatedAt — a cancelled order is not edited).
   const cancelledHere = cashOrders
     .filter((o) => {
       if (o.status !== "cancelled") return false;
       // Never paid: no cash came in, none goes back.
       if (o.paymentStatus === "pending") return false;
-      const cancelAt = o.updatedAt ?? o.createdAt;
+      // A cancelledAt from before the latest restore is stale (an outdated app
+      // cancelled without stamping it): that cancel's time is updatedAt.
+      const latestRestore = (o.restores ?? []).reduce((m, r) => (r.at > m ? r.at : m), "");
+      const cancelAt =
+        o.cancelledAt && (!latestRestore || o.cancelledAt > latestRestore)
+          ? o.cancelledAt
+          : (o.updatedAt ?? o.createdAt);
       if (!inWindow(cancelAt)) return false;
-      // The cash came in at checkout, or at paidAt for a credit sale.
-      const cashInAt = o.paidAt ?? o.createdAt;
+      // The cash came in at checkout, or at paidAt for a credit sale — or,
+      // when an earlier cancel was undone, again at that restore.
       if (o.paidAt && ms(o.paidAt) > ms(cancelAt)) return false;
+      const paidOrSold = o.paidAt ?? o.createdAt;
+      // Latest restore before this cancel: the cash came in again then.
+      const restoredBefore = (o.restores ?? [])
+        .map((r) => r.at)
+        .filter((at) => ms(at) > ms(paidOrSold) && ms(at) <= ms(cancelAt))
+        .sort()
+        .pop();
+      const cashInAt = restoredBefore ?? paidOrSold;
       const earlierDay = ms(cashInAt) < params.dayStartMs;
       return !earlierDay || (!!o.updatedBy && params.ownerUids.has(o.updatedBy));
     })
     .reduce((s, o) => s + Math.max(0, o.total - (o.refundAmount ?? 0)), 0);
-  const cashSales = soldHere - cancelledHere;
+
+  // Every cancel that was undone (Order.restores): it handed the cash back
+  // at its own time and the restore took it in again — each in the drawer
+  // open then (one drawer: nets to nothing). Only cash that had come in
+  // before that cancel (not a still-pending credit sale), less the refunds
+  // given before it (later refunds leave at their own time, as usual).
+  let restoredNet = 0;
+  for (const o of cashOrders) {
+    if (!o.restores?.length) continue;
+    if (o.paymentStatus === "pending") continue;
+    for (const r of o.restores) {
+      const cancelMs = ms(r.cancelAt);
+      if (o.paidAt && ms(o.paidAt) > cancelMs) continue;
+      const refundedBefore = refundsInWindow(o, (iso) => ms(iso) <= cancelMs);
+      const amount = Math.max(0, o.total - refundedBefore);
+      if (inWindow(r.cancelAt)) restoredNet -= amount;
+      if (inWindow(r.at)) restoredNet += amount;
+    }
+  }
+  const cashSales = soldHere - cancelledHere + restoredNet;
 
   const cashRefunds = cashOrders.reduce((s, o) => s + refundsInWindow(o, inWindow), 0);
 

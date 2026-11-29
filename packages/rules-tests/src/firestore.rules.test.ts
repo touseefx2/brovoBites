@@ -32,6 +32,9 @@ const RULES = readFileSync(
 
 let env: RulesTestEnvironment;
 
+/** What every cancel writes now: its own time, as cancelledAt and updatedAt. */
+const CANCEL_STAMP = { cancelledAt: "2026-10-04T12:00:00.000Z", updatedAt: "2026-10-04T12:00:00.000Z" };
+
 /** Today's date in Karachi (UTC+5) — staff may file expenses under it only. */
 const KARACHI_TODAY = new Date(Date.now() + 5 * 60 * 60 * 1000).toISOString().slice(0, 10);
 const daysAgo = (n: number) =>
@@ -300,7 +303,7 @@ describe("orders — refunds and the staff edit window", () => {
     await assertFails(updateDoc(doc(staffAuth(), "orders/r-log"), { total: 0, items: [], updatedBy: "staff1" }));
     await assertFails(updateDoc(doc(ownerAuth(), "orders/r-log"), { total: 100, items: [] }));
     // Cancelling a partly refunded order stays allowed.
-    await assertSucceeds(updateDoc(doc(staffAuth(), "orders/r-log"), { status: "cancelled", updatedBy: "staff1" }));
+    await assertSucceeds(updateDoc(doc(staffAuth(), "orders/r-log"), { status: "cancelled", ...CANCEL_STAMP, updatedBy: "staff1" }));
   });
 
   it("denies a staff refund without a log entry or name", async () => {
@@ -371,7 +374,7 @@ describe("orders — refunds and the staff edit window", () => {
       });
     });
     await assertSucceeds(
-      updateDoc(doc(staffAuth(), "orders/late"), { status: "cancelled" }),
+      updateDoc(doc(staffAuth(), "orders/late"), { status: "cancelled", ...CANCEL_STAMP }),
     );
   });
 
@@ -541,7 +544,7 @@ describe("offline sync — each person's work under their own login", () => {
     await assertSucceeds(setDoc(doc(ownerAuth(), "orders/stuck-1"), { ...order("staff1"), ...stampBy("owner1") }));
     await assertSucceeds(setDoc(doc(ownerAuth(), "expenses/stuck-1"), { ...expense("staff1"), ...stampBy("owner1") }));
     await assertSucceeds(
-      updateDoc(doc(ownerAuth(), "orders/staff-sale"), { status: "cancelled", updatedBy: "staff1", ...stampBy("owner1") }),
+      updateDoc(doc(ownerAuth(), "orders/staff-sale"), { status: "cancelled", ...CANCEL_STAMP, updatedBy: "staff1", ...stampBy("owner1") }),
     );
     await assertSucceeds(setDoc(doc(ownerAuth(), "activityLogs/act_owner_for_staff"), log("staff1", { syncedBy: "owner1" })));
     // Stamp-then-delete of the staff member's expense.
@@ -555,7 +558,7 @@ describe("offline sync — each person's work under their own login", () => {
     await assertSucceeds(setDoc(doc(coworkerAuth(), "orders/as-coworker"), { ...order("staff1"), ...stampBy("staff2") }));
     await assertSucceeds(setDoc(doc(coworkerAuth(), "expenses/as-coworker"), { ...expense("staff1"), ...stampBy("staff2") }));
     await assertSucceeds(
-      updateDoc(doc(coworkerAuth(), "orders/staff-sale"), { status: "cancelled", updatedBy: "staff1", ...stampBy("staff2") }),
+      updateDoc(doc(coworkerAuth(), "orders/staff-sale"), { status: "cancelled", ...CANCEL_STAMP, updatedBy: "staff1", ...stampBy("staff2") }),
     );
     await assertSucceeds(
       updateDoc(doc(coworkerAuth(), "expenses/staff-exp2"), { amount: 1, updatedBy: "staff1", ...stampBy("staff2") }),
@@ -823,7 +826,7 @@ describe("orders — payment status (paid / payment pending)", () => {
       updateDoc(ref(), { items: [{ productId: "p", qty: 2 }], subtotal: 1000, total: 1000, paymentMethod: "card", updatedBy: "staff1" }),
     );
     await assertSucceeds(updateDoc(doc(staffAuth(), "orders/paid-later"), { paymentMethod: "cash", updatedBy: "staff1" }));
-    await assertSucceeds(updateDoc(ref(), { status: "cancelled", updatedBy: "staff1" }));
+    await assertSucceeds(updateDoc(ref(), { status: "cancelled", ...CANCEL_STAMP, updatedBy: "staff1" }));
   });
 
   it("no refund on a pending order — owner included", async () => {
@@ -1367,5 +1370,212 @@ describe("customers — everyone signed in reads; numbers by the server; anyone 
     await seedCustomer(stats, "03211234567");
     await assertFails(deleteDoc(doc(ownerAuth(), "customers/03211234567")));
     await assertFails(deleteDoc(doc(staffAuth(), "customers/03211234567")));
+  });
+});
+
+describe("orders — restore a cancelled order (undo cancel)", () => {
+  const FIVE_DAYS_MS = 5 * 24 * 60 * 60 * 1000;
+  const cancelled = (extra: Record<string, unknown> = {}) => ({
+    branchId: "main",
+    createdBy: "staff1",
+    orderNumber: 300,
+    status: "cancelled",
+    paymentMethod: "cash",
+    createdAt: "2026-10-04T10:00:00.000Z",
+    subtotal: 500,
+    total: 500,
+    items: [{ productId: "p", qty: 1 }],
+    updatedBy: "staff1",
+    cancelledAt: "2026-10-04T10:30:00.000Z",
+    createdAtServer: Timestamp.now(),
+    ...extra,
+  });
+  // What restoreOrder writes.
+  const restore = (by: string, extra: Record<string, unknown> = {}) => ({
+    status: "completed",
+    restoredCount: 1,
+    restores: [{ cancelAt: "2026-10-04T10:30:00.000Z", at: "2026-10-04T11:00:00.000Z" }],
+    restoreTake: { id: "mut_restore_1", items: [{ productId: "p", qty: 1 }], take: true },
+    updatedAt: "2026-10-04T11:00:00.000Z",
+    updatedBy: by,
+    updatedByName: "Someone",
+    updatedAtServer: serverTimestamp(),
+    lastClientMutationId: "mut_restore_1",
+    appliedClientMutationIds: ["mut_restore_1"],
+    ...extra,
+  });
+
+  beforeEach(async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, "orders/c-own"), cancelled());
+      await setDoc(doc(db, "orders/c-pending"), cancelled({ paymentStatus: "pending" }));
+      await setDoc(doc(db, "orders/c-coworker"), cancelled({ createdBy: "staff2", updatedBy: "staff2" }));
+      await setDoc(
+        doc(db, "orders/c-old"),
+        cancelled({ createdAtServer: Timestamp.fromMillis(Date.now() - FIVE_DAYS_MS) }),
+      );
+      await setDoc(doc(db, "orders/c-twice"), cancelled({ restoredCount: 1 }));
+    });
+  });
+
+  it("staff restore their own cancelled order in their name, within the window", async () => {
+    await assertSucceeds(updateDoc(doc(staffAuth(), "orders/c-own"), restore("staff1")));
+    // A pending order stays pending (its payment fields are not touched).
+    await assertSucceeds(updateDoc(doc(staffAuth(), "orders/c-pending"), restore("staff1")));
+  });
+
+  it("the owner restores any cancelled order, any age", async () => {
+    await assertSucceeds(updateDoc(doc(ownerAuth(), "orders/c-old"), restore("owner1")));
+    await assertSucceeds(updateDoc(doc(ownerAuth(), "orders/c-coworker"), restore("owner1")));
+  });
+
+  it("staff can't restore a coworker's order, an old one, or without the cancel permission", async () => {
+    await assertFails(updateDoc(doc(staffAuth(), "orders/c-coworker"), restore("staff1")));
+    await assertFails(updateDoc(doc(staffAuth(), "orders/c-old"), restore("staff1")));
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "users/staff1"), {
+        role: "counter",
+        isActive: true,
+        branchIds: ["main"],
+        permissions: { canCancelOrders: false, canEditOrders: true },
+      });
+    });
+    await assertFails(updateDoc(doc(staffAuth(), "orders/c-own"), restore("staff1")));
+  });
+
+  it("a restore changes nothing else: no items, total, payment or refund on the way", async () => {
+    const ref = () => doc(ownerAuth(), "orders/c-pending");
+    // Owner too: the generic owner path never applies to a cancelled order.
+    await assertFails(updateDoc(ref(), restore("owner1", { total: 100 })));
+    await assertFails(updateDoc(ref(), restore("owner1", { items: [{ productId: "q", qty: 3 }] })));
+    await assertFails(updateDoc(ref(), restore("owner1", { paymentStatus: deleteField() })));
+    await assertFails(updateDoc(ref(), restore("owner1", { refundAmount: 100 })));
+    await assertFails(updateDoc(doc(staffAuth(), "orders/c-own"), restore("staff2")));
+  });
+
+  it("restoredCount goes up by exactly one; only a cancelled order is restored", async () => {
+    await assertFails(updateDoc(doc(ownerAuth(), "orders/c-twice"), restore("owner1")));
+    await assertSucceeds(updateDoc(doc(ownerAuth(), "orders/c-twice"), restore("owner1", { restoredCount: 2 })));
+    await assertFails(updateDoc(doc(ownerAuth(), "orders/c-own"), restore("owner1", { restoredCount: 3 })));
+    await assertFails(updateDoc(doc(ownerAuth(), "orders/c-own"), restore("owner1", { restoredCount: deleteField() })));
+  });
+
+  it("the restore log: exactly one new entry — the recorded cancel time and this write's time", async () => {
+    const ref = () => doc(ownerAuth(), "orders/c-own");
+    // Wrong cancel time (would move the hand-back to another drawer).
+    await assertFails(updateDoc(ref(), restore("owner1", { restores: [{ cancelAt: "2026-10-04T13:00:00.000Z", at: "2026-10-04T11:00:00.000Z" }] })));
+    // Restore time not this write's updatedAt.
+    await assertFails(updateDoc(ref(), restore("owner1", { restores: [{ cancelAt: "2026-10-04T10:30:00.000Z", at: "2026-10-05T11:00:00.000Z" }] })));
+    // Two entries at once / none.
+    await assertFails(
+      updateDoc(ref(), restore("owner1", {
+        restores: [
+          { cancelAt: "2026-10-04T10:30:00.000Z", at: "2026-10-04T11:00:00.000Z" },
+          { cancelAt: "2026-10-04T10:30:00.000Z", at: "2026-10-04T11:00:00.000Z" },
+        ],
+      })),
+    );
+    await assertFails(updateDoc(ref(), restore("owner1", { restores: deleteField() })));
+    await assertSucceeds(updateDoc(ref(), restore("owner1")));
+  });
+
+  it("staff can never write the cancel / restore history through an edit, and a new sale carries none", async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const { cancelledAt: _c, ...sale } = cancelled({ status: "completed" });
+      void _c;
+      await setDoc(doc(ctx.firestore(), "orders/sale-own"), sale);
+    });
+    const ref = () => doc(staffAuth(), "orders/sale-own");
+    await assertFails(updateDoc(ref(), { restores: [{ cancelAt: "2026-10-04T10:05:00.000Z", at: "2030-01-01T00:00:00.000Z" }], updatedBy: "staff1" }));
+    await assertFails(updateDoc(ref(), { restoredCount: 3, updatedBy: "staff1" }));
+    await assertFails(updateDoc(ref(), { restoreTake: { id: "x", items: [], take: false }, updatedBy: "staff1" }));
+    await assertFails(updateDoc(ref(), { cancelledAt: "2026-10-04T10:05:00.000Z", updatedBy: "staff1" }));
+    // A cancel sets it (as the app writes a cancel).
+    await assertSucceeds(updateDoc(ref(), { status: "cancelled", cancelledAt: "2026-10-04T12:00:00.000Z", updatedAt: "2026-10-04T12:00:00.000Z", updatedBy: "staff1" }));
+    // Create: none of it on a new sale.
+    const fresh = {
+      branchId: "main",
+      createdBy: "staff1",
+      orderNumber: 901,
+      status: "completed",
+      paymentMethod: "cash",
+      createdAt: "2026-10-04T10:00:00.000Z",
+      subtotal: 500,
+      total: 500,
+      items: [{ productId: "p", qty: 1 }],
+      createdAtServer: serverTimestamp(),
+    };
+    await assertFails(setDoc(doc(staffAuth(), "orders/new-r1"), { ...fresh, restores: [{ cancelAt: "a", at: "b" }] }));
+    await assertFails(setDoc(doc(staffAuth(), "orders/new-r2"), { ...fresh, cancelledAt: "2026-10-04T10:00:00.000Z" }));
+    await assertSucceeds(setDoc(doc(staffAuth(), "orders/new-r3"), fresh));
+  });
+
+  it("an order cancelled online by the older app (no cancelledAt, server stamp) restores with its stored time", async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const { cancelledAt: _c, ...legacy } = cancelled({
+        updatedAt: "2026-10-04T10:20:00.000Z",
+        updatedAtServer: Timestamp.fromMillis(Date.parse("2026-10-04T10:20:00.350Z")),
+      });
+      void _c;
+      await setDoc(doc(ctx.firestore(), "orders/c-legacy"), legacy);
+    });
+    const ref = () => doc(ownerAuth(), "orders/c-legacy");
+    // The parsed server time (what the app showed) is not what is stored: refused.
+    await assertFails(
+      updateDoc(ref(), restore("owner1", { restores: [{ cancelAt: "2026-10-04T10:20:00.350Z", at: "2026-10-04T11:00:00.000Z" }] })),
+    );
+    await assertSucceeds(
+      updateDoc(ref(), restore("owner1", { restores: [{ cancelAt: "2026-10-04T10:20:00.000Z", at: "2026-10-04T11:00:00.000Z" }] })),
+    );
+  });
+
+  it("an outdated app's cancel (no cancel time) and a refund on a restored order without its life are refused", async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const { cancelledAt: _c, ...sale } = cancelled({ status: "completed", restoredCount: 1 });
+      void _c;
+      await setDoc(doc(ctx.firestore(), "orders/r-sale"), sale);
+    });
+    const ref = () => doc(ownerAuth(), "orders/r-sale");
+    await assertFails(updateDoc(ref(), { status: "cancelled", updatedAt: "2026-10-04T12:00:00.000Z", updatedBy: "owner1" }));
+    await assertFails(
+      updateDoc(ref(), { status: "cancelled", cancelledAt: "2026-10-04T12:00:00.000Z", updatedAt: "2026-10-04T12:01:00.000Z", updatedBy: "owner1" }),
+    );
+    // Staff refund (the refund log rule): the entry must carry life 1 here.
+    const refund = (life?: number) => ({
+      refundAmount: 100,
+      refundReason: "Wrong item",
+      refundedAt: "2026-10-04T12:30:00.000Z",
+      refundedBy: "staff1",
+      refundedByName: "Staff",
+      refundCount: 1,
+      refunds: [{ amount: 100, at: "2026-10-04T12:30:00.000Z", ...(life === undefined ? {} : { life }) }],
+    });
+    await assertFails(updateDoc(doc(staffAuth(), "orders/r-sale"), refund()));
+    await assertFails(updateDoc(doc(staffAuth(), "orders/r-sale"), refund(0)));
+    await assertSucceeds(updateDoc(doc(staffAuth(), "orders/r-sale"), refund(1)));
+  });
+
+  it("a coworker uploads the maker's saved restore, stamped, in the maker's name", async () => {
+    await assertSucceeds(
+      updateDoc(
+        doc(coworkerAuth(), "orders/c-own"),
+        restore("staff1", { uploadedBy: "staff2", uploadedByName: "Up", uploadedAt: serverTimestamp() }),
+      ),
+    );
+  });
+
+  it("the restored order can be cancelled again (as the app writes a cancel)", async () => {
+    await assertSucceeds(updateDoc(doc(staffAuth(), "orders/c-own"), restore("staff1")));
+    await assertSucceeds(
+      updateDoc(doc(staffAuth(), "orders/c-own"), {
+        status: "cancelled",
+        cancelledAt: "2026-10-04T12:00:00.000Z",
+        updatedAt: "2026-10-04T12:00:00.000Z",
+        updatedBy: "staff1",
+        lastClientMutationId: "mut_cancel_2",
+        appliedClientMutationIds: ["mut_restore_1", "mut_cancel_2"],
+      }),
+    );
   });
 });

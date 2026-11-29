@@ -176,8 +176,14 @@ test.describe("server rules — staff orders", () => {
     const staff = await staffToken();
     const owner = await ownerToken();
     const as = (w: Json) => commitAs(staff.idToken, [w]);
+    // As the app writes a cancel: its own time as cancelledAt and updatedAt.
+    const at = new Date().toISOString();
     const cancel = (path: string, by = staff.uid) =>
-      updateWrite(path, { status: "cancelled", updatedBy: by }, { mask: ["status", "updatedBy"] });
+      updateWrite(
+        path,
+        { status: "cancelled", updatedBy: by, cancelledAt: at, updatedAt: at },
+        { mask: ["status", "updatedBy", "cancelledAt", "updatedAt"] },
+      );
 
     const fresh = await seedOrder(staff.uid);
     expect((await as(updateWrite(fresh, { customerPhone: "0300" }, { mask: ["customerPhone"] }))).status).toBe(200);

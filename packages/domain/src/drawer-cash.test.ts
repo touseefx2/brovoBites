@@ -226,3 +226,115 @@ describe("drawerWindow", () => {
     expect(w2.toMs).toBe(w.toMs);
   });
 });
+
+describe("drawerCash — restore (cancel undone)", () => {
+  // The day split in two drawers: W1 10:00→14:00, W2 14:00→next day 05:00.
+  const MID = Date.parse("2026-11-25T14:00:00.000Z");
+  const W1: DrawerWindow = { fromMs: FROM, toMs: MID - 1, reopened: false };
+  const W2: DrawerWindow = { fromMs: MID, toMs: TO, reopened: true };
+  const at = (hhmm: string) => `2026-11-25T${hhmm}:00.000Z`;
+  const pair = (cancel: string, restore: string) => ({ cancelAt: at(cancel), at: at(restore) });
+  const inDrawer = (win: DrawerWindow, orders: Order[]) =>
+    drawerCash({
+      dateKey: DAY,
+      window: win,
+      dayStartMs: FROM,
+      ownerUids: new Set([OWNER]),
+      orders,
+      expenses: [],
+      openingBalance: 0,
+    }).expected;
+
+  it("sold, cancelled and restored in one drawer: counted once, like a normal sale", () => {
+    const o = order({ createdAt: at("12:00"), restores: [pair("12:05", "12:10")], restoredCount: 1 });
+    expect(inDrawer(W1, [o])).toBe(1000);
+    expect(run([o]).expected).toBe(1000);
+  });
+
+  it("cancelled in the sale's drawer, restored after it closed: the new drawer takes the cash", () => {
+    const o = order({ createdAt: at("12:00"), restores: [pair("12:05", "15:00")], restoredCount: 1 });
+    expect(inDrawer(W1, [o])).toBe(0); // sale − cancel (as it closed)
+    expect(inDrawer(W2, [o])).toBe(1000);
+  });
+
+  it("sold in an earlier drawer, cancelled and restored in this one: nets to nothing here", () => {
+    const o = order({ createdAt: at("12:00"), restores: [pair("15:00", "15:10")], restoredCount: 1 });
+    expect(inDrawer(W1, [o])).toBe(1000);
+    expect(inDrawer(W2, [o])).toBe(0);
+  });
+
+  it("restored, then cancelled again in the same drawer: the second cancel hands back what the restore took", () => {
+    const o = order({
+      status: "cancelled",
+      createdAt: at("12:00"),
+      restores: [pair("12:05", "15:00")],
+      cancelledAt: at("15:30"),
+      updatedAt: at("15:30"),
+      restoredCount: 1,
+    });
+    expect(inDrawer(W1, [o])).toBe(0);
+    expect(inDrawer(W2, [o])).toBe(0);
+    expect(run([o]).expected).toBe(0);
+  });
+
+  it("two cancel/restore cycles across a closed drawer: every take-in counts", () => {
+    const o = order({ createdAt: at("12:00"), restores: [pair("12:05", "15:00"), pair("15:30", "15:40")], restoredCount: 2 });
+    expect(inDrawer(W1, [o])).toBe(0);
+    expect(inDrawer(W2, [o])).toBe(1000); // +1000 −1000 +1000
+  });
+
+  it("a still-pending credit sale: neither the cancel nor the restore moves cash", () => {
+    const o = order({ paymentStatus: "pending", restores: [pair("12:05", "15:00")], restoredCount: 1 });
+    expect(inDrawer(W1, [o])).toBe(0);
+    expect(inDrawer(W2, [o])).toBe(0);
+  });
+
+  it("paid later, cancelled, restored in another drawer: collected at paidAt, hand-back and take-in each in their drawer", () => {
+    const o = order({ createdAt: at("11:00"), paidAt: at("12:00"), restores: [pair("13:00", "15:00")], restoredCount: 1 });
+    expect(inDrawer(W1, [o])).toBe(0); // collected 1000 − cancel 1000
+    expect(inDrawer(W2, [o])).toBe(1000);
+  });
+
+  it("a refund before the cancel: only what was left goes back and comes in again", () => {
+    const o = order({
+      createdAt: at("12:00"),
+      refundAmount: 300,
+      refunds: [{ amount: 300, at: at("12:01") }],
+      restores: [pair("12:05", "15:00")],
+      restoredCount: 1,
+    });
+    expect(inDrawer(W1, [o])).toBe(0); // 1000 − 300 − 700
+    expect(inDrawer(W2, [o])).toBe(700);
+  });
+
+  it("a refund after the restore leaves at its own time — never twice", () => {
+    const o = order({
+      createdAt: at("12:00"),
+      refundAmount: 300,
+      refunds: [{ amount: 300, at: at("15:30") }],
+      restores: [pair("12:05", "15:00")],
+      restoredCount: 1,
+    });
+    expect(inDrawer(W1, [o])).toBe(0);
+    expect(inDrawer(W2, [o])).toBe(700); // +1000 in, −300 refund
+  });
+
+  it("a stale cancelledAt (from before the latest restore) is ignored: updatedAt is that cancel's time", () => {
+    const o = order({
+      status: "cancelled",
+      createdAt: at("12:00"),
+      restores: [pair("12:05", "13:00")],
+      cancelledAt: at("12:05"),
+      updatedAt: at("15:00"),
+      restoredCount: 1,
+    });
+    expect(inDrawer(W1, [o])).toBe(1000); // sale − cancel + restore
+    expect(inDrawer(W2, [o])).toBe(-1000); // the second cancel hands it back here
+  });
+
+  it("cancel time: cancelledAt wins over updatedAt", () => {
+    const o = order({ status: "cancelled", createdAt: at("12:00"), cancelledAt: at("12:05"), updatedAt: at("15:00") });
+    expect(inDrawer(W1, [o])).toBe(0);
+    expect(inDrawer(W2, [o])).toBe(0);
+  });
+});

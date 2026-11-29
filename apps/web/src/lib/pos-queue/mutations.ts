@@ -10,6 +10,7 @@ import {
   amendOrderTotals,
   canMarkOrderPaid,
   canMarkOrderUnpaid,
+  canRestoreOrder,
   isPaymentMethod,
   money,
   orderRefundableAmount,
@@ -182,10 +183,12 @@ export async function enqueueOrderCancel(params: {
 }): Promise<Order> {
   const order = await latestQueuedOrder(params.order);
   if (order.status === "cancelled") throw new Error("This order is already cancelled.");
+  const cancelAt = shopNow().toISOString();
   const orderAfter: Order = {
     ...order,
     status: "cancelled",
-    updatedAt: shopNow().toISOString(),
+    cancelledAt: cancelAt,
+    updatedAt: cancelAt,
     updatedBy: params.user.uid,
     updatedByName: params.user.displayName || params.user.email,
   };
@@ -195,6 +198,54 @@ export async function enqueueOrderCancel(params: {
     orderBefore: order,
     orderAfter,
     user: params.user,
+    occurredAt: cancelAt,
+  });
+  return orderAfter;
+}
+
+/**
+ * Queue an undo of a cancel (order restored: a sale again, stock taken again).
+ * Same people as the cancel (canRestoreOrder). Returns orderAfter for UI.
+ * Caller should kickSync().
+ */
+export async function enqueueOrderRestore(params: {
+  order: Order;
+  user: AppUser;
+  /** Shop business-day hours — the staff window, as for the cancel. */
+  hours?: Parameters<typeof canRestoreOrder>[3];
+}): Promise<Order> {
+  const order = await latestQueuedOrder(params.order);
+  if (order.status !== "cancelled") throw new Error("This order is not cancelled.");
+  if (!canRestoreOrder(params.user, order, shopNow().getTime(), params.hours)) {
+    throw new Error("You can't restore this order.");
+  }
+  // Undoing this PC's own cancel that is still queued? Tie them together.
+  const pending = (await listActiveQueuedMutations())
+    .filter((m) => m.orderId === order.id)
+    .sort((a, b) => a.enqueuedAt - b.enqueuedAt);
+  const last = pending[pending.length - 1];
+  const restoresCancelId = last?.kind === "cancel" ? last.mutationId : undefined;
+  const now = shopNow().toISOString();
+  const orderAfter: Order = {
+    ...order,
+    status: "completed",
+    restoredCount: (order.restoredCount ?? 0) + 1,
+    restores: [
+      ...(order.restores ?? []),
+      { cancelAt: order.cancelledAt ?? order.updatedAt ?? order.createdAt, at: now },
+    ],
+    updatedAt: now,
+    updatedBy: params.user.uid,
+    updatedByName: params.user.displayName || params.user.email,
+  };
+  await enqueueMutation({
+    kind: "restore",
+    orderId: order.id,
+    orderBefore: order,
+    orderAfter,
+    user: params.user,
+    ...(restoresCancelId ? { restoresCancelId } : {}),
+    occurredAt: now,
   });
   return orderAfter;
 }

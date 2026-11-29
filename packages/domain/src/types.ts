@@ -235,12 +235,44 @@ export interface Order {
   paidAt?: string;
   paidBy?: string;
   paidByName?: string;
+  /**
+   * How many times a cancel was undone (order restored). Keeps each cancel's
+   * stock give-back and each restore's take-again a separate, retry-safe step
+   * (see restockKey). Absent = never restored.
+   */
+  restoredCount?: number;
+  /** ISO shop time of the latest cancel (older cancelled orders: see updatedAt). */
+  cancelledAt?: string;
+  /**
+   * Every cancel that was undone, in order: when that cancel was made and
+   * when it was undone. The drawer counts each hand-back and each take-in at
+   * its own time (the drawers may differ — drawerCash). Append-only.
+   */
+  restores?: OrderRestoreEntry[];
+  /**
+   * What the latest restore takes from stock (the cancelled order's items, or
+   * nothing when it was fully refunded) — so a retry of that restore takes the
+   * same, whatever the order became since (edited, refunded).
+   */
+  restoreTake?: { id: string; items: OrderItem[]; take: boolean };
+}
+
+export interface OrderRestoreEntry {
+  /** When the undone cancel was made. */
+  cancelAt: string;
+  /** When it was undone (the restore). */
+  at: string;
 }
 
 export interface OrderRefund {
   amount: number;
   /** ISO time the refund was given. */
   at: string;
+  /**
+   * The sale "life" (restoredCount) it was given in — a retry of a full
+   * refund gives the stock back under that life's key (restockKey).
+   */
+  life?: number;
 }
 
 /** 80mm roll prints 72mm wide, 58mm roll prints 48mm; "custom" uses receiptPrintWidthMm. */
@@ -417,6 +449,8 @@ export type ActivityChange =
       refund?: { amount: number; reason?: string; totalRefunded: number };
       /** A payment-status change (mark paid / set back to pending) — not an edit. */
       payment?: { to: "paid" | "pending"; method: PaymentMethod; amount: number };
+      /** A cancel undone: the order is a sale again (before = cancelled bill, after = restored). */
+      restored?: boolean;
     }
   | {
       kind: "expense";

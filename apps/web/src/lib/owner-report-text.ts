@@ -45,6 +45,7 @@ export const EVENT_KEY: Record<ReportEventKind, MessageKey> = {
   edit: "evEdit",
   payment: "evPaymentReceived",
   cancel: "evCancel",
+  restore: "evRestore",
   refund: "evRefund",
   delete: "evDelete",
   expenseAdd: "evExpenseAdd",

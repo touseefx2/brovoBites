@@ -416,7 +416,7 @@ test("payment pending: no customer needed, prints Pending, badge, not in the dra
   // ── Owner cancels it: no cash goes back, the drawer stays at its opening ──
   await ownerPos.goto();
   sheet = await ownerPos.openOrder(customer);
-  await sheet.getByRole("button", { name: "Cancel this order" }).click();
+  await sheet.getByRole("button", { name: "Cancel order" }).click();
   await expect(op.getByRole("alertdialog", { name: "Cancel this order?" })).toContainText(
     "Payment was never received — no cash goes back from the drawer.",
   );

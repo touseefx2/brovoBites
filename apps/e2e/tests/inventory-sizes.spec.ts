@@ -706,7 +706,7 @@ test("a sale cancelled while offline gives its stock back — on screen at once,
     await expectOnSheet("38");
 
     const order = await pos.openOrder(customer);
-    await order.getByRole("button", { name: "Cancel this order" }).click();
+    await order.getByRole("button", { name: "Cancel order" }).click();
     await confirmAlert(page, "Cancel this order?");
     await acknowledgeSuccess(page, "Order cancelled");
     await expectOnSheet("40");

@@ -16,6 +16,7 @@ import type {
   Order,
   OrderItem,
   OrderRefund,
+  OrderRestoreEntry,
   OrderType,
   PaymentMethod,
   Product,
@@ -191,6 +192,10 @@ export function asOrder(id: string, data: DocumentData): Order {
     ...(data.refundedBy ? { refundedBy: String(data.refundedBy) } : {}),
     ...(data.refundedByName ? { refundedByName: String(data.refundedByName) } : {}),
     ...(data.refundCount ? { refundCount: Number(data.refundCount) } : {}),
+    ...(Number(data.restoredCount) > 0 ? { restoredCount: Number(data.restoredCount) } : {}),
+    ...(Array.isArray(data.restores) ? { restores: asOrderRestores(data.restores) } : {}),
+    ...(asRestoreTake(data.restoreTake) ? { restoreTake: asRestoreTake(data.restoreTake)! } : {}),
+    ...(typeof data.cancelledAt === "string" && data.cancelledAt ? { cancelledAt: data.cancelledAt } : {}),
     ...(Array.isArray(data.refunds) ? { refunds: asOrderRefunds(data.refunds) } : {}),
     ...(data.reviewSentCount ? { reviewSentCount: Number(data.reviewSentCount) } : {}),
     ...(firestoreTimeToIso(data.reviewSentAtServer)
@@ -216,8 +221,30 @@ export function asOrderRefunds(raw: unknown[]): OrderRefund[] {
     const e = (r && typeof r === "object" ? r : {}) as Record<string, unknown>;
     const amount = Number(e.amount) || 0;
     const at = typeof e.at === "string" ? e.at : "";
-    return amount > 0 && at ? [{ amount, at }] : [];
+    const life = typeof e.life === "number" && e.life >= 0 ? { life: e.life } : {};
+    return amount > 0 && at ? [{ amount, at, ...life }] : [];
   });
+}
+
+/** The append-only log of undone cancels (Order.restores). */
+export function asOrderRestores(raw: unknown[]): OrderRestoreEntry[] {
+  return raw.flatMap((r) => {
+    const e = (r && typeof r === "object" ? r : {}) as Record<string, unknown>;
+    // An entry copies the stored cancel time as is: a very old order may hold a Timestamp.
+    const cancelAt = typeof e.cancelAt === "string" ? e.cancelAt : (firestoreTimeToIso(e.cancelAt) ?? "");
+    const at = typeof e.at === "string" ? e.at : "";
+    return cancelAt && at ? [{ cancelAt, at }] : [];
+  });
+}
+
+function asRestoreTake(raw: unknown): Order["restoreTake"] | null {
+  const e = (raw && typeof raw === "object" ? raw : null) as Record<string, unknown> | null;
+  if (!e || typeof e.id !== "string" || !e.id) return null;
+  return {
+    id: e.id,
+    items: Array.isArray(e.items) ? e.items.map(asOrderItem) : [],
+    take: e.take === true,
+  };
 }
 
 /**

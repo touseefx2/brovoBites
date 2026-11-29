@@ -157,10 +157,10 @@ export function isQueueFailed(q: QueuedOrder): boolean {
   return q.status === "failed" || q.stockStatus === "failed";
 }
 
-export type MutationKind = "edit" | "cancel" | "refund" | "delete" | "payment";
+export type MutationKind = "edit" | "cancel" | "refund" | "delete" | "payment" | "restore";
 
 /** Why sync dropped a change (OrderConflictError reason on the cloud). */
-export type MutationDropReason = "deleted" | "cancelled" | "refunded" | "paid" | "unpaid";
+export type MutationDropReason = "deleted" | "cancelled" | "refunded" | "paid" | "unpaid" | "restored";
 
 /** Offline edit / cancel / refund / delete / payment — synced after create queue. */
 export interface QueuedMutation {
@@ -177,6 +177,11 @@ export interface QueuedMutation {
   paymentTo?: "paid" | "pending";
   /** kind "payment" + paymentTo "paid": the method the customer actually paid with. */
   paidMethod?: PaymentMethod;
+  /**
+   * kind "restore": the queued cancel (same PC) it undoes, if that cancel was
+   * still in the queue — if the cancel is dropped, the restore is too.
+   */
+  restoresCancelId?: string;
   /** Skip stock restore on cancel/delete when stock was never deducted. */
   skipStockRestore?: boolean;
   user: AppUser;

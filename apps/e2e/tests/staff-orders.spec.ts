@@ -43,11 +43,11 @@ test.describe("staff order policy", () => {
     let sheet = await pos.openOrder(customer);
     await expect(sheet.getByRole("button", { name: "Delete order" })).toHaveCount(0);
     await expect(sheet.getByRole("button", { name: "Refund order" })).toBeVisible();
-    await expect(sheet.getByRole("button", { name: "Cancel this order" })).toBeVisible();
+    await expect(sheet.getByRole("button", { name: "Cancel order" })).toBeVisible();
 
-    await sheet.getByRole("button", { name: "Add item", exact: true }).click();
-    await sheet.getByPlaceholder("Search menu…").fill("Mint Margarita");
-    await sheet.getByRole("button", { name: /Mint Margarita/ }).first().click();
+    // Wide screen: the menu sits beside the bill — search, tap the card.
+    await sheet.getByTestId("order-menu-search").fill("Mint Margarita");
+    await sheet.getByTestId("order-menu-item").filter({ hasText: "Mint Margarita" }).first().click();
     await expect(sheet.locator("footer")).toContainText("Rs 580");
     await sheet.getByRole("button", { name: "Save changes" }).click();
     await confirmAlert(page, "Save order changes?");
@@ -148,7 +148,7 @@ test.describe("staff order policy", () => {
 
     const sheet = await pos.openOrder(customer);
     await expect(sheet.getByRole("button", { name: "Delete order" })).toHaveCount(0);
-    await sheet.getByRole("button", { name: "Cancel this order" }).click();
+    await sheet.getByRole("button", { name: "Cancel order" }).click();
     await confirmAlert(page, "Cancel this order?");
     await acknowledgeSuccess(page, "Order cancelled");
 
@@ -162,7 +162,7 @@ test.describe("staff order policy", () => {
 
     // The cancelled order: no more actions for staff (and never delete).
     const again = await pos.openOrder(customer);
-    for (const name of ["Refund order", "Cancel this order", "Delete order", "Save changes"]) {
+    for (const name of ["Refund order", "Cancel order", "Delete order", "Save changes"]) {
       await expect(again.getByRole("button", { name, exact: true })).toHaveCount(0);
     }
     await context.close();
@@ -188,9 +188,10 @@ test.describe("staff order policy", () => {
     await pos.goto();
     const sheet = await pos.openOrder(customer);
     await expect(sheet).toContainText("Only the owner can edit orders");
-    for (const name of ["Add item", "Save changes", "Refund order", "Cancel this order", "Delete order"]) {
+    for (const name of ["Add item", "Save changes", "Refund order", "Cancel order", "Delete order"]) {
       await expect(sheet.getByRole("button", { name, exact: true })).toHaveCount(0);
     }
+    await expect(sheet.getByTestId("order-menu-picker")).toHaveCount(0);
     await expect(sheet.getByText("Order actions")).toHaveCount(0);
 
     // Same order through the admin Orders page (staff view).
@@ -200,14 +201,21 @@ test.describe("staff order policy", () => {
     await card.click();
     const adminSheet = orderSheet(page);
     await expect(adminSheet).toBeVisible();
-    for (const name of ["Add item", "Refund order", "Cancel this order", "Delete order"]) {
+    for (const name of ["Add item", "Refund order", "Cancel order", "Delete order"]) {
       await expect(adminSheet.getByRole("button", { name, exact: true })).toHaveCount(0);
     }
+    // Wide screen: no "Add item" button anyway — the menu would sit beside the bill.
+    await expect(adminSheet.getByTestId("order-menu-picker")).toHaveCount(0);
+    await expect(adminSheet.getByRole("button", { name: "Save changes" })).toHaveCount(0);
 
     // Server refuses the same changes made directly (DevTools / old client).
     const path = `orders/${ownerSale.id}`;
     const cancel = await commitAs(staff.idToken, [
-      updateWrite(path, { status: "cancelled", updatedBy: staff.uid }, { mask: ["status", "updatedBy"] }),
+      updateWrite(
+        path,
+        { status: "cancelled", updatedBy: staff.uid, cancelledAt: "2026-11-29T10:00:00.000Z", updatedAt: "2026-11-29T10:00:00.000Z" },
+        { mask: ["status", "updatedBy", "cancelledAt", "updatedAt"] },
+      ),
     ]);
     expect(cancel.status, cancel.body).toBe(403);
     const refund = await commitAs(staff.idToken, [

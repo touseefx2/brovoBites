@@ -109,8 +109,9 @@ test("staff permission switches hide the controls and the server agrees", async 
     let sheet = await pos.openOrder(orderId);
     await expect(sheet).toContainText("Only the owner can edit orders");
     await expect(sheet.getByRole("button", { name: "Add item", exact: true })).toHaveCount(0);
+    await expect(sheet.getByTestId("order-menu-picker")).toHaveCount(0);
     await expect(sheet.getByRole("button", { name: "Refund order" })).toBeVisible();
-    await expect(sheet.getByRole("button", { name: "Cancel this order" })).toBeVisible();
+    await expect(sheet.getByRole("button", { name: "Cancel order" })).toBeVisible();
     await expect(sheet.getByRole("button", { name: "Delete order" })).toHaveCount(0);
     expect(await asStaff(edit), "edit with canEditOrders off").toBe(403);
     await session.context.close();
@@ -121,9 +122,9 @@ test("staff permission switches hide the controls and the server agrees", async 
     pos = new Pos(session.page);
     await pos.goto();
     sheet = await pos.openOrder(orderId);
-    await expect(sheet.getByRole("button", { name: "Add item", exact: true })).toBeVisible();
+    await expect(sheet.getByTestId("order-menu-picker")).toBeVisible(); // editable: menu beside the bill
     await expect(sheet.getByRole("button", { name: "Refund order" })).toHaveCount(0);
-    await expect(sheet.getByRole("button", { name: "Cancel this order" })).toHaveCount(0);
+    await expect(sheet.getByRole("button", { name: "Cancel order" })).toHaveCount(0);
     await sheet.getByRole("button", { name: "Close" }).last().click();
     expect(await asStaff(refund(50)), "refund with canCancelOrders off").toBe(403);
     expect(await asStaff(cancel), "cancel with canCancelOrders off").toBe(403);

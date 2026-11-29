@@ -15,6 +15,9 @@ export function visibleDropReason(m: QueuedMutation): SyncIssueReason | null {
   if (m.outcome !== "dropped") return null;
   if (m.kind === "payment") return "paymentDropped";
   if (m.kind === "refund" && m.droppedReason === "unpaid") return "refundUnpaid";
+  // The cashier thinks the sale is back (or gone): the drawer may not match.
+  if (m.kind === "restore") return "restoreDropped";
+  if (m.kind === "cancel" && m.droppedReason === "restored") return "cancelRestored";
   return null;
 }
 
@@ -53,13 +56,17 @@ export type SyncIssueReason =
    */
   | "paymentDropped"
   /** Refund NOT saved: the order's payment is pending (i18n: refundUnpaidDropped). */
-  | "refundUnpaid";
+  | "refundUnpaid"
+  /** Restore NOT saved: the order was cancelled / restored again elsewhere first (i18n: restoreDropped). */
+  | "restoreDropped"
+  /** Cancel NOT saved: the order was restored on another device meanwhile (i18n: cancelRestoredDropped). */
+  | "cancelRestored";
 
 export type SyncIssue = {
   id: string;
   kind: "sale" | "change" | "expense";
   /** Mutation / expense action. */
-  action?: "edit" | "cancel" | "delete" | "refund" | "payment" | "create" | "update";
+  action?: "edit" | "cancel" | "delete" | "refund" | "payment" | "restore" | "create" | "update";
   /** action "payment": mark paid, or set back to payment pending. */
   paymentTo?: "paid" | "pending";
   /** Dropped by the cloud (never applied) — state is "failed" (needs attention). */

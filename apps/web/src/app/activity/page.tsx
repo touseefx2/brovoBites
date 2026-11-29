@@ -17,7 +17,7 @@ import { LoadError, PageSpinner } from "@/components/Loading";
 import { ActivityLogList } from "@/components/ActivityLogPanel";
 import { useRetryOnReconnect } from "@/lib/use-retry-on-reconnect";
 import { listLocalActivityLogs, subscribeQueue } from "@/lib/pos-queue";
-import { isPaymentLog, isRefundLog } from "@/lib/activity-change";
+import { isPaymentLog, isRefundLog, isRestoreLog } from "@/lib/activity-change";
 import { mergeActivityLogs } from "@/lib/activity-merge";
 import {
   fetchBranches,
@@ -255,9 +255,12 @@ function ActivityPageInner() {
         if (!isRefundLog(log)) return false;
       } else if (actionFilter === "payment") {
         if (!isPaymentLog(log)) return false;
+      } else if (actionFilter === "cancel") {
+        // A cancel undone (restored) sits with the cancels.
+        if (log.action !== "cancel" && !isRestoreLog(log)) return false;
       } else if (actionFilter !== "all") {
         if (log.action !== actionFilter) return false;
-        if (actionFilter === "update" && (isRefundLog(log) || isPaymentLog(log))) return false;
+        if (actionFilter === "update" && (isRefundLog(log) || isPaymentLog(log) || isRestoreLog(log))) return false;
       }
 
       if (q) {

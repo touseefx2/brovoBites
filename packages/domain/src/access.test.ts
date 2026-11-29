@@ -21,6 +21,8 @@ import {
   canManageStaff,
   canReceiveStock,
   canRefundOrder,
+  canRestoreOrder,
+  restockKey,
   canEditManagedUser,
   canDeactivateUser,
   canManageOwners,
@@ -162,6 +164,29 @@ describe("order window", () => {
     expect(
       canEditOrder(user({ role: "counter", uid: "staff", permissions: allOff }), order, lateSameDay, hours),
     ).toBe(false);
+  });
+
+  it("restore (undo cancel): same people and window as the cancel, only a cancelled order", () => {
+    const cancelled = { ...order, status: "cancelled" as const };
+    const owner = user({ role: "owner" });
+    const staff = user({ role: "counter", uid: "staff", permissions: allOn });
+    expect(canRestoreOrder(owner, cancelled, afterClose, hours)).toBe(true);
+    expect(canRestoreOrder(owner, { ...cancelled, status: "completed" }, afterClose, hours)).toBe(false);
+    expect(canRestoreOrder(staff, cancelled, lateSameDay, hours)).toBe(true);
+    expect(canRestoreOrder(staff, cancelled, afterClose, hours)).toBe(false);
+    expect(canRestoreOrder(staff, { ...cancelled, createdBy: "other" }, lateSameDay, hours)).toBe(false);
+    expect(
+      canRestoreOrder(user({ role: "counter", uid: "staff", permissions: allOff }), cancelled, lateSameDay, hours),
+    ).toBe(false);
+    expect(canRestoreOrder(user({ role: "owner", isActive: false }), cancelled, afterClose, hours)).toBe(false);
+  });
+
+  it("restockKey: one give-back per sale life (the old key until a restore)", () => {
+    expect(restockKey("o1")).toBe("restock_o1");
+    expect(restockKey("o1", 0)).toBe("restock_o1");
+    expect(restockKey("o1", null)).toBe("restock_o1");
+    expect(restockKey("o1", 1)).toBe("restock_o1_r1");
+    expect(restockKey("o1", 2)).toBe("restock_o1_r2");
   });
 
   it("staff cancel only own order until its business day ends", () => {

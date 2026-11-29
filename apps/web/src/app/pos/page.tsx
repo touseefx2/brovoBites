@@ -1786,10 +1786,10 @@ function PosApp() {
 
       {error ? <div className="toast-error m-3 shrink-0">{error}</div> : null}
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[auto_minmax(0,1fr)] lg:grid-cols-[208px_minmax(0,1fr)_320px] lg:grid-rows-[minmax(0,1fr)] xl:grid-cols-[232px_minmax(0,1fr)_360px]">
+      <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[auto_minmax(0,1fr)] lg:grid-cols-[188px_minmax(0,1fr)_320px] lg:grid-rows-[minmax(0,1fr)] xl:grid-cols-[204px_minmax(0,1fr)_350px]">
         <aside className="pos-cats shrink-0 p-2 lg:overflow-auto lg:p-3" aria-label={t("menu")}>
           <p className="pos-cats-title">{t("menu")}</p>
-          <div className="flex gap-2 overflow-x-auto pb-1 lg:flex-col lg:gap-2 lg:overflow-visible lg:pb-0">
+          <div className="flex gap-2 overflow-x-auto pb-1 lg:flex-col lg:gap-1.5 lg:overflow-visible lg:pb-0">
             <button
               type="button"
               className={`pos-cat-btn ${categoryId === "all" ? "is-active" : ""}`}

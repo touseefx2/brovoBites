@@ -120,6 +120,33 @@ export function canCancelOrder(
   return inStaffOrderWindow(order, nowMs, hours);
 }
 
+/**
+ * Undo a cancel (the order is a sale again, stock taken again, logged). The
+ * same people as the cancel itself: the owner any time, staff their own order
+ * until its business day ends (canCancelOrders). Not a fraud path — it only
+ * raises what the drawer expects.
+ */
+export function canRestoreOrder(
+  user: AppUser,
+  order: { createdBy: string; createdAt: string; status: OrderStatus },
+  /** Pass the server-corrected clock (shopNow) — the PC clock may be off. */
+  nowMs: number = Date.now(),
+  hours: BusinessDayHours = DEFAULT_BUSINESS_DAY_HOURS,
+): boolean {
+  if (order.status !== "cancelled") return false;
+  return canCancelOrder(user, order, nowMs, hours);
+}
+
+/**
+ * Id prefix of the stock given back when an order stops being a sale (cancel,
+ * delete, full refund). One give-back per sale "life": after a restore the
+ * next one gets its own key, so it is not skipped as already done.
+ */
+export function restockKey(orderId: string, restoredCount?: number | null): string {
+  const n = Number(restoredCount ?? 0);
+  return n > 0 ? `restock_${orderId}_r${n}` : `restock_${orderId}`;
+}
+
 /** Only owner can permanently delete an order. */
 export function canDeleteOrder(user: AppUser): boolean {
   return user.isActive && user.role === "owner";

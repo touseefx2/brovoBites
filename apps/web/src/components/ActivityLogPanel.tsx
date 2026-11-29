@@ -4,14 +4,15 @@ import type { ActivityEntityType, ActivityLog } from "@bravobites/domain";
 import { formatOrderDateTime } from "@bravobites/domain";
 import { ActivityChangeView } from "@/components/ActivityChangeView";
 import { useLocale } from "@/i18n/locale-context";
-import { buildLogView, isPaymentLog, isRefundLog, paymentFromLog } from "@/lib/activity-change";
+import { buildLogView, isPaymentLog, isRefundLog, isRestoreLog, paymentFromLog } from "@/lib/activity-change";
 
-type Tone = "create" | "update" | "delete" | "cancel" | "refund" | "payment" | "unpaid";
+type Tone = "create" | "update" | "delete" | "cancel" | "refund" | "payment" | "unpaid" | "restore";
 
 function toneFor(log: ActivityLog, isRefund: boolean): Tone {
   if (isRefund) return "refund";
   const payment = paymentFromLog(log);
   if (payment) return payment.to === "paid" ? "payment" : "unpaid";
+  if (isRestoreLog(log)) return "restore";
   if (log.action === "delete") return "delete";
   if (log.action === "cancel") return "cancel";
   if (log.action === "update") return "update";
@@ -38,6 +39,11 @@ const TONE: Record<Tone, { bar: string; label: string; dot: string }> = {
     bar: "bg-red-500",
     label: "text-red-700",
     dot: "bg-red-500",
+  },
+  restore: {
+    bar: "bg-teal-600",
+    label: "text-teal-700",
+    dot: "bg-teal-600",
   },
   refund: {
     bar: "bg-orange-500",
@@ -77,6 +83,7 @@ export function ActivityLogList({
     if (isPaymentLog(log)) {
       return t(paymentFromLog(log)?.to === "pending" ? "activityPaymentSetPending" : "activityPaymentReceived");
     }
+    if (isRestoreLog(log)) return t("activityRestore");
     if (log.action === "create") return t("activityCreate");
     if (log.action === "update") return t("activityUpdate");
     if (log.action === "delete") return t("activityDelete");

@@ -10,8 +10,16 @@ import type {
   StockDayRow,
   StockMovement,
 } from "@bravobites/domain";
-import { computeItemsMade, money, summarizeStockDay, type ItemMadeRow } from "@bravobites/domain";
-import { paymentFromLog } from "@/lib/activity-change";
+import {
+  businessDateKey,
+  computeItemsMade,
+  DEFAULT_BUSINESS_DAY_HOURS,
+  money,
+  summarizeStockDay,
+  type BusinessDayHours,
+  type ItemMadeRow,
+} from "@bravobites/domain";
+import { isRestoreLog, paymentFromLog } from "@/lib/activity-change";
 import { computeDayReport, paymentBucket, type DayReport } from "@/lib/day-report";
 
 /**
@@ -28,6 +36,8 @@ export type ReportEventKind =
   /** Payment received on a payment-pending order, or set back to pending (not an edit). */
   | "payment"
   | "cancel"
+  /** A cancel undone: the order is a sale again (not an edit). */
+  | "restore"
   | "refund"
   | "delete"
   | "expenseAdd"
@@ -353,6 +363,10 @@ export function eventFromLog(log: ActivityLog, pending = false): ReportEvent | n
     if (payment) {
       return { ...base, kind: "payment", orderNumber, amount: payment.amount, paymentTo: payment.to, method: payment.method };
     }
+    // A cancel undone is logged as an "update" but is not an edit either.
+    if (isRestoreLog(log)) {
+      return { ...base, kind: "restore", orderNumber, amount: order?.after?.total ?? order?.before?.total ?? firstAmount(log.summary) };
+    }
     if (log.action === "update" && /^refund/i.test(log.summary)) {
       return { ...base, kind: "refund", orderNumber, amount: order?.refund?.amount ?? firstAmount(log.summary) };
     }
@@ -557,6 +571,8 @@ export function computeOwnerReport(params: {
   stock?: { items: InventoryItem[]; movements: StockMovement[] } | null;
   /** Orders paid in the period (a "paid in range" query) — "Old bills collected". Optional. */
   collectedOrders?: Order[];
+  /** Shop hours: a cancel undone on another business day is another drawer. */
+  hours?: BusinessDayHours;
 }): OwnerReport {
   const from = params.from ?? new Date(0);
   const fromKey = params.fromKey ?? "0000-00-00";
@@ -662,6 +678,8 @@ export function computeOwnerReport(params: {
   let expenseDeletes = 0;
   let paymentsReceived = 0;
   let paymentsSetPending = 0;
+  /** Order id → every time a cancel of it was undone (oldest first). */
+  const restoredAt = new Map<string, string[]>();
 
   for (const ev of events) {
     const r = row(ev.byUid, ev.byName);
@@ -747,6 +765,14 @@ export function computeOwnerReport(params: {
           });
         }
         break;
+      case "restore": {
+        // Not an edit, no flag of its own: the order counts as a sale again.
+        const list = restoredAt.get(ev.entityId) ?? [];
+        list.push(ev.at);
+        list.sort();
+        restoredAt.set(ev.entityId, list);
+        break;
+      }
       case "payment":
         // Not an edit: no flag, never "many edits". Counted for the summary only.
         if (ev.paymentTo === "pending") paymentsSetPending += 1;
@@ -783,6 +809,27 @@ export function computeOwnerReport(params: {
       amount: o.total,
       minutesAfterSale: minutesBetween(o.createdAt, at),
     });
+  }
+
+  // A cancel undone (order restored) in the SAME drawer — same business day,
+  // no drawer closed in between — was a mistake put right: the cash never had
+  // to leave, nothing to check. Otherwise the hand-back was already in
+  // another drawer: keep the flag, the owner checks the cash.
+  if (restoredAt.size > 0) {
+    const hours = params.hours ?? DEFAULT_BUSINESS_DAY_HOURS;
+    const day = (iso: string) => businessDateKey(new Date(iso), hours);
+    const closedBetween = (branchId: string, from: string, to: string) =>
+      params.drawers.some(
+        (d) => d.branchId === branchId && !!d.closedAt && d.closedAt > from && d.closedAt < to,
+      );
+    for (let i = flags.length - 1; i >= 0; i--) {
+      const f = flags[i];
+      if ((f.kind === "cancel" || f.kind === "cancelCash") && f.orderId) {
+        // The restore that undid THIS cancel: the first one after it.
+        const at = restoredAt.get(f.orderId)?.find((t) => t >= f.at);
+        if (at && day(at) === day(f.at) && !closedBetween(f.branchId ?? "", f.at, at)) flags.splice(i, 1);
+      }
+    }
   }
 
   for (const [orderId, list] of editsPerOrder) {

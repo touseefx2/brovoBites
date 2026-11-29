@@ -2,6 +2,7 @@ import {
   collection,
   count,
   deleteDoc,
+  arrayUnion,
   deleteField,
   doc,
   getAggregateFromServer,
@@ -73,6 +74,7 @@ import {
   inventoryDocId,
   lineTotal,
   isFullyRefunded,
+  restockKey,
   money,
   orderRefundableAmount,
   orderRefundedAmount,
@@ -91,6 +93,7 @@ import {
   asOrder,
   asOrderItem,
   asOrderRefunds,
+  asOrderRestores,
   asProduct,
   asStockMovement,
   parseShopSettings,
@@ -980,13 +983,15 @@ export async function syncQueuedOrderToFirestore(params: {
  * the order payment pending (no money came in, so none can go back).
  */
 export class OrderConflictError extends Error {
-  constructor(public reason: "deleted" | "cancelled" | "refunded" | "paid" | "unpaid") {
+  constructor(public reason: "deleted" | "cancelled" | "refunded" | "paid" | "unpaid" | "restored") {
     super(
       reason === "paid"
         ? "Order payment was already changed before this synced"
         : reason === "unpaid"
           ? "Order payment is pending — it cannot be refunded"
-          : `Order was ${reason} before this edit synced`,
+          : reason === "restored"
+            ? "Order was already restored (not cancelled) before this synced"
+            : `Order was ${reason} before this edit synced`,
     );
     this.name = "OrderConflictError";
   }
@@ -1033,6 +1038,9 @@ export async function updateOrderItems(params: {
   // order's payment changed since this edit was made (e.g. another PC marked
   // it paid by card), keep the live paymentMethod instead of the stale one.
   let livePaymentMethod: PaymentMethod | undefined;
+  // The live order's updatedAt: a late queued edit never moves it back (the
+  // drawer finds an order changed on its day by updatedAt — e.g. a restore).
+  let liveUpdatedAt = "";
   if (params.clientMutationId) {
     const existing = await getDocFromServer(doc(getClientDb(), "orders", params.order.id));
     // Owner deleted or cancelled it meanwhile → their change wins; the sync
@@ -1051,6 +1059,8 @@ export async function updateOrderItems(params: {
     // Write already landed (ack lost): skip the write but still finish the
     // stock movements and log — both have fixed ids, so no double counting.
     alreadyApplied = existing.data().lastClientMutationId === params.clientMutationId;
+    const rawUpdatedAt = existing.data().updatedAt;
+    liveUpdatedAt = typeof rawUpdatedAt === "string" ? rawUpdatedAt : "";
     const live = asOrder(existing.id, existing.data());
     if (
       (live.paymentStatus ?? "") !== (params.order.paymentStatus ?? "") ||
@@ -1113,8 +1123,13 @@ export async function updateOrderItems(params: {
     orderItemsTotal(items),
   );
   const taxPercent = orderTaxPercent(params.order);
-  // Queued edit keeps the real edit time (no server stamp = sync time).
-  const updatedAt = params.occurredAt ?? shopNow().toISOString();
+  // Queued edit keeps the real edit time (no server stamp = sync time) —
+  // unless the order changed later (e.g. restored): then that time stays.
+  const updatedAt = params.occurredAt
+    ? liveUpdatedAt > params.occurredAt
+      ? liveUpdatedAt
+      : params.occurredAt
+    : shopNow().toISOString();
   const updatedBy = params.user.uid;
   const updatedByName = params.user.displayName || params.user.email;
 
@@ -1290,16 +1305,47 @@ export async function cancelOrder(params: {
   let alreadyApplied = false;
   let exists = true;
   let readFromServer = false;
+  // The sale "life" this cancel ends. Queued: fixed by the copy it was made
+  // from (never re-read on a retry — a restore elsewhere moves the live count);
+  // online: the live count.
+  const queuedLife = Number(params.order.restoredCount ?? 0);
+  let liveRestoredCount = queuedLife;
+  let appliedIds: string[] = [];
+  // The order as the cloud had it at the check (items may differ from the
+  // queued copy: edited on another PC meanwhile).
+  let preLive: Order | null = null;
   try {
     const snap = await getDocFromServer(orderRef);
     readFromServer = true;
     exists = snap.exists();
     if (exists) {
       const data = snap.data()!;
+      preLive = asOrder(snap.id, data);
       liveStatus = data.status === "cancelled" ? "cancelled" : "completed";
+      liveRestoredCount = Number(data.restoredCount ?? 0);
+      appliedIds = Array.isArray(data.appliedClientMutationIds)
+        ? (data.appliedClientMutationIds as string[])
+        : [];
+      // lastClientMutationId alone is not enough any more: a restore made
+      // after this cancel landed overwrites it.
       if (
         params.clientMutationId &&
-        data.lastClientMutationId === params.clientMutationId
+        (data.lastClientMutationId === params.clientMutationId ||
+          appliedIds.includes(params.clientMutationId))
+      ) {
+        alreadyApplied = true;
+      }
+      // A cancel from before appliedClientMutationIds: it landed if the
+      // restore that ended its life undid a cancel made at its own time.
+      const ended = Array.isArray(data.restores)
+        ? (data.restores[queuedLife] as { cancelAt?: unknown } | undefined)
+        : undefined;
+      if (
+        params.clientMutationId &&
+        !alreadyApplied &&
+        params.occurredAt &&
+        liveRestoredCount > queuedLife &&
+        ended?.cancelAt === params.occurredAt
       ) {
         alreadyApplied = true;
       }
@@ -1319,40 +1365,83 @@ export async function cancelOrder(params: {
   if (params.clientMutationId && readFromServer && !alreadyApplied) {
     if (!exists) throw new OrderConflictError("deleted");
     if (liveStatus === "cancelled") throw new OrderConflictError("cancelled");
+    // Cancelled and restored elsewhere since this cancel was made: it was
+    // meant for an earlier "life" of the sale — never end the restored one.
+    if (liveRestoredCount > queuedLife) throw new OrderConflictError("restored");
   }
+  const restockLife = params.clientMutationId ? queuedLife : liveRestoredCount;
 
   const updatedAt = params.occurredAt ?? shopNow().toISOString();
+  // What this cancel gives back (and logs): the order as it was cancelled.
+  // Landed earlier: the live copy while it is still that cancelled "life"
+  // (a cancelled order can't be edited), else the queued copy.
+  let cancelled: Order =
+    alreadyApplied && preLive?.status === "cancelled" && liveRestoredCount === queuedLife
+      ? preLive
+      : params.order;
   params.signal?.throwIfAborted();
   if (exists && liveStatus !== "cancelled" && !alreadyApplied) {
-    await setDoc(
-      orderRef,
-      {
-        status: "cancelled",
-        updatedAt,
-        updatedBy: params.user.uid,
-        updatedByName: params.user.displayName || params.user.email,
-        updatedAtServer: params.occurredAt ? deleteField() : serverTimestamp(),
-        ...uploadStamp(params.user.uid),
-        ...(params.clientMutationId
-          ? { lastClientMutationId: params.clientMutationId }
-          : {}),
-      },
-      { merge: true },
-    );
+    const fields = {
+      status: "cancelled",
+      // The cancel's own time (drawerCash): updatedAt moves on a restore.
+      cancelledAt: updatedAt,
+      updatedAt,
+      updatedBy: params.user.uid,
+      updatedByName: params.user.displayName || params.user.email,
+      updatedAtServer: params.occurredAt ? deleteField() : serverTimestamp(),
+      ...uploadStamp(params.user.uid),
+    };
+    const id = params.clientMutationId;
+    if (id) {
+      // Queued: check and write in one transaction. A plain write sent after
+      // the check could land on an order cancelled + restored meanwhile on
+      // another device (or, held in the SDK's offline queue, much later) and
+      // end that restored sale; a transaction needs the server and re-checks.
+      await runTransaction(getClientDb(), async (tx) => {
+        params.signal?.throwIfAborted();
+        const snap = await tx.get(orderRef);
+        if (!snap.exists()) throw new OrderConflictError("deleted");
+        const data = snap.data();
+        const ids = Array.isArray(data.appliedClientMutationIds) ? (data.appliedClientMutationIds as string[]) : [];
+        const txLive = asOrder(snap.id, data);
+        if (data.lastClientMutationId === id || ids.includes(id)) {
+          // Landed meanwhile: its own life still → the live cancelled copy.
+          if (txLive.status === "cancelled" && Number(data.restoredCount ?? 0) === queuedLife) cancelled = txLive;
+          return;
+        }
+        if (data.status === "cancelled") throw new OrderConflictError("cancelled");
+        if (Number(data.restoredCount ?? 0) > queuedLife) throw new OrderConflictError("restored");
+        // Cancels the order as it is on the cloud now (maybe edited elsewhere).
+        cancelled = txLive;
+        tx.set(
+          orderRef,
+          {
+            ...fields,
+            lastClientMutationId: id,
+            // Added, never rewritten (another device's id stays).
+            appliedClientMutationIds: arrayUnion(id),
+          },
+          { merge: true },
+        );
+      });
+    } else {
+      await setDoc(orderRef, fields, { merge: true });
+      if (preLive) cancelled = preLive;
+    }
   }
 
   // Also on a retry where the cancel already landed: the restock and log ids are
   // fixed, so a step that finished is skipped and one that didn't is completed.
   params.signal?.throwIfAborted();
-  if (!params.skipStockRestore && !isFullyRefunded(params.order)) {
+  if (!params.skipStockRestore && !isFullyRefunded(cancelled)) {
     await restoreStockForOrder({
       branchId: params.order.branchId,
-      items: params.order.items,
+      items: cancelled.items,
       user: params.user,
       notes: `Cancel #${params.order.orderNumber}`,
-      idempotencyKey: `restock_${params.order.id}`,
+      idempotencyKey: restockKey(params.order.id, restockLife),
       occurredAt: params.occurredAt,
-      saleAt: params.order.createdAt,
+      saleAt: cancelled.createdAt,
     });
   }
 
@@ -1360,17 +1449,17 @@ export async function cancelOrder(params: {
   if (exists && (alreadyApplied || liveStatus !== "cancelled")) {
     try {
       const staffName = params.user.displayName || params.user.email;
-      const itemsLine = describeOrderItemsList(params.order.items);
+      const itemsLine = describeOrderItemsList(cancelled.items);
       await writeActivityLog({
         branchId: params.order.branchId,
         entityType: "order",
         entityId: params.order.id,
         action: "cancel",
-        summary: `Cancelled order #${params.order.orderNumber} · ${formatPkr(params.order.total)} · by ${staffName}`,
+        summary: `Cancelled order #${params.order.orderNumber} · ${formatPkr(cancelled.total)} · by ${staffName}`,
         detail: itemsLine
           ? `Cancelled items: ${itemsLine}`
           : "Order cancelled",
-        change: { kind: "order", before: orderLogSnapshot(params.order) },
+        change: { kind: "order", before: orderLogSnapshot(cancelled) },
         user: params.user,
         ...queuedLogFields(params.clientMutationId, params.occurredAt),
       });
@@ -1401,6 +1490,202 @@ export async function cancelOrder(params: {
   };
 }
 
+/**
+ * Undo a cancel: the order is a sale again. Status back to "completed", the
+ * stock its cancel gave back is taken again (unless it was fully refunded —
+ * then the cancel gave nothing back), and it is logged as an order "update"
+ * with `change.restored`. Payment status, refunds and items stay as they were.
+ * Each restore bumps `restoredCount`, so this take-again and the give-back of
+ * a later cancel are separate retry-safe stock steps (restockKey).
+ */
+export async function restoreOrder(params: {
+  orderId: string;
+  user: AppUser;
+  /** POS offline queue — idempotency (appliedClientMutationIds) + fixed log id. */
+  clientMutationId?: string;
+  /** POS offline queue — when the restore was done (activity log / stock time). */
+  occurredAt?: string;
+  /**
+   * POS offline queue — the restoredCount of the cancelled copy this restore
+   * was made on. A different live count means the order was restored (and
+   * maybe cancelled again) elsewhere since: this restore is stale — dropped.
+   */
+  expectedRestoredCount?: number;
+  /**
+   * POS offline queue — the queued cancel (same PC) this restore undoes. If
+   * that cancel never landed (dropped: someone else cancelled first), this
+   * restore must not undo THEIR cancel — dropped.
+   */
+  cancelMutationId?: string;
+  /**
+   * POS offline queue — the cancelled copy the restore was made on: what a
+   * retry takes from stock when the order no longer records it (restoreTake
+   * overwritten by a later restore). Never the live order (edited since?).
+   */
+  fallbackOrder?: Order;
+  /** POS offline queue — aborted when the sync gave up waiting: a late wake-up stops instead of committing. */
+  signal?: AbortSignal;
+}): Promise<{ order?: Order; skippedDuplicate: boolean }> {
+  const { orderId, user, clientMutationId } = params;
+  const db = getClientDb();
+  const orderRef = doc(db, "orders", orderId);
+  const updatedAt = params.occurredAt ?? shopNow().toISOString();
+  const actorName = user.displayName || user.email;
+
+  const meta = await runTransaction(db, async (tx) => {
+    params.signal?.throwIfAborted();
+    const snap = await tx.get(orderRef);
+    if (!snap.exists()) throw new OrderConflictError("deleted");
+    const data = snap.data();
+    const live = asOrder(snap.id, data);
+    const appliedIds = Array.isArray(data.appliedClientMutationIds)
+      ? (data.appliedClientMutationIds as string[])
+      : [];
+
+    if (clientMutationId && appliedIds.includes(clientMutationId)) {
+      // Landed already (answer lost, e.g. during the stock step): no second
+      // write; the stock step (keyed by this restore) and the log (fixed id)
+      // are completed below — with what THIS restore took (recorded on the
+      // order), not with the order as it is now (edited / refunded since).
+      const recorded = live.restoreTake?.id === clientMutationId ? live.restoreTake : null;
+      const fallback = params.fallbackOrder;
+      const takeItems = recorded ? recorded.items : (fallback ?? live).items;
+      const take = recorded ? recorded.take : !isFullyRefunded(fallback ?? live);
+      return {
+        order: live,
+        restoredCount: Number(data.restoredCount ?? 0),
+        skippedDuplicate: true,
+        before: orderLogSnapshot({ ...live, items: takeItems }),
+        takeItems,
+        take,
+      };
+    }
+    // Restored meanwhile on another device (or never cancelled): nothing to undo.
+    if (live.status !== "cancelled") {
+      if (clientMutationId) throw new OrderConflictError("restored");
+      throw new Error("This order is not cancelled");
+    }
+    if (clientMutationId) {
+      // Made on an older cancel: restored (and cancelled again) elsewhere since.
+      if (
+        params.expectedRestoredCount !== undefined &&
+        Number(data.restoredCount ?? 0) !== params.expectedRestoredCount
+      ) {
+        throw new OrderConflictError("restored");
+      }
+      // It undoes this PC's own cancel, which never landed: the cancel on the
+      // cloud is someone else's — theirs wins.
+      if (
+        params.cancelMutationId &&
+        data.lastClientMutationId !== params.cancelMutationId &&
+        !appliedIds.includes(params.cancelMutationId)
+      ) {
+        throw new OrderConflictError("cancelled");
+      }
+    }
+
+    const restoredCount = Number(data.restoredCount ?? 0) + 1;
+    // The cancel it undoes and the restore, appended to the order's log: the
+    // drawer counts each hand-back and take-in at its own time (drawerCash).
+    // The cancel time exactly as stored (the rule compares the raw field —
+    // the parsed updatedAt prefers the server stamp of an online cancel).
+    const rawCancelAt =
+      "cancelledAt" in data ? data.cancelledAt : "updatedAt" in data ? data.updatedAt : data.createdAt;
+    const restores = [
+      ...(Array.isArray(data.restores) ? data.restores : []),
+      { cancelAt: rawCancelAt, at: updatedAt },
+    ];
+    // What this restore takes from stock (a retry takes the same).
+    const restoreTake = {
+      id: clientMutationId ?? `r${restoredCount}`,
+      items: live.items,
+      take: !isFullyRefunded(live),
+    };
+    const nextApplied = clientMutationId
+      ? [...appliedIds, clientMutationId].slice(-40)
+      : appliedIds;
+    tx.set(
+      orderRef,
+      {
+        status: "completed",
+        restoredCount,
+        restores,
+        restoreTake: { ...restoreTake, items: sanitizeOrderItems(restoreTake.items) },
+        updatedAt,
+        updatedBy: user.uid,
+        updatedByName: actorName,
+        updatedAtServer: params.occurredAt ? deleteField() : serverTimestamp(),
+        ...uploadStamp(user.uid),
+        ...(clientMutationId
+          ? { lastClientMutationId: clientMutationId, appliedClientMutationIds: nextApplied }
+          : {}),
+      },
+      { merge: true },
+    );
+    return {
+      order: {
+        ...live,
+        status: "completed" as const,
+        restoredCount,
+        restores: asOrderRestores(restores),
+        restoreTake,
+        updatedAt,
+      },
+      restoredCount,
+      skippedDuplicate: false,
+      before: orderLogSnapshot(live),
+      takeItems: live.items,
+      take: restoreTake.take,
+    };
+  });
+
+  const order = meta.order;
+  // The cancel gave the stock back (unless the order was fully refunded):
+  // the sale takes it again, dated at the restore.
+  params.signal?.throwIfAborted();
+  if (meta.take) {
+    await deductStockForOrder({
+      branchId: order.branchId,
+      items: meta.takeItems,
+      user,
+      // Keyed by this restore itself (queued), so a retry finishes ITS take
+      // even if the order was cancelled / restored again elsewhere meanwhile.
+      idempotencyKey: clientMutationId
+        ? `resale_${order.id}_${clientMutationId}`
+        : `resale_${order.id}_r${meta.restoredCount}`,
+      occurredAt: updatedAt,
+      saleAt: order.createdAt,
+      signal: params.signal,
+    });
+  }
+
+  params.signal?.throwIfAborted();
+  try {
+    const itemsLine = describeOrderItemsList(order.items);
+    await writeActivityLog({
+      branchId: order.branchId,
+      entityType: "order",
+      entityId: orderId,
+      action: "update",
+      summary: `Restored order #${order.orderNumber} · ${formatPkr(order.total)} · by ${actorName}`,
+      detail: itemsLine ? `Cancel undone · Items: ${itemsLine}` : "Cancel undone",
+      change: {
+        kind: "order",
+        before: meta.before,
+        after: orderLogSnapshot(order),
+        restored: true,
+      },
+      user,
+      ...queuedLogFields(clientMutationId, params.occurredAt),
+    });
+  } catch {
+    // ignore audit failure
+  }
+
+  const fresh = await readDocAfterWrite(orderRef, asOrder);
+  return { order: fresh ?? order, skippedDuplicate: meta.skippedDuplicate };
+}
+
 export async function deleteOrder(
   order: Order,
   user: AppUser,
@@ -1417,10 +1702,15 @@ export async function deleteOrder(
   const queued = Boolean(opts?.clientMutationId);
   let existed = false;
   let readFromServer = false;
+  // The order as the cloud has it now: since a cancel can be undone
+  // (restore), the queued copy's status / items may be stale — the give-back
+  // follows the live order (and its sale "life", restockKey).
+  let live: Order = order;
   try {
     const snap = await getDocFromServer(orderRef);
     readFromServer = true;
     existed = snap.exists();
+    if (existed) live = asOrder(snap.id, snap.data()!);
   } catch (err) {
     // Queued delete: never write blind (see updateOrderItems) — retry later.
     if (queued) throw err;
@@ -1434,15 +1724,15 @@ export async function deleteOrder(
   const restock = async () => {
     if (alreadyGone || opts?.skipStockRestore) return;
     opts?.signal?.throwIfAborted();
-    if (order.status === "cancelled" || isFullyRefunded(order)) return;
+    if (live.status === "cancelled" || isFullyRefunded(live)) return;
     await restoreStockForOrder({
-      branchId: order.branchId,
-      items: order.items,
+      branchId: live.branchId,
+      items: live.items,
       user,
       notes: `Delete #${order.orderNumber}`,
-      idempotencyKey: `restock_${order.id}`,
+      idempotencyKey: restockKey(order.id, live.restoredCount ?? 0),
       occurredAt: opts?.occurredAt,
-      saleAt: order.createdAt,
+      saleAt: live.createdAt,
     });
   };
 
@@ -1458,15 +1748,16 @@ export async function deleteOrder(
   if (existed || opts?.clientMutationId) {
     try {
       const staffName = user.displayName || user.email;
-      const itemsLine = describeOrderItemsList(order.items);
+      // The order as it was deleted (the live copy when it was read).
+      const itemsLine = describeOrderItemsList(live.items);
       await writeActivityLog({
         branchId: order.branchId,
         entityType: "order",
         entityId: order.id,
         action: "delete",
-        summary: `Deleted order #${order.orderNumber} · ${formatPkr(order.total)} · by ${staffName}`,
+        summary: `Deleted order #${order.orderNumber} · ${formatPkr(live.total)} · by ${staffName}`,
         detail: itemsLine ? `Deleted items: ${itemsLine}` : undefined,
-        change: { kind: "order", before: orderLogSnapshot(order) },
+        change: { kind: "order", before: orderLogSnapshot(live) },
         user,
         ...queuedLogFields(opts?.clientMutationId, opts?.occurredAt),
       });
@@ -3417,6 +3708,12 @@ export async function refundOrder(params: {
   clientMutationId?: string;
   /** POS offline queue — when the refund was made (activity log time). */
   occurredAt?: string;
+  /**
+   * POS offline queue — the sale "life" (restoredCount) of the copy the refund
+   * was made on: a retry finishes the full-refund give-back of THAT life, even
+   * if the order was cancelled and restored elsewhere meanwhile.
+   */
+  restoredCount?: number;
   /** POS offline queue — aborted when the sync gave up waiting: a late wake-up stops instead of committing. */
   signal?: AbortSignal;
 }): Promise<{ refundAmount: number; stockRestored: boolean; order?: Order }> {
@@ -3476,6 +3773,12 @@ export async function refundOrder(params: {
         branchId: String(data.branchId ?? ""),
         orderNumber: Number(data.orderNumber ?? 0),
         createdAt: String(data.createdAt ?? ""),
+        // Landed earlier: the life it landed in (recorded on its entry), not
+        // today's count. Older entries: the queued copy's, else the live one.
+        restoredCount:
+          own >= 0 && typeof entries[own]!.life === "number"
+            ? entries[own]!.life!
+            : (params.restoredCount ?? Number(data.restoredCount ?? 0)),
         total: Number(data.total ?? 0),
         items,
         fullyRefunded: isFullyRefunded({
@@ -3513,7 +3816,9 @@ export async function refundOrder(params: {
     const refundedAt = params.occurredAt ?? shopNow().toISOString();
     const refunds = [
       ...(Array.isArray(data.refunds) ? asOrderRefunds(data.refunds) : []),
-      { amount: requested, at: refundedAt },
+      // The sale "life" it lands in: a retry gives a full refund's stock back
+      // under THAT life's key, whatever happens to the order meanwhile.
+      { amount: requested, at: refundedAt, life: Number(data.restoredCount ?? 0) },
     ];
 
     tx.set(
@@ -3526,7 +3831,12 @@ export async function refundOrder(params: {
           ? {
               refundedAt: params.occurredAt,
               refundedAtServer: deleteField(),
-              updatedAt: params.occurredAt,
+              // Never back in time: a later change (e.g. a restore on another
+              // day) must stay findable by the drawer (updatedAt).
+              updatedAt:
+                typeof data.updatedAt === "string" && data.updatedAt > params.occurredAt
+                  ? data.updatedAt
+                  : params.occurredAt,
               updatedAtServer: deleteField(),
             }
           : {
@@ -3555,6 +3865,7 @@ export async function refundOrder(params: {
       branchId: String(data.branchId ?? ""),
       orderNumber: Number(data.orderNumber ?? 0),
       createdAt: String(data.createdAt ?? ""),
+      restoredCount: Number(data.restoredCount ?? 0),
       total: current.total,
       items,
       fullyRefunded: isFullyRefunded({
@@ -3575,7 +3886,7 @@ export async function refundOrder(params: {
       items: meta.items,
       user,
       notes: `Refund #${meta.orderNumber}`,
-      idempotencyKey: `restock_${orderId}`,
+      idempotencyKey: restockKey(orderId, meta.restoredCount),
       occurredAt: params.occurredAt,
       saleAt: meta.createdAt || undefined,
     });

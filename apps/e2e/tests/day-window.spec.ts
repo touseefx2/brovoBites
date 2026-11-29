@@ -80,9 +80,10 @@ test("staff's own order and expense from yesterday are locked for staff; owner c
     await card.click();
     const sheet = orderSheet(page);
     await expect(sheet).toContainText("This order's business day has ended — only the owner can change it now.");
-    for (const name of ["Add item", "Save changes", "Refund order", "Cancel this order", "Delete order"]) {
+    for (const name of ["Add item", "Save changes", "Refund order", "Cancel order", "Delete order"]) {
       await expect(sheet.getByRole("button", { name, exact: true })).toHaveCount(0);
     }
+    await expect(sheet.getByTestId("order-menu-picker")).toHaveCount(0);
 
     const pos = new Pos(page);
     await pos.goto();
@@ -102,7 +103,9 @@ test("staff's own order and expense from yesterday are locked for staff; owner c
     await expect(ownerCard).toHaveCount(1, { timeout: 30_000 });
     await ownerCard.click();
     const ownerSheet = orderSheet(owner.page);
-    for (const name of ["Add item", "Refund order", "Cancel this order", "Delete order"]) {
+    // Wide screen: the menu sits beside the bill (no "Add item" button).
+    await expect(ownerSheet.getByTestId("order-menu-picker")).toBeVisible();
+    for (const name of ["Refund order", "Cancel order", "Delete order"]) {
       await expect(ownerSheet.getByRole("button", { name, exact: true })).toBeVisible();
     }
     await owner.context.close();

@@ -87,7 +87,7 @@ test("sale deducts inventory below zero; cancel restocks it", async ({ browser }
     // Cancel → +4 back.
     await pos.goto();
     const sheet = await pos.openOrder(customer);
-    await sheet.getByRole("button", { name: "Cancel this order" }).click();
+    await sheet.getByRole("button", { name: "Cancel order" }).click();
     await confirmAlert(page, "Cancel this order?");
     await acknowledgeSuccess(page, "Order cancelled");
     await expect

@@ -21,6 +21,8 @@ export type LogViewKind =
   | "orderRefund"
   /** Payment received on a payment-pending order, or set back to pending (not an edit). */
   | "orderPayment"
+  /** A cancel undone: the order is a sale again (not an edit). */
+  | "orderRestore"
   | "expenseAdd"
   | "expenseEdit"
   | "expenseDelete"
@@ -232,6 +234,15 @@ export function paymentFromLog(
 }
 
 /**
+ * A cancel undone — the order restored (logged as an order "update" with
+ * `change.restored`). Not an edit.
+ */
+export function isRestoreLog(log: ActivityLog): boolean {
+  if (log.entityType !== "order" || log.action !== "update") return false;
+  return (log.change?.kind === "order" && !!log.change.restored) || /^Restored order/i.test(log.summary);
+}
+
+/**
  * An order refund (logged as an order "update"). Only order logs — an expense
  * whose text mentions "refund" is not one.
  */
@@ -269,6 +280,18 @@ export function buildLogView(log: ActivityLog): LogView {
         view.lines.push({ kind: "field", field: "payment", from: before.paymentMethod, to: after.paymentMethod });
       }
       splitNotes(log.detail, view, /^Payment status:/i);
+      return view;
+    }
+
+    if (isRestoreLog(log)) {
+      view.kind = "orderRestore";
+      if (after) view.after = after;
+      view.amount = after?.total ?? before?.total ?? firstAmount(log.summary);
+      if (!before && !after) {
+        const items = /Items:\s*(.+?)(?:\s·\s|$)/i.exec(log.detail ?? "");
+        if (items) view.afterItemsText = items[1];
+      }
+      splitNotes(log.detail, view, /^(Cancel undone|Items:)/i);
       return view;
     }
 

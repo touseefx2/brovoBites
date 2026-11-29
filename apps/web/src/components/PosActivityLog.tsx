@@ -14,7 +14,7 @@ import { useLocale } from "@/i18n/locale-context";
 import { mapFirebaseError } from "@/lib/errors";
 import { mergeActivityLogs } from "@/lib/activity-merge";
 import { onActivityLogsSnapshot } from "@/lib/firestore";
-import { isPaymentLog, isRefundLog } from "@/lib/activity-change";
+import { isPaymentLog, isRefundLog, isRestoreLog } from "@/lib/activity-change";
 import { openDatePicker } from "@/lib/open-date-picker";
 import { listLocalActivityLogs, subscribeQueue } from "@/lib/pos-queue";
 import { shopNow } from "@/lib/shop-clock";
@@ -199,9 +199,12 @@ export function PosActivityLog({
         if (!isRefund) return false;
       } else if (action === "payment") {
         if (!isPayment) return false;
+      } else if (action === "cancel") {
+        // A cancel undone (restored) sits with the cancels.
+        if (log.action !== "cancel" && !isRestoreLog(log)) return false;
       } else if (action !== "all") {
         if (log.action !== action) return false;
-        if (action === "update" && (isRefund || isPayment)) return false;
+        if (action === "update" && (isRefund || isPayment || isRestoreLog(log))) return false;
       }
       if (staff !== "all" && log.createdBy !== staff) return false;
       if (q) {

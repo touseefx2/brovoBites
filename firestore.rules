@@ -105,9 +105,14 @@ service cloud.firestore {
 
     // refundUnchanged() and paymentFieldsUnchanged() in one diff (staff
     // edits / cancels; each diff costs expressions, see the order update rule).
+    // The restore log is in it too: the drawer trusts its times (drawerCash),
+    // so only the restore rule writes them.
     function refundAndPaymentUnchanged() {
       return !request.resource.data.diff(resource.data).affectedKeys()
         .hasAny([
+          'restores',
+          'restoreTake',
+          'restoredCount',
           'refundAmount',
           'refundReason',
           'refundedAt',
@@ -236,7 +241,10 @@ service cloud.firestore {
         && (before.size() == 0 || after[0:before.size()] == before)
         && after[before.size()].amount is number
         && math.abs(after[before.size()].amount - amount) < 0.01
-        && after[before.size()].at is string;
+        && after[before.size()].at is string
+        // A restored order: the entry names its sale "life" (its stock key).
+        && (resource.data.get('restoredCount', 0) == 0
+          || after[before.size()].get('life', -1) == resource.data.restoredCount);
     }
 
     // Staff change to an order made by `a` (user doc `u`): within the 72h
@@ -254,6 +262,8 @@ service cloud.firestore {
               (
                 request.resource.data.status == 'completed'
                 && permOf(u, 'canEditOrders')
+                // The cancel time is the drawer's: set by a cancel only.
+                && request.resource.data.get('cancelledAt', null) == resource.data.get('cancelledAt', null)
                 // A refunded order is locked for edits (as in the app).
                 && resource.data.get('refundAmount', 0) == 0
               )
@@ -302,7 +312,27 @@ service cloud.firestore {
         'refunds',
         'appliedClientMutationIds',
         'lastClientMutationId',
+        // Cancel / restore history: never on a new sale (the drawer trusts it).
+        'cancelledAt',
+        'restores',
+        'restoreTake',
+        'restoredCount',
       ]);
+    }
+
+    // A restore appends exactly one entry to the order's restore log: the
+    // cancel it undoes (its recorded time) and the restore (this write's
+    // updatedAt). Earlier entries never change (the drawer counts them).
+    function restoreLogAppendsOne() {
+      let before = resource.data.get('restores', []);
+      let after = request.resource.data.get('restores', []);
+      let entry = after[after.size() - 1];
+      return after is list
+        && after.size() == before.size() + 1
+        && (before.size() == 0 || after[0:before.size()] == before)
+        && entry.at == request.resource.data.updatedAt
+        && entry.cancelAt == resource.data.get('cancelledAt',
+          resource.data.get('updatedAt', resource.data.createdAt));
     }
 
     function serverStampsUnchanged() {
@@ -475,6 +505,10 @@ service cloud.firestore {
         && canAccessBranch(resource.data.branchId)
         && request.resource.data.branchId == resource.data.branchId
         && request.resource.data.orderNumber == resource.data.orderNumber
+        // A cancel stamps its own time (the drawer counts the hand-back then;
+        // an outdated app that doesn't is refused and retries once updated).
+        && (request.resource.data.status != 'cancelled'
+          || request.resource.data.get('cancelledAt', null) == request.resource.data.updatedAt)
         && request.resource.data.createdBy == resource.data.createdBy
         && request.resource.data.createdAt == resource.data.createdAt
         && serverStampsUnchanged()
@@ -500,6 +534,40 @@ service cloud.firestore {
             uploadsFor(resource.data.createdBy, resource.data.branchId)
             && updatedByIs(resource.data.createdBy)
             && staffOrderChange(resource.data.createdBy, userAt(resource.data.createdBy))
+          )
+        );
+
+      // Undo a cancel (restore): cancelled → completed, nothing else but the
+      // stamps and restoredCount + 1 (keeps each cancel's stock give-back its
+      // own step). Same people as the cancel: owner, or staff on their own
+      // order within the window with canCancelOrders (uploaded by anyone here).
+      allow update: if isActiveUser()
+        && canAccessBranch(resource.data.branchId)
+        && resource.data.status == 'cancelled'
+        && request.resource.data.status == 'completed'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'restoredCount', 'restores', 'restoreTake', 'updatedAt', 'updatedBy', 'updatedByName',
+          'updatedAtServer', 'lastClientMutationId', 'appliedClientMutationIds',
+          'uploadedBy', 'uploadedByName', 'uploadedAt',
+        ])
+        && request.resource.data.get('restoredCount', 0) == resource.data.get('restoredCount', 0) + 1
+        && restoreLogAppendsOne()
+        && (
+          isOwner()
+          || (
+            staffWithinEditWindow()
+            && (
+              (
+                resource.data.createdBy == request.auth.uid
+                && updatedBySelf()
+                && permOf(userDoc(), 'canCancelOrders')
+              )
+              || (
+                uploadsFor(resource.data.createdBy, resource.data.branchId)
+                && updatedByIs(resource.data.createdBy)
+                && permOf(userAt(resource.data.createdBy), 'canCancelOrders')
+              )
+            )
           )
         );
 
