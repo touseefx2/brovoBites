@@ -3018,6 +3018,7 @@ function PosApp() {
           settings={settings}
           catalogProducts={products}
           catalogCategories={categories}
+          customers={posCustomers}
           branchName={
             selectedOrder.branchName ||
             branches.find((b) => b.id === selectedOrder.branchId)?.name

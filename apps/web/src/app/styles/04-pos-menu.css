@@ -1655,6 +1655,23 @@ html[lang="ur"] .pos-dialog-title {
   text-transform: uppercase;
   color: #f0b028;
 }
+/* Edit-order sheet: the same picker on a light field; the list spans both field columns. */
+.order-sheet-cust .pos-cust-trigger {
+  color: var(--gold-deep);
+  border-inline-start-color: rgba(42, 20, 14, 0.12);
+}
+html[data-pos-theme="dark"] .order-sheet-cust .pos-cust-trigger {
+  color: #f0b028;
+  border-inline-start-color: rgba(240, 176, 40, 0.25);
+}
+.order-sheet-cust .pos-cust-panel {
+  width: 100%;
+}
+@media (min-width: 640px) {
+  .order-sheet-cust .pos-cust-panel {
+    width: calc(200% + 0.75rem);
+  }
+}
 .pos-cust-option + .pos-cust-option {
   margin-top: 2px;
 }

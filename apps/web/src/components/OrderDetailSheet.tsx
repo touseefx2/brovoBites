@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type {
   AppUser,
   Category,
+  Customer,
   DiscountType,
   Order,
   OrderItem,
@@ -29,6 +30,7 @@ import {
   DEFAULT_SETTINGS,
   formatOrderDateTime,
   formatOrderNumber,
+  formatPhone,
   formatPkr,
   isOrderUnpaid,
   isPaymentMethod,
@@ -38,7 +40,10 @@ import {
   orderRefundedAmount,
   partsSignature,
   partText,
+  phoneKey,
 } from "@bravobites/domain";
+import { CustomerPicker } from "@/components/CustomerPicker";
+import { onCustomersSnapshot } from "@/lib/customers";
 import { useLocale } from "@/i18n/locale-context";
 import { PcClockWrongError, pcClockBlocksSales, shopNow } from "@/lib/shop-clock";
 import { mapFirebaseError } from "@/lib/errors";
@@ -121,6 +126,7 @@ export function OrderDetailSheet({
   branchName,
   catalogProducts,
   catalogCategories,
+  customers,
   onClose,
   onSaved,
   onDeleted,
@@ -137,6 +143,11 @@ export function OrderDetailSheet({
   catalogProducts?: Product[];
   /** Menu categories for the deal editor's tabs (optional — without them it shows "All"). */
   catalogCategories?: Category[];
+  /**
+   * Saved customers for the name field's picker (as at checkout). Screens that already
+   * hold the list pass it; elsewhere the sheet loads it the first time the picker opens.
+   */
+  customers?: readonly Customer[];
   onClose: () => void;
   onSaved: (order: Order) => void;
   onDeleted: (orderId: string) => void;
@@ -170,6 +181,28 @@ export function OrderDetailSheet({
   const [draftTableNumber, setDraftTableNumber] = useState(
     () => order.tableNumber ?? "",
   );
+  // No list handed in (admin screens): read it only once someone opens the picker.
+  const [wantCustomers, setWantCustomers] = useState(false);
+  const [loadedCustomers, setLoadedCustomers] = useState<Customer[] | null>(null);
+  useEffect(() => {
+    if (customers || !wantCustomers) return;
+    return onCustomersSnapshot(setLoadedCustomers, () => setLoadedCustomers([]));
+  }, [customers, wantCustomers]);
+  const pickerCustomers = customers ?? loadedCustomers ?? [];
+  const draftPhoneKey = phoneKey(draftCustomerPhone);
+  const pickedCustomerId = useMemo(
+    () =>
+      draftPhoneKey
+        ? pickerCustomers.find((c) => c.id === draftPhoneKey || c.altPhones?.includes(draftPhoneKey))?.id ?? null
+        : null,
+    [pickerCustomers, draftPhoneKey],
+  );
+  /** Same as checkout: a picked customer fills name, number and address. */
+  function pickCustomer(c: Customer) {
+    setDraftCustomerName(c.name);
+    setDraftCustomerPhone(formatPhone(c.id));
+    setDraftDeliveryAddress(c.addresses[0] ?? "");
+  }
   const initialDiscount = discountDraftFromOrder(order);
   const [draftDiscountType, setDraftDiscountType] = useState<DiscountType>(
     () => initialDiscount.type,
@@ -1381,20 +1414,34 @@ export function OrderDetailSheet({
                 </div>
 
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <label className="block min-w-0">
-                    <span className={fieldLabel}>
+                  <div className="min-w-0">
+                    <label htmlFor="order-edit-customer-name" className={fieldLabel}>
                       {t("customerNameLabel")}
                       <span className="font-normal text-stone-400">({t("fieldOptional")})</span>
-                    </span>
-                    <input
-                      className={fieldInput}
-                      value={draftCustomerName}
-                      disabled={busy}
-                      autoComplete="name"
-                      placeholder={t("customerNamePlaceholder")}
-                      onChange={(e) => setDraftCustomerName(e.target.value)}
-                    />
-                  </label>
+                    </label>
+                    <div className="order-sheet-cust relative">
+                      <input
+                        id="order-edit-customer-name"
+                        className={`${fieldInput} pe-12`}
+                        value={draftCustomerName}
+                        disabled={busy}
+                        autoComplete="off"
+                        placeholder={t("customerNamePlaceholder")}
+                        onChange={(e) => setDraftCustomerName(e.target.value)}
+                      />
+                      {/* Saved customers, as at checkout: search by name or number, pick to fill. */}
+                      {!busy ? (
+                        <CustomerPicker
+                          className="pointer-events-none absolute inset-0"
+                          customers={pickerCustomers}
+                          onPick={pickCustomer}
+                          selectedId={pickedCustomerId}
+                          onOpen={() => setWantCustomers(true)}
+                          loading={!customers && loadedCustomers === null}
+                        />
+                      ) : null}
+                    </div>
+                  </div>
                   <label className="block min-w-0">
                     <span className={fieldLabel}>
                       {t("customerPhoneLabel")}

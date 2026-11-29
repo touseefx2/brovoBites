@@ -6,7 +6,7 @@
  * orders. Staff see full numbers but not the owner's tools.
  */
 import { expect, test, type Page } from "@playwright/test";
-import { acknowledgeSuccess, confirmAlert, getDoc, newSession, Pos, tag, waitForOne, type Json } from "./support";
+import { acknowledgeSuccess, confirmAlert, getDoc, newSession, orderSheet, Pos, tag, waitForOne, type Json } from "./support";
 
 const ITEM = "Classic Zinger"; // Rs 380
 
@@ -232,6 +232,39 @@ test.describe("customers", () => {
     await editCustomer(n1, `${n1} Ali`);
     await expect.poll(async () => (await customer(A.key))?.name, { timeout: 60_000 }).toBe(`${n1} Ali`);
     expect((await customer(A.key))!.orderCount).toBe(1);
+
+    // The edit sheet has checkout's saved-customer picker: picking A fills A's name and number.
+    // Closed without saving, so nothing changes.
+    {
+      const s = await pos.openOrder(`${n2} Khan`);
+      await s.getByTestId("customer-picker-button").click();
+      const picker = s.getByTestId("customer-picker");
+      await expect(picker.getByRole("searchbox")).toBeFocused();
+      await picker.getByRole("searchbox").pressSequentially(A.key.slice(0, 7));
+      await picker.locator(`[data-customer="${A.key}"]`).click();
+      await expect(picker).toHaveCount(0);
+      await expect(s.getByRole("textbox", { name: /Customer name/ })).toHaveValue(`${n1} Ali`);
+      await expect(s.getByRole("textbox", { name: /Customer phone/ })).toHaveValue(`${A.key.slice(0, 4)} ${A.key.slice(4)}`);
+      await s.getByRole("button", { name: "Close" }).last().click(); // the header X (the first is the backdrop)
+      await expect(s).toBeHidden();
+    }
+    // Admin → Orders: the same picker; the sheet loads the customers when it first opens.
+    {
+      const ap = await context.newPage();
+      await ap.goto("/admin/orders");
+      const card = ap.getByRole("button").filter({ hasText: `${n2} Khan` });
+      await expect(card).toHaveCount(1, { timeout: 30_000 });
+      await card.click();
+      const s = orderSheet(ap);
+      await expect(s).toBeVisible();
+      await s.getByTestId("customer-picker-button").click();
+      const picker = s.getByTestId("customer-picker");
+      await picker.getByRole("searchbox").pressSequentially(A.key.slice(0, 7));
+      await picker.locator(`[data-customer="${A.key}"]`).click({ timeout: 30_000 });
+      await expect(s.getByRole("textbox", { name: /Customer name/ })).toHaveValue(`${n1} Ali`);
+      await expect(s.getByRole("textbox", { name: /Customer phone/ })).toHaveValue(`${A.key.slice(0, 4)} ${A.key.slice(4)}`);
+      await ap.close();
+    }
 
     // Cancel B's only sale: B had no note, so B goes; A untouched.
     const sheet = await pos.openOrder(`${n2} Khan`);

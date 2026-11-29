@@ -18,11 +18,17 @@ export function CustomerPicker({
   onPick,
   selectedId,
   className = "",
+  onOpen,
+  loading = false,
 }: {
   customers: readonly Customer[];
   onPick: (c: Customer) => void;
   selectedId?: string | null;
   className?: string;
+  /** Called each time the panel opens (a screen without the list loads it then). */
+  onOpen?: () => void;
+  /** The list is still on its way: say so instead of "no customers". */
+  loading?: boolean;
 }) {
   const { t } = useLocale();
   const [open, setOpen] = useState(false);
@@ -59,6 +65,7 @@ export function CustomerPicker({
   }, [active]);
 
   function toggle() {
+    if (!open) onOpen?.();
     setOpen((o) => !o);
     setQuery("");
     setActive(0);
@@ -136,7 +143,9 @@ export function CustomerPicker({
             {query.trim() ? t("customerPickerResults").replace("{n}", String(rows.length)) : t("customerRecent")}
           </p>
           {rows.length === 0 ? (
-            <p className="pos-cust-empty">{query.trim() ? t("customerNoMatch") : t("noCustomers")}</p>
+            <p className="pos-cust-empty">
+              {loading ? t("loading") : query.trim() ? t("customerNoMatch") : t("noCustomers")}
+            </p>
           ) : (
             <ul ref={listRef} id="customer-picker-list" role="listbox" aria-label={t("customerSuggestions")} className="pos-cust-rows">
               {rows.map((c, i) => (

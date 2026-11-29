@@ -328,6 +328,7 @@ export function CustomerDetailSheet({
           order={openOrder}
           user={user}
           settings={settings}
+          customers={all}
           onClose={() => setOpenOrder(null)}
           onSaved={(o) => {
             setOrders((list) => list?.map((x) => (x.id === o.id ? o : x)) ?? list);
