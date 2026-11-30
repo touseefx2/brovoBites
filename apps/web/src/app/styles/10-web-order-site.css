@@ -1,0 +1,3254 @@
+/* Web ordering on the customer website: Add buttons, cart bar / sheet, checkout, My orders. (public.css + globals.css)
+   Everything renders inside `.landing` (the order pages wrap themselves in it too), so the
+   landing tokens (--landing-cream-*, --landing-pad) are available. Logical properties only (Urdu RTL). */
+
+/* ───────────── Add / qty on the menu cards ───────────── */
+.landing .wo-foot {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.landing .wo-add {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+  min-height: 40px;
+  padding: 0 0.85rem;
+  border: 0;
+  border-radius: 12px;
+  background: var(--bb-primary);
+  color: var(--bb-on-primary);
+  font-size: 0.875rem;
+  font-weight: 800;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 3px 0 var(--bb-red-800);
+  transition:
+    background-color 0.18s var(--bb-ease-out),
+    transform 0.18s var(--bb-ease-out),
+    box-shadow 0.18s var(--bb-ease-out);
+}
+
+.landing .wo-add:hover:not(:disabled) {
+  background: var(--bb-primary-hover);
+}
+
+.landing .wo-add:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 var(--bb-red-800);
+}
+
+.landing .wo-add:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+/* Deal cards: full width at the card bottom, like the WhatsApp button it replaces. */
+.landing .wo-add-wide,
+.landing .wo-add-slot-wide {
+  width: 100%;
+  margin-block-start: auto;
+}
+
+.landing .wo-add-wide {
+  min-height: 46px;
+  font-size: 0.9375rem;
+}
+
+.landing .wo-stepper {
+  display: inline-flex;
+  align-items: center;
+  height: 40px;
+  border-radius: 12px;
+  border: 1.5px solid var(--bb-mustard-500);
+  background: color-mix(in srgb, var(--bb-mustard-500) 12%, transparent);
+  overflow: hidden;
+}
+
+.landing .wo-stepper-lg {
+  display: flex;
+  width: 100%;
+  height: 46px;
+  justify-content: space-between;
+}
+
+.landing .wo-stepper-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--bb-mustard-400);
+  cursor: pointer;
+}
+
+.landing .wo-stepper-lg .wo-stepper-btn {
+  width: 56px;
+}
+
+.landing .wo-stepper-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--bb-mustard-500) 20%, transparent);
+}
+
+.landing .wo-stepper-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.landing .wo-stepper-qty {
+  min-width: 1.75rem;
+  text-align: center;
+  font-weight: 800;
+  font-size: 0.95rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--bb-cream-100);
+}
+
+/* "2 in cart" on a sized item's photo */
+.landing .wo-incart {
+  position: absolute;
+  top: 0.5rem;
+  inset-inline-start: 0.5rem;
+  z-index: 2;
+  padding: 0.25rem 0.55rem;
+  border-radius: var(--bb-radius-pill);
+  background: var(--bb-mustard-500);
+  color: var(--bb-on-accent);
+  font-size: 0.75rem;
+  font-weight: 800;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+}
+
+/* ───────────── Closed (outside the order hours) ─────────────
+   Menu: a mustard alert strip above the menu (clock in a filled mustard disc,
+   "We're closed now" with a pulsing red dot, the hours, Call / WhatsApp). An Add
+   adds nothing then (the item bounces off the basket): the first one this session
+   slides the page here and the strip glows twice (data-attention="on"); later
+   ones show the closed alert card under the nav. */
+.landing .wo-closed {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 0.85rem 0.85rem;
+  margin: 0 0 1.5rem;
+  padding: 1rem 1rem 1rem 0.95rem;
+  border-radius: 18px;
+  border: 1.5px solid color-mix(in srgb, var(--bb-mustard-500) 58%, transparent);
+  background:
+    radial-gradient(120% 140% at 0% 0%, color-mix(in srgb, var(--bb-mustard-500) 20%, transparent) 0%, transparent 60%),
+    color-mix(in srgb, var(--bb-mustard-500) 9%, var(--bb-brown-900));
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--bb-mustard-500) 10%, transparent),
+    0 0 28px color-mix(in srgb, var(--bb-mustard-500) 16%, transparent),
+    0 10px 28px rgba(0, 0, 0, 0.3);
+  /* The slide stops clear of the fixed nav (measured in JS; this covers a #hash jump). */
+  scroll-margin-top: var(--landing-nav-offset, 8.5rem);
+}
+
+/* The thick mustard edge on the start side. Its own rule: the CSS build folds a
+   border-inline-start in the rule above into the shorthand, and the color-mix
+   fallback block it emits then resets the width back to 1.5px. */
+.landing div.wo-closed {
+  border-inline-start-width: 5px;
+  border-inline-start-color: var(--bb-mustard-500);
+}
+
+/* Urdu: the warm corner follows the start side. */
+html[dir="rtl"] .landing .wo-closed {
+  background:
+    radial-gradient(120% 140% at 100% 0%, color-mix(in srgb, var(--bb-mustard-500) 20%, transparent) 0%, transparent 60%),
+    color-mix(in srgb, var(--bb-mustard-500) 9%, var(--bb-brown-900));
+}
+
+.landing .wo-closed-icon {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: var(--bb-mustard-500);
+  color: var(--bb-on-accent);
+  box-shadow:
+    0 0 0 4px color-mix(in srgb, var(--bb-mustard-500) 20%, transparent),
+    0 4px 0 var(--bb-mustard-700);
+}
+
+.landing .wo-closed-body {
+  min-width: 0;
+}
+
+.landing .wo-closed-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+  font-family: var(--font-brand-stack);
+  font-size: 1.3rem;
+  font-weight: 400;
+  line-height: 1.15;
+  letter-spacing: 0.01em;
+  color: var(--bb-cream-100);
+  text-shadow: var(--bb-text-stamp);
+}
+
+html[lang="ur"] .landing .wo-closed-head {
+  line-height: 1.55;
+}
+
+/* "Closed" dot: BB red with a ring that keeps pulsing out. */
+.landing .wo-closed-dot {
+  position: relative;
+  flex-shrink: 0;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--bb-red-500);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--bb-red-500) 35%, transparent);
+}
+
+.landing .wo-closed-dot::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: var(--bb-red-400);
+  animation: wo-closed-ping 1.8s cubic-bezier(0, 0, 0.2, 1) infinite;
+}
+
+.landing .wo-closed-text {
+  margin: 0.3rem 0 0;
+  font-size: 0.9rem;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--bb-cream-200);
+}
+
+.landing .wo-closed-hours {
+  font-weight: 800;
+  color: var(--bb-mustard-300);
+  white-space: nowrap;
+}
+
+.landing .wo-closed-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+/* Phones: Call / WhatsApp on their own row under the text, two wide chips. */
+.landing .wo-closed > .wo-closed-actions {
+  grid-column: 1 / -1;
+}
+
+.landing .wo-closed > .wo-closed-actions .wo-chip-link {
+  flex: 1 1 0;
+  justify-content: center;
+  min-height: 44px;
+  background: color-mix(in srgb, var(--bb-brown-900) 70%, transparent);
+}
+
+@media (min-width: 640px) {
+  .landing .wo-closed {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    padding: 1.1rem 1.25rem 1.1rem 1.1rem;
+  }
+
+  .landing .wo-closed-head {
+    font-size: 1.45rem;
+  }
+
+  .landing .wo-closed-text {
+    font-size: 0.9375rem;
+  }
+
+  .landing .wo-closed > .wo-closed-actions {
+    grid-column: auto;
+    flex-wrap: nowrap;
+  }
+
+  .landing .wo-closed > .wo-closed-actions .wo-chip-link {
+    flex: 0 0 auto;
+  }
+}
+
+/* The slide's landing: two mustard glow pulses and a small nudge. */
+.landing .wo-closed[data-attention="on"] {
+  animation:
+    wo-closed-glow 1.1s ease-in-out 2,
+    wo-closed-nudge 0.55s var(--bb-ease-out) 1;
+}
+
+.landing .wo-closed[data-attention="on"] .wo-closed-icon {
+  animation: wo-closed-icon-pop 0.55s var(--bb-ease-out) 2 0.1s;
+}
+
+@keyframes wo-closed-glow {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 1px color-mix(in srgb, var(--bb-mustard-500) 10%, transparent),
+      0 0 28px color-mix(in srgb, var(--bb-mustard-500) 16%, transparent),
+      0 10px 28px rgba(0, 0, 0, 0.3);
+  }
+  45% {
+    box-shadow:
+      0 0 0 4px color-mix(in srgb, var(--bb-mustard-500) 55%, transparent),
+      0 0 46px color-mix(in srgb, var(--bb-mustard-500) 45%, transparent),
+      0 10px 28px rgba(0, 0, 0, 0.3);
+  }
+}
+
+@keyframes wo-closed-nudge {
+  0% {
+    transform: translateY(0) scale(1);
+  }
+  35% {
+    transform: translateY(-4px) scale(1.012);
+  }
+  70% {
+    transform: translateY(1px) scale(0.998);
+  }
+  100% {
+    transform: none;
+  }
+}
+
+@keyframes wo-closed-icon-pop {
+  50% {
+    transform: scale(1.12) rotate(-8deg);
+  }
+}
+
+@keyframes wo-closed-ping {
+  0% {
+    transform: scale(1);
+    opacity: 0.75;
+  }
+  75%,
+  100% {
+    transform: scale(2.6);
+    opacity: 0;
+  }
+}
+
+/* Opening within half an hour ("Opening in 12 min"): the dot turns mustard and
+   breathes slowly — good news coming, not an alarm. */
+.landing .wo-closed-dot.is-soon {
+  background: var(--bb-mustard-400);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--bb-mustard-500) 35%, transparent);
+}
+
+.landing .wo-closed-dot.is-soon::after {
+  background: var(--bb-mustard-300);
+  animation-duration: 2.6s;
+}
+
+/* Open, last half hour: one slim, calm mustard line where the closed strip
+   goes — "Orders close at 3 AM · 15 min left". Informative, not a warning. */
+.landing .wo-closing-soon {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 0 1.25rem;
+  padding: 0.5rem 0.95rem 0.5rem 0.75rem;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--bb-mustard-500) 45%, transparent);
+  background: color-mix(in srgb, var(--bb-mustard-500) 10%, var(--bb-brown-900));
+  color: var(--bb-mustard-300);
+  font-size: 0.875rem;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+html[dir="rtl"] .landing .wo-closing-soon {
+  padding: 0.5rem 0.75rem 0.5rem 0.95rem;
+}
+
+.landing .wo-closing-soon-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--bb-mustard-400);
+}
+
+.landing .wo-closing-soon-text {
+  min-width: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landing .wo-closed-dot.is-soon::after {
+    animation: none;
+  }
+}
+
+/* Later Add taps while closed (nothing is added): a "We're closed" alert card
+   just under the fixed nav (not over the logo / Login) — clock disc, the head
+   with the red dot, the order hours, "Call or WhatsApp us to order now", × and
+   the Call / WhatsApp buttons. BB red top edge on dark brown, mustard accents. */
+.landing .wo-closed-toast-wrap {
+  position: fixed;
+  top: var(--landing-nav-offset, calc(0.75rem + env(safe-area-inset-top, 0px)));
+  inset-inline: 0;
+  z-index: 86;
+  display: flex;
+  justify-content: center;
+  padding: 0.5rem 1rem 0;
+  pointer-events: none;
+}
+
+.landing .wo-closed-toast {
+  pointer-events: auto;
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 0.75rem 0.8rem;
+  width: 100%;
+  max-width: 440px;
+  margin: 0;
+  padding: 1rem 0.75rem 0.9rem 0.95rem;
+  overflow: hidden;
+  border-radius: 18px;
+  border: 1.5px solid color-mix(in srgb, var(--bb-mustard-500) 60%, transparent);
+  background:
+    radial-gradient(120% 120% at 0% 0%, color-mix(in srgb, var(--bb-mustard-500) 16%, transparent) 0%, transparent 58%),
+    var(--bb-brown-850);
+  color: var(--bb-cream-100);
+  text-align: start;
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--bb-mustard-500) 12%, transparent),
+    0 0 30px color-mix(in srgb, var(--bb-mustard-500) 20%, transparent),
+    0 18px 40px rgba(0, 0, 0, 0.55);
+  animation: wo-closed-alert-in 0.42s var(--bb-ease-out) both;
+}
+
+/* BB red band along the top: reads "closed" at a glance. */
+.landing .wo-closed-toast::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 4px;
+  background: linear-gradient(90deg, var(--bb-red-500), var(--bb-red-600));
+}
+
+html[dir="rtl"] .landing .wo-closed-toast {
+  padding: 1rem 0.95rem 0.9rem 0.75rem;
+  background:
+    radial-gradient(120% 120% at 100% 0%, color-mix(in srgb, var(--bb-mustard-500) 16%, transparent) 0%, transparent 58%),
+    var(--bb-brown-850);
+}
+
+.landing .wo-closed-toast-icon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--bb-mustard-500);
+  color: var(--bb-on-accent);
+  box-shadow:
+    0 0 0 4px color-mix(in srgb, var(--bb-mustard-500) 20%, transparent),
+    0 4px 0 var(--bb-mustard-700);
+  animation: wo-closed-icon-pop 0.55s var(--bb-ease-out) 0.2s 1;
+}
+
+.landing .wo-closed-toast-body {
+  min-width: 0;
+  padding-top: 0.1rem;
+}
+
+.landing .wo-closed-toast-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+  font-family: var(--font-brand-stack);
+  font-size: 1.25rem;
+  font-weight: 400;
+  line-height: 1.15;
+  letter-spacing: 0.01em;
+  color: var(--bb-cream-100);
+  text-shadow: var(--bb-text-stamp);
+}
+
+html[lang="ur"] .landing .wo-closed-toast-head {
+  line-height: 1.55;
+}
+
+.landing .wo-closed-toast-text {
+  margin: 0.3rem 0 0;
+  font-size: 0.9rem;
+  font-weight: 700;
+  line-height: 1.4;
+  color: var(--bb-cream-200);
+}
+
+.landing .wo-closed-toast-hint {
+  margin: 0.15rem 0 0;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.4;
+  color: color-mix(in srgb, var(--bb-cream-200) 78%, transparent);
+}
+
+.landing .wo-closed-toast-x {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin: 0;
+  margin-block-start: -0.25rem;
+  margin-inline-end: -0.1rem;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--landing-cream-08);
+  color: var(--bb-cream-200);
+  cursor: pointer;
+}
+
+.landing .wo-closed-toast-x:hover {
+  background: var(--landing-cream-14);
+  color: var(--bb-cream-100);
+}
+
+.landing .wo-closed-toast-x:focus-visible {
+  outline: 2px solid var(--bb-mustard-400);
+  outline-offset: 2px;
+}
+
+/* Call / WhatsApp: two wide buttons along the bottom. */
+.landing .wo-closed-toast-actions {
+  grid-column: 1 / -1;
+  flex-wrap: nowrap;
+}
+
+.landing .wo-closed-toast-actions .wo-chip-link {
+  flex: 1 1 0;
+  justify-content: center;
+  min-height: 44px;
+  background: color-mix(in srgb, var(--bb-brown-900) 75%, transparent);
+}
+
+.landing .wo-closed-toast-actions .wo-chip-link:not(.wo-chip-wa) {
+  border-color: transparent;
+  background: var(--bb-primary);
+  color: var(--bb-on-primary);
+  box-shadow: 0 3px 0 var(--bb-red-800);
+}
+
+.landing .wo-closed-toast-actions .wo-chip-link:not(.wo-chip-wa):hover {
+  background: var(--bb-primary-hover);
+  border-color: transparent;
+}
+
+@keyframes wo-closed-alert-in {
+  0% {
+    opacity: 0;
+    transform: translateY(-18px) scale(0.96);
+  }
+  60% {
+    opacity: 1;
+    transform: translateY(3px) scale(1.01);
+  }
+  100% {
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landing .wo-closed-toast,
+  .landing .wo-closed-toast-icon,
+  .landing .wo-closed-dot::after,
+  .landing .wo-closed[data-attention="on"] .wo-closed-icon {
+    animation: none;
+  }
+
+  /* No motion: the glow just holds while the highlight is on. */
+  .landing .wo-closed[data-attention="on"] {
+    animation: none;
+    border-color: var(--bb-mustard-400);
+    box-shadow:
+      0 0 0 4px color-mix(in srgb, var(--bb-mustard-500) 55%, transparent),
+      0 0 40px color-mix(in srgb, var(--bb-mustard-500) 35%, transparent),
+      0 10px 28px rgba(0, 0, 0, 0.3);
+  }
+}
+
+.landing .wo-chip-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 40px;
+  padding: 0 0.9rem;
+  border-radius: var(--bb-radius-pill);
+  border: 1px solid var(--landing-cream-24);
+  background: var(--landing-cream-08);
+  color: var(--bb-cream-100);
+  font-size: 0.875rem;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.landing .wo-chip-link:hover:not(:disabled) {
+  background: var(--landing-cream-14);
+  border-color: var(--bb-mustard-500);
+}
+
+.landing .wo-chip-link:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.landing .wo-chip-wa {
+  border-color: color-mix(in srgb, #25d366 60%, transparent);
+}
+
+/* ───────────── Order band (ON) ───────────── */
+.landing .wo-band-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.landing .wo-band-actions .landing-order-btn {
+  border: 0;
+  cursor: pointer;
+}
+
+.landing .wo-band-wa {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 36px;
+  color: var(--bb-on-primary);
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+@media (max-width: 640px) {
+  .landing .wo-band-actions {
+    width: 100%;
+  }
+}
+
+/* ───────────── My orders links ───────────── */
+.landing .wo-nav-orders {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 0.85rem;
+  border-radius: var(--bb-radius-pill);
+  border: 1px solid var(--landing-cream-24);
+  background: var(--landing-cream-08);
+  color: var(--bb-cream-100);
+  font-size: 0.8125rem;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.landing .wo-nav-orders svg {
+  color: var(--bb-mustard-500);
+}
+
+.landing .wo-nav-orders:hover {
+  background: var(--landing-cream-14);
+  border-color: var(--bb-mustard-500);
+}
+
+@media (max-width: 640px) {
+  .landing .wo-nav-orders {
+    padding: 0;
+  }
+  .landing .wo-nav-orders-text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+.landing .wo-footer-orders {
+  align-self: flex-start;
+}
+
+/* ───────────── Floating basket (bottom-end corner) ───────────── */
+.landing .wo-basket-spacer {
+  height: calc(88px + env(safe-area-inset-bottom, 0px));
+  background: var(--bb-brown-950);
+}
+
+.landing .wo-basket-wrap {
+  position: fixed;
+  bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
+  inset-inline-end: max(1rem, env(safe-area-inset-right, 0px));
+  z-index: 55; /* over the page and nav (50), under the boot loader (60) and sheets (80) */
+  pointer-events: none;
+}
+
+html[dir="rtl"] .landing .wo-basket-wrap {
+  inset-inline-end: max(1rem, env(safe-area-inset-left, 0px));
+}
+
+/* Over the size sheet, so an Add there lands on a basket you can see. */
+.landing .wo-basket-wrap.is-raised {
+  z-index: 90;
+}
+
+/* The button: the round basket, with room under it for the price tag (always, so nothing jumps). */
+.landing .wo-basket {
+  --wo-basket-size: 62px;
+  pointer-events: auto;
+  position: relative;
+  display: grid;
+  justify-items: center;
+  padding: 0 0 20px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  animation: wo-basket-in 0.36s var(--bb-ease-out) both;
+}
+
+.landing .wo-basket:focus-visible {
+  outline: none;
+}
+
+.landing .wo-basket:focus-visible .wo-basket-circle {
+  outline: 3px solid var(--bb-mustard-400);
+  outline-offset: 3px;
+}
+
+/* The basket: our round BB logo as its face, a mustard handle arching over it. */
+.landing .wo-basket-circle {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: var(--wo-basket-size);
+  height: var(--wo-basket-size);
+  transform-origin: 50% 75%;
+  transition: filter 0.18s var(--bb-ease-out);
+}
+
+.landing .wo-basket:hover .wo-basket-circle {
+  filter: brightness(1.07);
+}
+
+.landing .wo-basket:active .wo-basket-circle {
+  filter: brightness(0.93);
+}
+
+/* The bucket drawing fills the box; the count disc sits on its front. */
+.landing .wo-basket-art {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.55)) drop-shadow(0 1px 2px rgba(0, 0, 0, 0.4));
+}
+.landing .wo-bk-body {
+  fill: var(--bb-red-500);
+}
+.landing .wo-bk-shade {
+  fill: rgba(0, 0, 0, 0.16);
+}
+.landing .wo-bk-drip {
+  fill: var(--bb-mustard-400);
+}
+.landing .wo-bk-mouth {
+  fill: #3a1710;
+}
+.landing .wo-bk-rim {
+  fill: none;
+  stroke: var(--bb-cream-100);
+  stroke-width: 2.6;
+}
+
+/* The cream disc on the bucket's front: the item count, or our logo when empty. */
+.landing .wo-basket-disc {
+  position: absolute;
+  z-index: 1;
+  left: 50%;
+  top: 66%;
+  width: 44%;
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--bb-cream-100);
+  box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.12), 0 1px 3px rgba(0, 0, 0, 0.35);
+}
+.landing .wo-basket-disc .wo-basket-logo {
+  display: block;
+  width: 86%;
+  height: 86%;
+  box-shadow: none;
+}
+
+/* The count: big red number on the cream disc. */
+.landing .wo-basket-count {
+  display: block;
+  color: var(--bb-red-600, #b91c1c);
+  font-size: 1rem;
+  font-weight: 900;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+/* Price: a small dark tag under the bucket. */
+.landing .wo-basket-total {
+  position: absolute;
+  z-index: 2;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 0 7px;
+  height: 20px;
+  border-radius: var(--bb-radius-pill);
+  border: 1px solid color-mix(in srgb, var(--bb-mustard-500) 45%, transparent);
+  background: var(--bb-brown-950);
+  color: var(--bb-mustard-400);
+  font-size: 0.71875rem;
+  font-weight: 800;
+  line-height: 18px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.45);
+}
+
+@media (min-width: 768px) {
+  .landing .wo-basket-wrap {
+    bottom: calc(1.5rem + env(safe-area-inset-bottom, 0px));
+    inset-inline-end: 1.5rem;
+  }
+  .landing .wo-basket-spacer {
+    height: calc(100px + env(safe-area-inset-bottom, 0px));
+  }
+  .landing .wo-basket {
+    --wo-basket-size: 66px;
+  }
+  .landing .wo-basket-total {
+    font-size: 0.75rem;
+  }
+}
+
+/* Phones: over the size sheet the basket sits beside its Done button. */
+@media (max-width: 767px) {
+  .landing .wo-size-sheet .wo-sheet-foot {
+    padding-inline-end: calc(1.1rem + 76px);
+  }
+}
+
+/* Phones: lift the hero's buttons above the basket corner (same on/off as ordering, so no jump). */
+@media (max-width: 899px) {
+  .landing.wo-has-basket .landing-hero-inner {
+    padding-bottom: max(6rem, calc(env(safe-area-inset-bottom, 0px) + 5.25rem));
+  }
+}
+
+@keyframes wo-basket-in {
+  from {
+    opacity: 0;
+    transform: scale(0.6) translateY(12px);
+  }
+}
+
+/* The flying copy of an item's photo (appended to <body>, outside .landing). */
+.wo-flyer {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 95;
+  display: block;
+  border-radius: 50%;
+  border: 2px solid #fff4e8;
+  object-fit: cover;
+  background: #190d09;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+.wo-flyer.wo-flyer-dot {
+  background: var(--bb-primary, #d62828);
+  box-shadow:
+    0 0 0 4px rgba(240, 176, 40, 0.55),
+    0 8px 20px rgba(0, 0, 0, 0.45);
+}
+
+/* Closed: the copy bounces off the bucket's mouth and away (nothing added). */
+.wo-flyer.is-reject {
+  border-color: #f0b028;
+}
+
+.landing .wo-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+@keyframes wo-rise {
+  from {
+    transform: translateY(110%);
+  }
+}
+
+/* ───────────── Sheets ───────────── */
+.landing .wo-sheet-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.landing .wo-sheet-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(10, 5, 3, 0.66);
+  animation: wo-fade 0.2s ease;
+}
+
+.landing .wo-sheet {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 560px;
+  max-height: 92vh;
+  max-height: 92dvh;
+  border-radius: 20px 20px 0 0;
+  border-top: 1px solid var(--landing-cream-14);
+  background: var(--bb-brown-900);
+  color: var(--bb-cream-100);
+  box-shadow: 0 -12px 40px rgba(0, 0, 0, 0.5);
+  outline: none;
+  animation: wo-rise 0.28s var(--bb-ease-out);
+}
+
+/* Phones: the cart may use (almost) the whole height. */
+.landing .wo-sheet.wo-checkout {
+  max-height: calc(100vh - 12px);
+  max-height: calc(100dvh - max(12px, env(safe-area-inset-top, 0px)));
+}
+
+/* Grab-handle look (phones). */
+.landing .wo-sheet-grab {
+  display: block;
+  flex-shrink: 0;
+  width: 42px;
+  height: 5px;
+  margin: 8px auto 0;
+  border-radius: 3px;
+  background: var(--landing-cream-24);
+}
+
+@media (min-width: 768px) {
+  .landing .wo-sheet-layer {
+    align-items: center;
+    padding: 1.5rem;
+  }
+  .landing .wo-sheet {
+    max-height: 88vh;
+    border-radius: 20px;
+    border: 1px solid var(--landing-cream-14);
+  }
+  .landing .wo-sheet.wo-checkout {
+    max-height: min(88vh, 860px);
+    box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6);
+  }
+  .landing .wo-sheet-grab {
+    display: none;
+  }
+}
+
+.landing .wo-sheet-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 1rem 1.1rem 0.6rem;
+}
+
+.landing .wo-checkout .wo-sheet-head {
+  align-items: center;
+  padding: 0.6rem 1rem 0.75rem;
+}
+
+@media (min-width: 768px) {
+  .landing .wo-checkout .wo-sheet-head {
+    padding: 1.1rem 1.25rem 0.85rem;
+  }
+  .landing .wo-checkout .wo-sheet-body {
+    padding-inline: 1.25rem;
+  }
+  .landing .wo-checkout .wo-sheet-foot {
+    padding-inline: 1.25rem;
+  }
+}
+
+.landing .wo-sheet-title {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  font-size: 1.2rem;
+  font-weight: 800;
+  line-height: 1.25;
+}
+
+.landing .wo-sheet-kicker {
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--bb-mustard-500);
+}
+
+.landing .wo-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 1px solid var(--landing-cream-24);
+  background: var(--landing-cream-08);
+  color: var(--bb-cream-100);
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.landing .wo-icon-btn:hover {
+  background: var(--landing-cream-14);
+}
+
+.landing .wo-checkout .wo-icon-btn {
+  width: 40px;
+  height: 40px;
+}
+
+.landing .wo-sheet-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 1.1rem 1rem;
+}
+
+.landing .wo-checkout .wo-sheet-body {
+  padding-inline: 1rem;
+}
+
+.landing .wo-sheet-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  padding: 0.75rem 1.1rem calc(0.9rem + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--landing-cream-14);
+  background: var(--bb-brown-950);
+}
+
+@media (min-width: 768px) {
+  .landing .wo-sheet-foot {
+    border-radius: 0 0 20px 20px;
+  }
+}
+
+.landing .wo-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  width: 100%;
+  min-height: 52px;
+  padding: 0 1.25rem;
+  border: 0;
+  border-radius: 14px;
+  background: var(--bb-primary);
+  color: var(--bb-on-primary);
+  font-size: 1rem;
+  font-weight: 800;
+  text-decoration: none;
+  cursor: pointer;
+  box-shadow: var(--bb-sticker-shadow);
+}
+
+.landing .wo-primary:hover:not(:disabled) {
+  background: var(--bb-primary-hover);
+}
+
+.landing .wo-primary:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.landing .wo-primary-inline {
+  width: auto;
+  margin-top: 0.75rem;
+}
+
+@keyframes wo-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landing .wo-sheet,
+  .landing .wo-sheet-backdrop,
+  .landing .wo-basket {
+    animation: none;
+  }
+  .landing .wo-basket-circle {
+    transition: none;
+  }
+}
+
+/* Size sheet rows */
+.landing .wo-size-list,
+.landing .wo-lines {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.landing .wo-size-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-height: 60px;
+  border-bottom: 1px solid var(--bb-line-on-dark);
+}
+
+.landing .wo-size-name {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  font-weight: 700;
+}
+
+.landing .wo-size-price {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--bb-mustard-400);
+}
+
+/* ───────────── Checkout ───────────── */
+.landing .wo-checkout .wo-sheet-title {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.6rem;
+  font-size: 1.3rem;
+}
+
+.landing .wo-sheet-count {
+  display: inline-flex;
+  align-items: center;
+  min-height: 26px;
+  padding: 0 0.65rem;
+  border-radius: var(--bb-radius-pill);
+  background: color-mix(in srgb, var(--bb-mustard-500) 16%, transparent);
+  border: 1px solid color-mix(in srgb, var(--bb-mustard-500) 40%, transparent);
+  color: var(--bb-mustard-300);
+  font-size: 0.8125rem;
+  font-weight: 800;
+  line-height: 1;
+}
+
+/* "Clear all": a small text button at the end of the header row. */
+.landing .wo-checkout .wo-sheet-title {
+  flex: 1;
+  min-width: 0;
+}
+
+.landing .wo-clear-all {
+  margin-inline-start: auto;
+  min-height: 36px;
+  padding: 0 0.55rem;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--bb-muted-on-dark);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  line-height: 1;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--bb-muted-on-dark) 55%, transparent);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.landing .wo-clear-all:hover,
+.landing .wo-clear-all[aria-expanded="true"] {
+  color: var(--bb-cream-100);
+  background: var(--landing-cream-08);
+}
+
+.landing .wo-clear-all:focus-visible,
+.landing .wo-clear-yes:focus-visible,
+.landing .wo-clear-no:focus-visible {
+  outline: 3px solid var(--bb-mustard-400);
+  outline-offset: 2px;
+}
+
+/* The inline "Remove all items?" confirm: stays in view at the top of the list. */
+.landing .wo-clear-confirm {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+  margin-bottom: 0.75rem;
+  padding: 0.6rem 0.6rem 0.6rem 0.85rem;
+  border: 1px solid color-mix(in srgb, var(--bb-red-400) 55%, transparent);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--bb-red-500) 14%, var(--bb-brown-900));
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.35);
+  animation: wo-fade 0.18s var(--bb-ease-out) both;
+}
+
+html[dir="rtl"] .landing .wo-clear-confirm {
+  padding: 0.6rem 0.85rem 0.6rem 0.6rem;
+}
+
+.landing .wo-clear-ask {
+  margin: 0;
+  color: var(--bb-cream-100);
+  font-size: 0.9375rem;
+  font-weight: 800;
+}
+
+.landing .wo-clear-actions {
+  display: flex;
+  gap: 0.4rem;
+  margin-inline-start: auto;
+}
+
+.landing .wo-clear-yes,
+.landing .wo-clear-no {
+  min-height: 40px;
+  padding: 0 0.9rem;
+  border-radius: var(--bb-radius-pill);
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.landing .wo-clear-yes {
+  border: 0;
+  background: var(--bb-red-500);
+  color: #ffffff;
+}
+
+.landing .wo-clear-yes:hover {
+  background: var(--bb-red-600);
+}
+
+.landing .wo-clear-no {
+  border: 1px solid var(--landing-cream-14);
+  background: none;
+  color: var(--bb-cream-100);
+}
+
+.landing .wo-clear-no:hover {
+  background: var(--landing-cream-08);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landing .wo-clear-confirm {
+    animation: none;
+  }
+}
+
+.landing .wo-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding-bottom: 0.25rem;
+}
+
+/* Empty basket */
+.landing .wo-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0.25rem 0 1rem;
+  padding: 1.75rem 1.25rem 1.5rem;
+  border-radius: 20px;
+  border: 1px solid var(--landing-cream-14);
+  background:
+    radial-gradient(60% 55% at 50% 28%, color-mix(in srgb, var(--bb-mustard-500) 18%, transparent) 0%, transparent 100%),
+    color-mix(in srgb, var(--bb-cream-100) 4%, var(--bb-brown-900));
+  text-align: center;
+  color: var(--bb-muted-on-dark);
+}
+
+.landing .wo-empty-art {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 128px;
+  height: 128px;
+  margin-bottom: 0.5rem;
+  border-radius: 50%;
+  border: 2px dashed color-mix(in srgb, var(--bb-mustard-500) 45%, transparent);
+  background: color-mix(in srgb, var(--bb-brown-950) 70%, transparent);
+}
+
+/* A few crumbs around the empty bucket. */
+.landing .wo-empty-art::before,
+.landing .wo-empty-art::after {
+  content: "";
+  position: absolute;
+  border-radius: 50%;
+  background: var(--bb-mustard-400);
+}
+
+.landing .wo-empty-art::before {
+  width: 9px;
+  height: 9px;
+  top: 16px;
+  inset-inline-start: 10px;
+  box-shadow:
+    92px 6px 0 -1px var(--bb-red-400),
+    100px 74px 0 -2px var(--bb-mustard-300);
+}
+
+.landing .wo-empty-art::after {
+  width: 6px;
+  height: 6px;
+  bottom: 20px;
+  inset-inline-start: 14px;
+  background: var(--bb-cream-200);
+  opacity: 0.7;
+}
+
+.landing .wo-empty-bucket {
+  grid-area: 1 / 1;
+  width: 96px;
+  height: 96px;
+  margin-top: -6px;
+  filter: drop-shadow(0 6px 8px rgba(0, 0, 0, 0.45));
+}
+
+/* The bucket drawing (BucketArt), coloured here. */
+.landing .wo-bucket-body {
+  fill: var(--bb-cream-100);
+  stroke: rgba(136, 32, 24, 0.35);
+  stroke-width: 0.8;
+}
+
+.landing .wo-bucket-shine {
+  fill: rgba(150, 80, 30, 0.14);
+}
+
+.landing .wo-bucket-drip {
+  fill: var(--bb-mustard-400);
+}
+
+.landing .wo-bucket-rim {
+  fill: var(--bb-red-500);
+  stroke: var(--bb-red-800);
+  stroke-width: 1.2;
+}
+
+.landing .wo-bucket-rim-shine {
+  fill: rgba(255, 255, 255, 0.45);
+}
+
+.landing .wo-empty-logo {
+  grid-area: 1 / 1;
+  display: block;
+  width: 36px;
+  height: 36px;
+  margin-top: 22px;
+  border-radius: 50%;
+  overflow: hidden;
+  box-shadow: 0 2px 5px rgba(80, 20, 10, 0.45);
+}
+
+.landing .wo-empty-logo .brand-mark {
+  display: block;
+  width: 100%;
+  height: 100%;
+  box-shadow: none;
+}
+
+.landing .wo-empty-title {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 800;
+  color: var(--bb-cream-100);
+}
+
+.landing .wo-empty-hint {
+  max-width: 22rem;
+  margin: 0;
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+
+.landing .wo-empty .wo-primary-inline {
+  margin-top: 1rem;
+  padding-inline: 1.6rem;
+  gap: 0.5rem;
+}
+
+.landing .wo-arrow-icon {
+  display: inline-flex;
+}
+
+html[dir="rtl"] .landing .wo-arrow-icon svg {
+  transform: scaleX(-1);
+}
+
+.landing .wo-text-btn {
+  min-height: 40px;
+  padding: 0 0.4rem;
+  border: 0;
+  background: none;
+  color: var(--bb-muted-on-dark);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.landing .wo-fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.landing .wo-legend {
+  padding: 0;
+  margin-bottom: 0.6rem;
+  font-size: 0.8125rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--bb-mustard-500);
+}
+
+html[dir="rtl"] .landing .wo-legend {
+  letter-spacing: 0;
+  font-size: 0.95rem;
+}
+
+.landing .wo-hint {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0 0 0.25rem;
+  font-size: 0.8125rem;
+  color: var(--bb-muted-on-dark);
+}
+
+.landing .wo-hint svg {
+  flex-shrink: 0;
+  color: var(--bb-mustard-500);
+}
+
+/* Pickup / Delivery: segmented control with icons */
+.landing .wo-segment {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 14px;
+  background: var(--bb-brown-950);
+  border: 1px solid var(--landing-cream-14);
+}
+
+.landing .wo-segment-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  min-height: 46px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--bb-cream-200);
+  font: inherit;
+  font-size: 0.9375rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition:
+    background-color 0.18s var(--bb-ease-out),
+    color 0.18s var(--bb-ease-out);
+}
+
+.landing .wo-segment-btn:hover:not(.is-on) {
+  background: var(--landing-cream-08);
+}
+
+.landing .wo-segment-btn svg {
+  flex-shrink: 0;
+  color: var(--bb-mustard-500);
+}
+
+.landing .wo-segment-btn.is-on {
+  background: linear-gradient(180deg, var(--bb-mustard-400) 0%, var(--bb-mustard-500) 100%);
+  color: var(--bb-on-accent);
+  font-weight: 800;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 250, 235, 0.55),
+    0 2px 0 var(--bb-mustard-700);
+}
+
+.landing .wo-segment-btn.is-on svg {
+  color: var(--bb-brown-900);
+}
+
+.landing .wo-segment-btn:focus-visible {
+  outline: 2px solid var(--bb-cream-100);
+  outline-offset: 2px;
+}
+
+.landing .wo-checkout .wo-place {
+  margin-top: 0.75rem;
+}
+
+.landing .wo-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  margin-top: 0.75rem;
+}
+
+.landing .wo-label {
+  font-size: 0.8125rem;
+  font-weight: 700;
+  color: var(--bb-cream-200);
+}
+
+.landing .wo-input {
+  width: 100%;
+  min-height: 48px;
+  padding: 0.6rem 0.8rem;
+  border-radius: 12px;
+  border: 1px solid var(--landing-cream-24);
+  background: var(--bb-brown-950);
+  color: var(--bb-cream-100);
+  /* 16px: iOS doesn't zoom into the field */
+  font-size: 1rem;
+  font-family: inherit;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+.landing .wo-input::placeholder {
+  color: color-mix(in srgb, var(--bb-cream-100) 45%, transparent);
+}
+
+.landing .wo-input:focus {
+  outline: none;
+  border-color: var(--bb-mustard-500);
+  box-shadow: 0 0 0 3px var(--landing-mustard-35);
+}
+
+.landing .wo-input[aria-invalid="true"] {
+  border-color: var(--bb-red-400);
+}
+
+.landing select.wo-input option {
+  background: var(--bb-brown-900);
+  color: var(--bb-cream-100);
+}
+
+.landing .wo-textarea {
+  resize: vertical;
+  min-height: 4.5rem;
+}
+
+.landing .wo-field-error {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--bb-red-400);
+}
+
+.landing .wo-location {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.45rem;
+  margin-top: 0.75rem;
+}
+
+.landing .wo-location svg {
+  color: var(--bb-mustard-500);
+}
+
+.landing .wo-location-text {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--bb-muted-on-dark);
+}
+
+.landing .wo-location-text strong {
+  color: var(--bb-cream-100);
+}
+
+.landing .wo-location-text.wo-free strong,
+.landing .wo-free {
+  color: #7ee2a8;
+}
+
+.landing .wo-muted {
+  color: var(--bb-muted-on-dark);
+}
+
+.landing .wo-hp {
+  position: absolute;
+  inset-inline-start: -9999px;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Totals (sheet footer + order page bill) */
+.landing .wo-totals {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin: 0;
+}
+
+.landing .wo-totals > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  font-size: 0.9rem;
+}
+
+.landing .wo-totals dt {
+  color: var(--bb-muted-on-dark);
+}
+
+.landing .wo-totals dd {
+  margin: 0;
+  font-weight: 700;
+  text-align: end;
+}
+
+.landing .wo-totals .wo-total-row {
+  margin-top: 0.2rem;
+  padding-top: 0.35rem;
+  border-top: 1px dashed var(--landing-cream-24);
+  font-size: 1.1rem;
+}
+
+.landing .wo-totals .wo-total-row dt {
+  color: var(--bb-cream-100);
+  font-weight: 800;
+}
+
+.landing .wo-totals .wo-total-row dd {
+  font-weight: 800;
+  color: var(--bb-mustard-400);
+}
+
+.landing .wo-pay-line {
+  margin: 0;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--bb-cream-200);
+}
+
+.landing .wo-submit-error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.5rem;
+  padding: 0.7rem 0.85rem;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--bb-red-400) 60%, transparent);
+  background: color-mix(in srgb, var(--bb-red-500) 16%, transparent);
+}
+
+.landing .wo-submit-error p {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+/* Place order while closed: why nothing was sent, and how to order now. */
+.landing .wo-submit-error.is-closed {
+  border-color: var(--landing-mustard-35);
+  border-inline-start: 4px solid var(--bb-mustard-500);
+  background: color-mix(in srgb, var(--bb-mustard-500) 12%, var(--bb-brown-950));
+}
+
+.landing .wo-submit-error.is-closed p {
+  font-weight: 700;
+  line-height: 1.45;
+}
+
+.landing .wo-submit-contact {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.landing .wo-submit-contact .wo-chip-link {
+  min-height: 38px;
+}
+
+.landing .wo-wa-btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 0 0.9rem;
+  border-radius: 10px;
+  background: #25d366; /* WhatsApp green; dark text on it */
+  color: var(--bb-brown-950);
+  font-size: 0.875rem;
+  font-weight: 800;
+  text-decoration: none;
+}
+
+/* ───────────── Checkout: 2 steps (Your basket → Your details) ─────────────
+   Phones: a bottom sheet with a grab handle; wide screens: a 480px modal. */
+.landing .wo-sheet.wo-checkout {
+  min-height: min(62vh, 560px);
+  min-height: min(62dvh, 560px);
+}
+
+@media (min-width: 768px) {
+  .landing .wo-sheet.wo-checkout {
+    max-width: 480px;
+    max-height: 86vh;
+    max-height: 86dvh;
+    min-height: min(520px, 86vh);
+  }
+}
+
+.landing .wo-back-btn {
+  margin-inline-end: -0.15rem;
+}
+
+.landing .wo-checkout .wo-sheet-head {
+  align-items: center;
+  gap: 0.5rem;
+  border-bottom: 1px solid var(--bb-line-on-dark);
+}
+
+.landing .wo-checkout .wo-sheet-title-main {
+  white-space: nowrap;
+}
+
+/* Closed: one slim line under the header. */
+.landing .wo-closed-line {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0.5rem 1rem;
+  background: color-mix(in srgb, var(--bb-mustard-500) 12%, var(--bb-brown-900));
+  border-bottom: 1px solid var(--landing-mustard-35);
+  color: var(--bb-mustard-300);
+}
+
+.landing .wo-closed-line-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--bb-mustard-400);
+}
+
+.landing .wo-closed-line-text {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.landing .wo-mini-link {
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 1px solid var(--landing-cream-24);
+  background: var(--landing-cream-08);
+  color: var(--bb-cream-100);
+}
+
+.landing .wo-mini-link:hover {
+  background: var(--landing-cream-14);
+}
+
+.landing .wo-mini-link.is-wa {
+  border-color: color-mix(in srgb, #25d366 55%, transparent);
+  color: #7ee2a8;
+}
+
+@media (min-width: 768px) {
+  .landing .wo-closed-line {
+    padding-inline: 1.25rem;
+  }
+}
+
+/* The last half hour / the grace minutes: the same slim line, quieter (no links). */
+.landing .wo-closed-line.is-closing {
+  background: color-mix(in srgb, var(--bb-mustard-500) 7%, var(--bb-brown-900));
+  border-bottom-color: color-mix(in srgb, var(--bb-mustard-500) 22%, transparent);
+  color: var(--bb-cream-200);
+}
+
+.landing .wo-closed-line.is-closing .wo-closed-line-text {
+  font-weight: 600;
+}
+
+/* Closed: a "+" in the cart adds nothing — the line flashes and shakes "no",
+   and so does the tapped "+". */
+.landing .wo-closed-line[data-nudge="on"] {
+  animation: wo-closed-line-flash 0.6s var(--bb-ease-out) 1;
+}
+
+.landing .wo-closed-line[data-nudge="on"] .wo-closed-line-text,
+.landing .wo-closed-line[data-nudge="on"] .wo-closed-line-icon,
+.landing .wo-pill-btn[data-nudge="on"] {
+  animation: wo-no-shake 0.45s ease-in-out 1;
+}
+
+@keyframes wo-closed-line-flash {
+  30% {
+    background: color-mix(in srgb, var(--bb-mustard-500) 30%, var(--bb-brown-900));
+  }
+}
+
+@keyframes wo-no-shake {
+  0%,
+  100% {
+    transform: none;
+  }
+  20% {
+    transform: translateX(-4px);
+  }
+  40% {
+    transform: translateX(4px);
+  }
+  60% {
+    transform: translateX(-3px);
+  }
+  80% {
+    transform: translateX(2px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landing .wo-closed-line[data-nudge="on"] .wo-closed-line-text,
+  .landing .wo-closed-line[data-nudge="on"] .wo-closed-line-icon,
+  .landing .wo-pill-btn[data-nudge="on"] {
+    animation: none;
+  }
+}
+
+/* Step change: a short slide from the side we move towards. */
+.landing .wo-step {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+
+.landing .wo-step[data-dir="fwd"] {
+  animation: wo-step-fwd 0.24s var(--bb-ease-out) both;
+}
+
+.landing .wo-step[data-dir="back"] {
+  animation: wo-step-back 0.24s var(--bb-ease-out) both;
+}
+
+@keyframes wo-step-fwd {
+  from {
+    opacity: 0;
+    transform: translateX(28px);
+  }
+}
+
+@keyframes wo-step-back {
+  from {
+    opacity: 0;
+    transform: translateX(-28px);
+  }
+}
+
+html[dir="rtl"] .landing .wo-step[data-dir="fwd"] {
+  animation-name: wo-step-back;
+}
+
+html[dir="rtl"] .landing .wo-step[data-dir="back"] {
+  animation-name: wo-step-fwd;
+}
+
+/* Basket lines: [photo] name ……… price / contents ……… (− 1 +) / + Add choices */
+.landing .wo-checkout .wo-lines {
+  margin-top: 0.15rem;
+}
+
+.landing .wo-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 0.8rem 0;
+  border-bottom: 1px solid var(--bb-line-on-dark);
+}
+
+.landing .wo-thumb {
+  position: relative;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--bb-brown-800);
+  box-shadow: inset 0 0 0 1px var(--landing-cream-14);
+}
+
+.landing .wo-thumb .menu-media-img {
+  object-fit: cover;
+  transition: opacity 0.3s ease;
+}
+
+.landing .wo-thumb .menu-media-img:not(.is-loaded) {
+  opacity: 0;
+}
+
+.landing .wo-thumb .menu-media-img.is-fallback {
+  padding: 8px;
+}
+
+/* No photo: our mark on a brand tile. */
+.landing .wo-thumb.is-brand {
+  background: radial-gradient(80% 80% at 50% 30%, var(--bb-brown-700) 0%, var(--bb-brown-900) 100%);
+}
+
+.landing .wo-thumb .wo-thumb-logo {
+  width: 34px;
+  height: 34px;
+  box-shadow: none;
+}
+
+.landing .wo-line-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.landing .wo-line-top,
+.landing .wo-line-bottom {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.landing .wo-line-bottom {
+  align-items: flex-start;
+}
+
+.landing .wo-line-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.95rem;
+  font-weight: 800;
+  line-height: 1.3;
+  color: var(--bb-cream-100);
+}
+
+.landing .wo-line-price {
+  flex-shrink: 0;
+  font-size: 0.95rem;
+  font-weight: 800;
+  color: var(--bb-cream-100);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.landing .wo-line-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  padding-top: 0.15rem;
+}
+
+.landing .wo-line-sub {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  color: var(--bb-muted-on-dark);
+  text-align: start;
+}
+
+.landing .wo-line-sub.is-toggle {
+  cursor: pointer;
+}
+
+.landing .wo-line-sub.is-open {
+  white-space: normal;
+  overflow: visible;
+  color: var(--bb-cream-200);
+}
+
+.landing .wo-line-sub:focus-visible {
+  outline: 2px solid var(--bb-mustard-500);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.landing .wo-line-each {
+  font-size: 0.75rem;
+  color: var(--bb-muted-on-dark);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The compact pill stepper. */
+.landing .wo-pill {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  height: 34px;
+  border-radius: var(--bb-radius-pill);
+  border: 1px solid var(--landing-cream-24);
+  background: var(--bb-brown-950);
+}
+
+.landing .wo-pill-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 32px;
+  border: 0;
+  border-radius: var(--bb-radius-pill);
+  background: none;
+  color: var(--bb-mustard-400);
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.landing .wo-pill-btn:hover:not(:disabled) {
+  background: var(--landing-cream-08);
+}
+
+.landing .wo-pill-btn.is-remove {
+  color: var(--bb-muted-on-dark);
+}
+
+.landing .wo-pill-btn.is-remove:hover {
+  background: color-mix(in srgb, var(--bb-red-500) 18%, transparent);
+  color: var(--bb-red-400);
+}
+
+.landing .wo-pill-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.landing .wo-pill-btn:focus-visible {
+  outline: 2px solid var(--bb-mustard-500);
+  outline-offset: -2px;
+}
+
+.landing .wo-pill-qty {
+  min-width: 1.25rem;
+  text-align: center;
+  font-size: 0.9rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--bb-cream-100);
+}
+
+/* Deal choices: a small "+ Add choices" link, then a slim field. */
+.landing .wo-add-choices {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  min-height: 28px;
+  margin-top: 0.05rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--bb-mustard-400);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.landing .wo-add-choices:hover {
+  color: var(--bb-mustard-300);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.landing .wo-add-choices:focus-visible {
+  outline: 2px solid var(--bb-mustard-500);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+.landing .wo-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin-top: 0.2rem;
+}
+
+.landing .wo-choices-label {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--bb-cream-200);
+}
+
+.landing .wo-choices-input {
+  width: 100%;
+  min-height: 38px;
+  padding: 0.35rem 0.7rem;
+  border-radius: 10px;
+  border: 1px solid var(--landing-cream-24);
+  background: var(--bb-brown-950);
+  color: var(--bb-cream-100);
+  font: inherit;
+  /* 16px: iOS doesn't zoom into the field */
+  font-size: 1rem;
+}
+
+.landing .wo-choices-input::placeholder {
+  color: color-mix(in srgb, var(--bb-cream-100) 40%, transparent);
+  font-size: 0.875rem;
+}
+
+.landing .wo-choices-input:focus {
+  outline: none;
+  border-color: var(--bb-mustard-500);
+  box-shadow: 0 0 0 3px var(--landing-mustard-35);
+}
+
+.landing .wo-choices-input[aria-invalid="true"] {
+  border-color: var(--bb-red-400);
+}
+
+/* The bill at the end of a step. */
+.landing .wo-bill {
+  margin-top: auto;
+  padding: 0.85rem 0 0.25rem;
+}
+
+.landing .wo-checkout .wo-totals {
+  gap: 0.3rem;
+  padding: 0.75rem 0.9rem;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--bb-cream-100) 4%, var(--bb-brown-900));
+  border: 1px solid var(--bb-line-on-dark);
+}
+
+.landing .wo-checkout .wo-totals > div {
+  font-size: 0.875rem;
+}
+
+.landing .wo-checkout .wo-totals .wo-total-row {
+  margin-top: 0.15rem;
+  padding-top: 0.4rem;
+  font-size: 1.02rem;
+}
+
+.landing .wo-checkout .wo-totals .wo-total-row:only-child {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+/* Step 2: "2 items · Rs 998 · Edit" */
+.landing .wo-review {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  margin-top: 0.85rem;
+  padding: 0.5rem 0.5rem 0.5rem 0.6rem;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--bb-cream-100) 4%, var(--bb-brown-900));
+  border: 1px solid var(--bb-line-on-dark);
+}
+
+.landing .wo-review-thumbs {
+  display: flex;
+  flex-shrink: 0;
+}
+
+.landing .wo-review-thumbs .wo-thumb {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px var(--bb-brown-900);
+}
+
+.landing .wo-review-thumbs .wo-thumb + .wo-thumb {
+  margin-inline-start: -10px;
+}
+
+.landing .wo-review-thumbs .wo-thumb .wo-thumb-logo {
+  width: 22px;
+  height: 22px;
+}
+
+.landing .wo-review-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.875rem;
+  color: var(--bb-cream-200);
+}
+
+.landing .wo-review-text strong {
+  color: var(--bb-cream-100);
+  font-weight: 800;
+}
+
+.landing .wo-review-edit {
+  flex-shrink: 0;
+  min-height: 34px;
+  padding: 0 0.8rem;
+  border-radius: var(--bb-radius-pill);
+  border: 1px solid var(--landing-cream-24);
+  background: none;
+  color: var(--bb-mustard-400);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.landing .wo-review-edit:hover {
+  background: var(--landing-cream-08);
+}
+
+/* Step 2 groups: a small heading, then the controls. */
+.landing .wo-group {
+  position: relative;
+  margin: 1.1rem 0 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.landing .wo-checkout .wo-legend {
+  margin-bottom: 0.55rem;
+  font-size: 0.75rem;
+  letter-spacing: 0.06em;
+}
+
+html[dir="rtl"] .landing .wo-checkout .wo-legend {
+  letter-spacing: 0;
+  font-size: 0.875rem;
+}
+
+/* "Not you?" sits on the heading line, at its end. */
+.landing .wo-checkout .wo-not-you {
+  position: absolute;
+  top: -0.6rem;
+  inset-inline-end: -0.4rem;
+  min-height: 36px;
+  font-size: 0.75rem;
+}
+
+.landing .wo-checkout .wo-segment-btn {
+  min-height: 44px;
+}
+
+.landing .wo-checkout .wo-place {
+  margin-top: 0.65rem;
+}
+
+.landing .wo-checkout .wo-field {
+  margin-top: 0.7rem;
+  gap: 0.3rem;
+}
+
+.landing .wo-checkout .wo-group > .wo-field:first-of-type {
+  margin-top: 0;
+}
+
+.landing .wo-checkout .wo-segment + .wo-field,
+.landing .wo-checkout .wo-segment ~ .wo-field:first-of-type {
+  margin-top: 0.7rem;
+}
+
+.landing .wo-checkout .wo-input {
+  min-height: 46px;
+  background: var(--bb-brown-950);
+}
+
+.landing .wo-checkout .wo-input-ltr {
+  text-align: left;
+}
+
+.landing .wo-field-help {
+  font-size: 0.75rem;
+  line-height: 1.35;
+  color: var(--bb-muted-on-dark);
+}
+
+.landing .wo-checkout .wo-location {
+  gap: 0.4rem;
+  margin-top: 0.55rem;
+}
+
+.landing .wo-locate-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 36px;
+  padding: 0 0.8rem;
+  border-radius: var(--bb-radius-pill);
+  border: 1px solid var(--landing-mustard-35);
+  background: color-mix(in srgb, var(--bb-mustard-500) 10%, transparent);
+  color: var(--bb-mustard-300);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.landing .wo-locate-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--bb-mustard-500) 18%, transparent);
+}
+
+.landing .wo-locate-btn:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.landing .wo-checkout .wo-location-text {
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
+
+.landing .wo-checkout .wo-location-text strong {
+  font-weight: 700;
+  color: var(--bb-cream-200);
+}
+
+.landing .wo-checkout .wo-location-text.wo-free strong {
+  color: #7ee2a8;
+}
+
+/* Footer: errors near the CTA, then the CTA. */
+.landing .wo-checkout .wo-sheet-foot {
+  gap: 0.55rem;
+  padding: 0.75rem 1rem calc(0.8rem + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--bb-line-on-dark);
+  background: var(--bb-brown-900);
+  box-shadow: 0 -10px 24px rgba(0, 0, 0, 0.3);
+}
+
+.landing .wo-checkout .wo-submit-error {
+  padding: 0.6rem 0.75rem;
+  gap: 0.45rem;
+}
+
+.landing .wo-checkout .wo-submit-error p {
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
+
+.landing .wo-checkout .wo-submit-contact .wo-chip-link {
+  min-height: 34px;
+  padding: 0 0.75rem;
+  font-size: 0.8125rem;
+}
+
+.landing .wo-checkout .wo-wa-btn {
+  gap: 0.4rem;
+  min-height: 36px;
+  border-radius: var(--bb-radius-pill);
+  font-size: 0.8125rem;
+}
+
+.landing .wo-cta-btn {
+  justify-content: space-between;
+  min-height: 52px;
+  padding-inline: 1.1rem 0.45rem;
+  border-radius: 16px;
+  background: linear-gradient(180deg, var(--bb-red-400) -40%, var(--bb-red-500) 55%);
+  font-size: 1rem;
+}
+
+.landing .wo-cta-btn:hover:not(:disabled) {
+  background: var(--bb-primary-hover);
+}
+
+.landing .wo-cta-label {
+  flex: 1;
+  text-align: start;
+}
+
+.landing .wo-cta-total {
+  font-variant-numeric: tabular-nums;
+}
+
+.landing .wo-cta-arrow {
+  display: inline-grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  margin-inline-start: 0.4rem;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.18);
+}
+
+/* "We'll ask to send you updates": a quiet heads-up before the browser's prompt. */
+.landing .wo-cta-note {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.35;
+  text-align: center;
+  color: var(--bb-muted-on-dark);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landing .wo-step[data-dir] {
+    animation: none;
+  }
+  .landing .wo-pill-btn {
+    transition: none;
+  }
+}
+
+/* ───────────── Order pages (/orders, /orders/[id]) ───────────── */
+.landing .wo-page-nav {
+  position: sticky;
+}
+
+.landing .wo-back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 44px;
+  color: var(--bb-cream-100);
+  font-size: 0.875rem;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+html[dir="rtl"] .landing .wo-back-arrow {
+  transform: scaleX(-1);
+}
+
+.landing .wo-page-main {
+  width: 100%;
+  max-width: 640px;
+  margin-inline: auto;
+  padding: 1.25rem max(1rem, env(safe-area-inset-right, 0px)) calc(2.5rem + env(safe-area-inset-bottom, 0px))
+    max(1rem, env(safe-area-inset-left, 0px));
+}
+
+.landing .wo-page-title {
+  margin: 0 0 1rem;
+  font-family: var(--font-brand-stack);
+  font-weight: 400;
+  font-size: clamp(1.75rem, 1.2rem + 2vw, 2.4rem);
+  line-height: 1.1;
+  color: var(--bb-cream-100);
+  text-shadow: var(--bb-text-stamp);
+}
+
+.landing .wo-page-note {
+  margin: 0.75rem 0 0;
+  font-size: 0.8125rem;
+  color: var(--bb-muted-on-dark);
+}
+
+.landing .wo-page-links {
+  margin: 1.25rem 0 0;
+  text-align: center;
+}
+
+.landing .wo-text-link {
+  color: var(--bb-mustard-400);
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.landing .wo-card {
+  margin-bottom: 1rem;
+  padding: 1rem 1.1rem;
+  border-radius: var(--bb-radius-card);
+  border: 1px solid var(--landing-cream-14);
+  background: var(--bb-brown-850);
+}
+
+.landing .wo-card p {
+  margin: 0;
+}
+
+.landing .wo-card-warn {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  border-color: color-mix(in srgb, var(--bb-red-400) 55%, transparent);
+}
+
+.landing .wo-card-title {
+  margin: 0 0 0.6rem;
+  font-size: 1rem;
+  font-weight: 800;
+}
+
+.landing .wo-status-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.landing .wo-order-no {
+  font-weight: 800;
+  font-size: 1.05rem;
+  color: var(--bb-mustard-400);
+}
+
+.landing .wo-card .wo-status-meta {
+  margin-top: 0.4rem;
+  font-size: 0.875rem;
+  color: var(--bb-muted-on-dark);
+}
+
+.landing .wo-status-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 0.7rem;
+  border-radius: var(--bb-radius-pill);
+  font-size: 0.8125rem;
+  font-weight: 800;
+  white-space: nowrap;
+  background: var(--landing-cream-14);
+  color: var(--bb-cream-100);
+}
+
+.landing .wo-status-chip[data-status="waiting"] {
+  background: color-mix(in srgb, var(--bb-mustard-500) 22%, transparent);
+  color: var(--bb-mustard-300);
+}
+
+.landing .wo-status-chip[data-status="confirmed"],
+.landing .wo-status-chip[data-status="ready"],
+.landing .wo-status-chip[data-status="out"] {
+  background: color-mix(in srgb, #22c55e 22%, transparent);
+  color: #9af0bd;
+}
+
+.landing .wo-status-chip[data-status="cancelled"],
+.landing .wo-status-chip[data-status="expired"] {
+  background: color-mix(in srgb, var(--bb-red-500) 24%, transparent);
+  color: #ffb4ad;
+}
+
+/* Timeline */
+.landing .wo-timeline {
+  list-style: none;
+  margin: 1.1rem 0 0;
+  padding: 0;
+}
+
+.landing .wo-step {
+  position: relative;
+  display: flex;
+  gap: 0.75rem;
+  padding-bottom: 1rem;
+}
+
+/* The checkout sheet's step wrapper is also .wo-step (a column): timeline
+   steps are dot | text side by side. */
+.landing .wo-timeline > .wo-step {
+  flex-direction: row;
+  min-height: 0;
+}
+
+.landing .wo-step:last-child {
+  padding-bottom: 0;
+}
+
+/* The line to the next step */
+.landing .wo-step:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: 20px;
+  bottom: 0;
+  inset-inline-start: 8px;
+  width: 2px;
+  background: var(--landing-cream-14);
+}
+
+.landing .wo-step[data-state="done"]:not(:last-child)::after {
+  background: #4ade80;
+}
+
+.landing .wo-step-dot {
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  border-radius: 50%;
+  border: 2px solid var(--landing-cream-24);
+  background: var(--bb-brown-850);
+}
+
+.landing .wo-step[data-state="done"] .wo-step-dot {
+  border-color: #4ade80;
+  background: #4ade80;
+}
+
+.landing .wo-step[data-state="now"] .wo-step-dot {
+  border-color: var(--bb-mustard-500);
+  background: var(--bb-mustard-500);
+  box-shadow: 0 0 0 5px var(--landing-mustard-35);
+  animation: wo-pulse 1.8s ease-in-out infinite;
+}
+
+@keyframes wo-pulse {
+  50% {
+    box-shadow: 0 0 0 9px transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landing .wo-step[data-state="now"] .wo-step-dot {
+    animation: none;
+  }
+}
+
+.landing .wo-step-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.landing .wo-step-label {
+  font-weight: 700;
+}
+
+.landing .wo-step[data-state="todo"] .wo-step-label {
+  color: var(--bb-muted-on-dark);
+  font-weight: 600;
+}
+
+.landing .wo-step-detail {
+  font-size: 0.875rem;
+  color: var(--bb-mustard-300);
+  font-weight: 600;
+}
+
+.landing .wo-status-end,
+.landing .wo-call-hint {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  margin-top: 1rem;
+  padding: 0.8rem 0.9rem;
+  border-radius: 12px;
+  border: 1px solid var(--landing-mustard-35);
+  background: color-mix(in srgb, var(--bb-mustard-500) 10%, transparent);
+}
+
+.landing .wo-status-end p,
+.landing .wo-call-hint p {
+  font-weight: 700;
+}
+
+/* Bill */
+.landing .wo-bill-lines {
+  list-style: none;
+  margin: 0 0 0.75rem;
+  padding: 0;
+}
+
+.landing .wo-bill-lines li {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.45rem 0;
+  border-bottom: 1px solid var(--bb-line-on-dark);
+  font-size: 0.9rem;
+}
+
+.landing .wo-bill-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.landing .wo-bill-note {
+  display: block;
+  font-size: 0.8125rem;
+  color: var(--bb-muted-on-dark);
+}
+
+.landing .wo-card .wo-pay-line {
+  margin-top: 0.6rem;
+}
+
+/* My orders list */
+.landing .wo-order-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.landing .wo-order-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.85rem 1rem;
+  border-radius: 14px;
+  border: 1px solid var(--landing-cream-14);
+  background: var(--bb-brown-850);
+  color: var(--bb-cream-100);
+  text-decoration: none;
+}
+
+.landing .wo-order-row:hover {
+  border-color: var(--bb-mustard-500);
+}
+
+.landing .wo-order-row-main,
+.landing .wo-order-row-side {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.landing .wo-order-row-side {
+  align-items: flex-end;
+  flex-shrink: 0;
+}
+
+.landing .wo-order-row-when {
+  font-weight: 700;
+}
+
+.landing .wo-order-row-sub {
+  font-size: 0.8125rem;
+  color: var(--bb-muted-on-dark);
+}
+
+.landing .wo-order-row-total {
+  font-weight: 800;
+  color: var(--bb-mustard-400);
+}
+
+/* ───────────── Pickup place (checkout + status page) ───────────── */
+.landing .wo-place {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  margin-top: 0.75rem;
+  padding: 0.7rem 0.8rem;
+  border-radius: 12px;
+  border: 1px solid var(--landing-cream-14);
+  background: var(--landing-cream-08);
+}
+
+/* Status page: room between the pickup box and the "updates by itself" note. */
+.landing .wo-place + .wo-page-note {
+  margin-top: 0.75rem;
+}
+
+.landing .wo-place-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  margin-top: 0.1rem;
+  color: var(--bb-mustard-500);
+}
+
+.landing .wo-place-text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.landing .wo-place-line {
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.45;
+  color: var(--bb-cream-100);
+  overflow-wrap: anywhere;
+}
+
+.landing .wo-place-addr {
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.45;
+  color: var(--bb-cream-100);
+  overflow-wrap: anywhere;
+}
+
+.landing .wo-place-label {
+  color: var(--bb-muted-on-dark);
+}
+
+.landing .wo-place-name {
+  font-weight: 800;
+}
+
+.landing .wo-place-maps {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  min-height: 32px;
+  font-size: 0.8125rem;
+  font-weight: 800;
+  color: var(--bb-mustard-500);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.landing .wo-place-maps:hover {
+  color: var(--bb-mustard-400);
+}
+
+html[dir="rtl"] .landing .wo-place-maps svg {
+  transform: scaleX(-1);
+}
+
+/* Menu: "Pickup & delivery from … · address · Directions" */
+.landing .wo-menu-place {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.45rem;
+  margin: 0 0 0.9rem;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  color: var(--bb-muted-on-dark);
+}
+
+.landing .wo-menu-place > svg {
+  flex-shrink: 0;
+  margin-top: 0.15rem;
+  color: var(--bb-mustard-500);
+}
+
+.landing .wo-menu-place-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.landing .wo-menu-place-name {
+  font-weight: 700;
+  color: var(--bb-cream-100);
+}
+
+.landing .wo-menu-place-link {
+  font-weight: 800;
+  color: var(--bb-mustard-500);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  white-space: nowrap;
+}
+
+/* ───────────── "Not you?" / Forget me ───────────── */
+.landing .wo-not-you {
+  align-self: flex-start;
+  margin: -0.25rem 0 0.5rem;
+  padding: 0;
+  color: var(--bb-mustard-500);
+}
+
+.landing .wo-forget {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+  margin-top: 1.5rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--landing-cream-14);
+}
+
+.landing .wo-forget-lead {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--bb-muted-on-dark);
+}
+
+.landing .wo-forget-ask {
+  width: 100%;
+  padding: 0.85rem 1rem;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--bb-primary) 55%, transparent);
+  background: color-mix(in srgb, var(--bb-primary) 12%, transparent);
+}
+
+.landing .wo-forget-ask p {
+  margin: 0 0 0.75rem;
+  font-size: 0.9rem;
+  line-height: 1.5;
+  color: var(--bb-cream-100);
+}
+
+.landing .wo-forget-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.landing .wo-danger-btn {
+  min-height: 40px;
+  padding: 0 1rem;
+  border: 0;
+  border-radius: var(--bb-radius-pill);
+  background: var(--bb-primary);
+  color: var(--bb-on-primary);
+  font-size: 0.875rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.landing .wo-danger-btn:hover {
+  background: var(--bb-primary-hover);
+}
+
+.landing .wo-forgotten {
+  color: var(--bb-mustard-500);
+}
+
+/* ───────────── Order alerts: toasts (menu + order pages) ───────────── */
+.landing .wo-toasts {
+  position: fixed;
+  top: calc(0.75rem + env(safe-area-inset-top, 0px));
+  inset-inline: 0;
+  z-index: 85; /* over the nav (50), basket (55) and sheets (80) */
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5rem;
+  padding-inline: max(1rem, env(safe-area-inset-left, 0px)) max(1rem, env(safe-area-inset-right, 0px));
+  pointer-events: none;
+}
+
+.landing .wo-toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  width: min(100%, 460px);
+  padding: 0.55rem 0.5rem 0.55rem 0.7rem;
+  border-radius: 16px;
+  border: 1px solid color-mix(in srgb, #4ade80 45%, transparent);
+  background: var(--bb-brown-850);
+  color: var(--bb-cream-100);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+  animation: wo-toast-in 0.32s var(--bb-ease-out) both;
+}
+
+.landing .wo-toast[data-status="cancelled"] {
+  border-color: color-mix(in srgb, var(--bb-red-400) 60%, transparent);
+}
+
+.landing .wo-toast-icon {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: color-mix(in srgb, #22c55e 24%, transparent);
+  color: #9af0bd;
+}
+
+.landing .wo-toast[data-status="cancelled"] .wo-toast-icon {
+  background: color-mix(in srgb, var(--bb-red-500) 26%, transparent);
+  color: #ffb4ad;
+}
+
+.landing .wo-toast-text {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.landing .wo-toast-link {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.15rem 0.6rem;
+  min-height: 44px;
+  align-content: center;
+  color: inherit;
+  text-decoration: none;
+}
+
+.landing .wo-toast-view {
+  color: var(--bb-mustard-400);
+  font-size: 0.8125rem;
+  font-weight: 800;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.landing .wo-toast-close {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--bb-muted-on-dark);
+  cursor: pointer;
+}
+
+.landing .wo-toast-close:hover {
+  background: var(--landing-cream-08);
+  color: var(--bb-cream-100);
+}
+
+@keyframes wo-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(-14px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landing .wo-toast {
+    animation: none;
+  }
+}
+
+/* ───────────── Status page: help, customer cancel, Notify me, completed ───────────── */
+.landing .wo-help {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  margin-top: 1rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--landing-cream-14);
+}
+
+/* The urgent variant (not confirmed for a while) keeps the call-hint box. */
+.landing .wo-help.wo-call-hint {
+  padding-top: 0.8rem;
+}
+
+.landing .wo-card .wo-help-lead {
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.landing .wo-cancel {
+  margin-top: 1rem;
+}
+
+.landing .wo-cancel:not(:has(.wo-forget-ask)) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+}
+
+.landing .wo-card .wo-cancel-lead {
+  font-size: 0.875rem;
+  color: var(--bb-muted-on-dark);
+}
+
+.landing .wo-cancel-btn {
+  border-color: color-mix(in srgb, var(--bb-red-400) 55%, transparent);
+}
+
+.landing .wo-card .wo-cancel-err,
+.landing .wo-card .wo-cancel-note {
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: #ffb4ad;
+}
+
+.landing .wo-card .wo-forget-ask .wo-cancel-err {
+  margin: -0.4rem 0 0.75rem;
+}
+
+.landing .wo-card .wo-cancel-note {
+  margin-top: 1rem;
+}
+
+.landing .wo-danger-btn:disabled,
+.landing .wo-danger-btn:disabled:hover {
+  opacity: 0.7;
+  cursor: progress;
+  background: var(--bb-primary);
+}
+
+.landing .wo-step-detail-done {
+  color: #9af0bd;
+}
+
+.landing .wo-card .wo-status-thanks {
+  margin-top: 1rem;
+  padding: 0.7rem 0.9rem;
+  border-radius: 12px;
+  background: color-mix(in srgb, #22c55e 14%, transparent);
+  color: #c8f7da;
+  font-weight: 700;
+  text-align: center;
+}
+
+.landing .wo-notify {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+}
+
+.landing .wo-notify[data-prominent="1"] {
+  border-color: var(--bb-mustard-500);
+  background: color-mix(in srgb, var(--bb-mustard-500) 12%, var(--bb-brown-850));
+}
+
+.landing .wo-notify-icon {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--bb-mustard-500) 20%, transparent);
+  color: var(--bb-mustard-300);
+}
+
+.landing .wo-notify-icon[data-on="1"] {
+  background: color-mix(in srgb, #22c55e 22%, transparent);
+  color: #9af0bd;
+}
+
+.landing .wo-notify-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.landing .wo-card .wo-notify-text {
+  align-self: center;
+  font-size: 0.9rem;
+  font-weight: 700;
+  line-height: 1.45;
+}
+
+.landing .wo-notify-body .wo-notify-text {
+  align-self: stretch;
+}
+
+.landing .wo-notify-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.landing .wo-notify-btn {
+  margin: 0;
+}
+
+.landing .wo-card .wo-page-note {
+  margin-top: 1rem;
+}
+
+.landing .wo-status-chip[data-status="completed"] {
+  background: color-mix(in srgb, #22c55e 30%, transparent);
+  color: #c8f7da;
+}
+
+/* Round 4 — "The restaurant updated your order" (the counter changed it after a call). */
+.landing .wo-card .wo-updated-note {
+  margin: 0 0 0.85rem;
+  padding: 0.6rem 0.85rem;
+  border-radius: 12px;
+  border-inline-start: 3px solid var(--bb-mustard-500, #f0b028);
+  background: color-mix(in srgb, #f0b028 14%, transparent);
+  color: #ffe3a3;
+  font-size: 0.875rem;
+  font-weight: 700;
+  line-height: 1.4;
+}

@@ -145,4 +145,31 @@ describe("computeDayReport — payment status", () => {
     expect(paymentBucket(order({ paymentStatus: "pending" }), TO.toISOString())).toBe("pending");
     expect(paymentBucket(order({ paidAt: AFTER_WINDOW }), TO.toISOString())).toBe("pending");
   });
+  it("webSales: confirmed web sales (web_ ids), not cancelled, inside the day's totals", () => {
+    const r = report([
+      order({ id: "web_abcdEFGH12345678", total: 1200, orderType: "delivery", paymentStatus: "pending" }),
+      order({ id: "web_zzzzEFGH12345678", total: 800, orderType: "pickup" }),
+      // Cancelled after confirm: a cancelled sale, not a web sale.
+      order({ id: "web_cccccccc12345678", total: 5000, orderType: "pickup", status: "cancelled" }),
+      // Out of the window.
+      order({ id: "web_yyyyyyyy12345678", total: 700, orderType: "pickup", createdAt: YESTERDAY }),
+      order({ total: 1000, orderType: "dine-in" }),
+    ]);
+    expect(r.webSales).toEqual({ orders: 2, amount: 2000 });
+    expect(r.totalOrders).toBe(3);
+    expect(r.totalSales).toBe(3000);
+    expect(r.cancelledOrders).toBe(1);
+    // A COD web sale is "Payment pending" until marked paid.
+    expect(r.pendingSales).toBe(1200);
+  });
+
+  it("webSales: zero when no web orders; follows the staff filter", () => {
+    expect(report([order({})]).webSales).toEqual({ orders: 0, amount: 0 });
+    const r = report(
+      [order({ id: "web_s1s1s1s1s1s1s1s1", total: 600, createdBy: "staff2" }), order({ id: "web_s2s2s2s2s2s2s2s2", total: 400 })],
+      undefined,
+      "staff1",
+    );
+    expect(r.webSales).toEqual({ orders: 1, amount: 400 });
+  });
 });

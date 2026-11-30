@@ -220,6 +220,8 @@ export interface CustomerOrderLike {
   total: number;
   refundAmount?: number;
   customerName?: string;
+  /** Web order: the name typed on the site when the saved name was kept — counts as another name. */
+  altCustomerName?: string;
   deliveryAddress?: string;
   branchId?: string;
 }
@@ -249,7 +251,7 @@ export function statsFromOrders(orders: readonly CustomerOrderLike[]): CustomerS
     .slice()
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
   if (counted.length === 0) return null;
-  const names = dedupe(counted.map((o) => norm(o.customerName ?? "")));
+  const names = dedupe(counted.flatMap((o) => [norm(o.customerName ?? ""), norm(o.altCustomerName ?? "")]));
   const addresses = dedupe(counted.map((o) => norm(o.deliveryAddress ?? ""))).slice(0, CUSTOMER_MAX_ADDRESSES);
   const spent = counted.reduce((s, o) => s + Math.max(0, (Number(o.total) || 0) - (Number(o.refundAmount) || 0)), 0);
   const newest = counted[0]!;

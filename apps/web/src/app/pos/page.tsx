@@ -93,6 +93,11 @@ import {
   subscribeShopClock,
 } from "@/lib/shop-clock";
 import { resolveCategoryImage, resolveProductImage } from "@/lib/menu-images";
+import { useWebOrderAlert } from "@/lib/web-orders/alert";
+import { useWebOrderFeed, useWebOrderFinish } from "@/components/web-orders/useWebOrderFeed";
+import { WebOrdersBanner } from "@/components/web-orders/WebOrdersBanner";
+import { WebOrderAlertsOnboard } from "@/components/web-orders/WebOrderAlertsOnboard";
+import { WebOrdersDialog, type WebOrdersTab } from "@/components/web-orders/WebOrdersDialog";
 import type { Customer, CustomerVisit, Order, PaymentMethod, ShopSettings } from "@bravobites/domain";
 import type { QueuedMutation, QueuedOrder } from "@/lib/pos-queue";
 
@@ -377,6 +382,16 @@ function OptIcon({ kind }: { kind: OrderType | PaymentMethod }) {
         <svg {...common}>
           <path d="M5 8h14l-1.2 12.1a1 1 0 0 1-1 .9H7.2a1 1 0 0 1-1-.9L5 8Z" />
           <path d="M9 8V6a3 3 0 0 1 6 0v2" />
+        </svg>
+      );
+    case "pickup":
+      // Bag + clock: ordered ahead, collected later.
+      return (
+        <svg {...common}>
+          <path d="M12.5 20H6.2a1 1 0 0 1-1-.9L4 8h12l-.3 3.2" />
+          <path d="M7.5 8V6a2.5 2.5 0 0 1 5 0v2" />
+          <circle cx="17.5" cy="17" r="4" />
+          <path d="M17.5 15.2V17l1.3 1" />
         </svg>
       );
     case "delivery":
@@ -910,6 +925,24 @@ function PosApp() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profile?.uid, profile?.role, profileBranchKey, activeBranchId]);
+
+  // Web orders: always listening while the POS is open (chime, banner, count pill).
+  const webFeed = useWebOrderFeed(profile?.uid, branchId);
+  // Confirmed on this PC but the sale never got queued (reload / crash): alert until Finished.
+  const webFinish = useWebOrderFinish(profile?.uid, branchId, queueSnap.pendingCount);
+  const webAlertCount = webFeed.unhandledCount + webFinish.length;
+  const [webOrdersOpen, setWebOrdersOpen] = useState(false);
+  const [webOrdersTab, setWebOrdersTab] = useState<WebOrdersTab>("new");
+  const webAlert = useWebOrderAlert(webAlertCount, {
+    orders: webFeed.unhandledOrders,
+    // A Mac notification was clicked: the POS is focused — open the new web orders.
+    onOpenOrders: () => {
+      setWebOrdersTab("new");
+      setWebOrdersOpen(true);
+    },
+  });
+  /** A web order's sale opened from Web orders ("Cancel order"): its tab to come back to. */
+  const webSaleReturnRef = useRef<WebOrdersTab | null>(null);
 
   // Switching between branches clears cart; first assign from empty does not
   const prevBranchRef = useRef<string | null>(null);
@@ -1660,6 +1693,31 @@ function PosApp() {
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>
               {t("recentOrders")}
             </button>
+            <button
+              className="pos-tool"
+              type="button"
+              data-testid="web-orders-button"
+              onClick={() => {
+                if (!branchId) {
+                  setError(t("noActiveBranchCheckout"));
+                  return;
+                }
+                setWebOrdersTab("new");
+                setWebOrdersOpen(true);
+              }}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14 14 0 0 1 0 18a14 14 0 0 1 0-18"/></svg>
+              {t("woToolbar")}
+              {webAlertCount > 0 ? (
+                <span
+                  className="absolute end-0.5 top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-bold leading-none text-white"
+                  aria-label={t("woBannerMany").replace("{n}", String(webAlertCount))}
+                  dir="ltr"
+                >
+                  {webAlertCount}
+                </span>
+              ) : null}
+            </button>
             {profile && canAddExpenses(profile) ? (
               <button
                 className="pos-tool"
@@ -1770,6 +1828,26 @@ function PosApp() {
           </div>
         </div>
       </header>
+
+      <WebOrdersBanner
+        count={webFeed.unhandledCount}
+        finishCount={webFinish.length}
+        feedFailed={webFeed.failed && Boolean(settings?.onlineOrderingEnabled)}
+        soundReady={webAlert.soundReady}
+        desktopAsk={webAlert.desktop === "default"}
+        onOpen={() => {
+          setWebOrdersTab("new");
+          setWebOrdersOpen(true);
+        }}
+        onEnableSound={webAlert.enableSound}
+        onEnableDesktop={webAlert.enableDesktop}
+      />
+
+      {/* Alerts not asked yet: one tap turns on the ring + Mac notifications. */}
+      <WebOrderAlertsOnboard
+        enabled={Boolean(settings?.onlineOrderingEnabled && branchId && profile)}
+        onTurnOn={webAlert.turnOnAlerts}
+      />
 
       {branches.length === 0 ? (
         <div className="m-3 flex flex-col gap-2 rounded-xl border border-amber-300/80 bg-amber-50 px-3 py-3 text-sm text-amber-950 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
@@ -2204,11 +2282,13 @@ function PosApp() {
                 </div>
               </div>
               <div
-                // Dine-in: name · phone · table · discount (one row). Takeaway: name ·
-                // phone · discount. Delivery: name · phone · address (wide), then
+                // Dine-in: name · phone · table · discount (one row). Takeaway / Pickup:
+                // name · phone · discount. Delivery: name · phone · address (wide), then
                 // delivery charges · discount (half each) — every control the same height.
                 className={`mt-3 grid grid-cols-1 gap-2.5 sm:gap-3 ${
-                  orderType === "takeaway" ? "sm:grid-cols-3" : "sm:grid-cols-2 lg:grid-cols-4"
+                  orderType === "takeaway" || orderType === "pickup"
+                    ? "sm:grid-cols-3"
+                    : "sm:grid-cols-2 lg:grid-cols-4"
                 }`}
               >
                 <section>
@@ -2582,11 +2662,17 @@ function PosApp() {
                 {/* Left — order type (espresso rail, tall option cards) */}
                 <div className="pos-rail flex shrink-0 flex-col border-b px-3 py-3 sm:px-3.5 lg:w-[13.75rem] lg:overflow-y-auto lg:border-b-0 lg:border-e lg:py-4">
                   <p className="pos-rail-title mb-3 shrink-0 text-center">{t("orderType")}</p>
-                  <div className="grid grid-cols-3 gap-2 lg:flex lg:flex-col lg:gap-2">
-                    {(["dine-in", "takeaway", "delivery"] as const).map((ot) => {
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:flex lg:flex-col lg:gap-2">
+                    {(["dine-in", "takeaway", "pickup", "delivery"] as const).map((ot) => {
                       const selected = orderType === ot;
                       const label =
-                        ot === "dine-in" ? t("dineIn") : ot === "takeaway" ? t("takeaway") : t("delivery");
+                        ot === "dine-in"
+                          ? t("dineIn")
+                          : ot === "takeaway"
+                            ? t("takeaway")
+                            : ot === "pickup"
+                              ? t("pickup")
+                              : t("delivery");
                       return (
                         <button
                           key={ot}
@@ -2963,6 +3049,36 @@ function PosApp() {
         </div>
       ) : null}
 
+      {webOrdersOpen && profile && branchId ? (
+        <WebOrdersDialog
+          newOrders={webFeed.newOrders}
+          finishOrders={webFinish}
+          branchId={branchId}
+          branchName={activeBranchName}
+          profile={profile}
+          settings={settings}
+          products={products}
+          customers={posCustomers}
+          counterReady={queueSnap.counterReady}
+          notReadyReason={queueSnap.notReadyReason}
+          printCopies={printCopies}
+          onPrintCopiesChange={setPrintCopies}
+          initialTab={webOrdersTab}
+          alert={{
+            desktop: webAlert.desktop,
+            onTestSound: webAlert.testSound,
+            onEnableDesktop: webAlert.enableDesktop,
+          }}
+          onOpenSale={(sale, tab) => {
+            // Its own sheet: Cancel with the usual permissions (and its logs); back to Web orders after.
+            webSaleReturnRef.current = tab;
+            setWebOrdersOpen(false);
+            setSelectedOrder(sale);
+          }}
+          onClose={() => setWebOrdersOpen(false)}
+        />
+      ) : null}
+
       {orderLogsOpen && branchId && profile ? (
         <PosActivityLog
           entityType="order"
@@ -3023,7 +3139,15 @@ function PosApp() {
             selectedOrder.branchName ||
             branches.find((b) => b.id === selectedOrder.branchId)?.name
           }
-          onClose={() => setSelectedOrder(null)}
+          onClose={() => {
+            setSelectedOrder(null);
+            const back = webSaleReturnRef.current;
+            webSaleReturnRef.current = null;
+            if (back) {
+              setWebOrdersTab(back);
+              setWebOrdersOpen(true);
+            }
+          }}
           onSaved={(o) => {
             sheetSavedRef.current.add(o.id);
             if (o.status === "cancelled") {

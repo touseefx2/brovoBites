@@ -6,7 +6,8 @@ export type OrderStatus = "completed" | "cancelled";
 
 export type PaymentMethod = "cash" | "card" | "digital";
 
-export type OrderType = "dine-in" | "takeaway" | "delivery";
+/** Takeaway = walk-in taking food now; pickup = ordered ahead (web / phone), collected later. */
+export type OrderType = "dine-in" | "takeaway" | "pickup" | "delivery";
 
 export interface Branch {
   id: string;
@@ -170,7 +171,7 @@ export interface Order {
   /** Number printed on the receipt, kept when sync had to give the sale a new one. */
   printedOrderNumber?: number;
   orderType?: OrderType;
-  /** Optional name entered at counter (dine-in / takeaway / delivery) */
+  /** Optional name entered at counter (dine-in / takeaway / pickup / delivery) */
   customerName?: string;
   /** Optional phone entered at counter */
   customerPhone?: string;
@@ -336,6 +337,17 @@ export interface ShopSettings {
    * If on/before start, closes the next calendar morning.
    */
   businessDayEnd: string;
+  /**
+   * Customer website takes orders (Add → cart → Place order). Off → the site
+   * is WhatsApp-only, as before. Missing on old docs = off.
+   */
+  onlineOrderingEnabled: boolean;
+  /** Online orders accepted from (`HH:mm`, Pakistan). */
+  onlineOrderFrom: string;
+  /** Online orders accepted until (`HH:mm`, Pakistan; on/before `from` = next morning). */
+  onlineOrderTo: string;
+  /** Free delivery within this many km of the branch pin (straight line). */
+  freeDeliveryKm: number;
 }
 
 export const DEFAULT_SETTINGS: ShopSettings = {
@@ -359,6 +371,10 @@ export const DEFAULT_SETTINGS: ShopSettings = {
   receiptPrintWidthMm: 72,
   businessDayStart: "00:00",
   businessDayEnd: "23:59",
+  onlineOrderingEnabled: false,
+  onlineOrderFrom: "15:00",
+  onlineOrderTo: "03:00",
+  freeDeliveryKm: 2,
 };
 
 export const DEFAULT_BRANCH_ID = "main";

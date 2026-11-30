@@ -1,6 +1,7 @@
 import { money } from "./money";
 import { unpaidAtTime } from "./payment";
 import type { Expense, Order, PaymentMethod } from "./types";
+import { isWebSale } from "./web-order";
 
 /**
  * Day-end math shared by admin Day report, the dashboard, the owner report
@@ -69,6 +70,11 @@ export type DayReport = {
   staffBreakdown: DayReportStaffRow[];
   /** Credit sales of earlier days paid in the window — NOT in the sales above. */
   collected: CollectedBills;
+  /**
+   * Sales that came from the website (confirmed web orders, not cancelled) —
+   * already inside the totals above (as Pickup / Delivery); bill totals like byType.
+   */
+  webSales: { orders: number; amount: number };
 };
 
 /** The bucket a sale's money is in at `windowEndIso`: its method, or "pending" when still unpaid then. */
@@ -169,6 +175,7 @@ export function computeDayReport(params: {
   const totalDelivery = activeOrders.reduce((s, o) => s + (o.deliveryCharges ?? 0), 0);
   const totalRefunds = activeOrders.reduce((s, o) => s + (o.refundAmount ?? 0), 0);
   const cancelledAmount = cancelledOrders.reduce((s, o) => s + o.total, 0);
+  const webList = activeOrders.filter(isWebSale);
 
   let dayExpenses = params.expenses.filter((e) => {
     const day = (e.date || e.createdAt || "").slice(0, 10);
@@ -244,5 +251,6 @@ export function computeDayReport(params: {
     cancelledOrders: cancelledOrders.length,
     staffBreakdown: Array.from(staffMap.values()).sort((a, b) => b.total - a.total),
     collected: collectedBills([params.collectedOrders ?? [], params.orders], params.from, params.to, staffFilter),
+    webSales: { orders: webList.length, amount: money(webList.reduce((s, o) => s + o.total, 0)) },
   };
 }

@@ -48,6 +48,8 @@ export async function requireActiveUser(req: NextRequest) {
     uid: decoded.uid,
     role: data.role as "owner" | "counter",
     name: String(data.displayName || data.email || decoded.uid),
+    /** The branches a counter user works at (owners: every branch). */
+    branchIds: Array.isArray(data.branchIds) ? data.branchIds.filter((b: unknown): b is string => typeof b === "string") : [],
   };
 }
 

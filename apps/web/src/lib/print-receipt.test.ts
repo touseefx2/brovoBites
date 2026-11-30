@@ -16,7 +16,7 @@ import {
 
 const LABEL_KEYS: (keyof PrintReceiptLabels)[] = [
   "order", "total", "thankYou", "reviewUs", "reprint", "subtotal", "tax", "deliveryCharges",
-  "dineIn", "takeaway", "delivery", "paymentMethod", "branchCopy", "customerCopy",
+  "dineIn", "takeaway", "pickup", "delivery", "paymentMethod", "branchCopy", "customerCopy",
   "kitchenCopy", "customerName", "customerPhone", "deliveryAddress", "tableNumber", "cashier",
   "discount", "note", "qty", "item", "amount",
 ];
@@ -153,5 +153,31 @@ describe("receipt builders", () => {
     assert.ok(p.includes(small("Payment", "Cash")));
     assert.ok(!p.includes("Pending") && !p.includes("Paid"));
     assert.ok(html(order).includes("<span>Payment</span><span>Cash</span></p>\n"));
+  });
+});
+
+describe("order type label", () => {
+  const L: PrintReceiptLabels = { ...EN, dineIn: "Dine-in", takeaway: "Takeaway", pickup: "Pickup", delivery: "Delivery" };
+  /** The type is printed on the right of the "order N" line (paper) / in span.type (preview). */
+  const typeOnPaper = (p: string, label: string) => new RegExp(`order #0042 +${label}\n`).test(p);
+
+  it("pickup (ordered ahead): Pickup on paper and preview, never Takeaway", () => {
+    const order = { ...BASE, orderType: "pickup" as const };
+    const h = html(order, ["customer"], L);
+    const p = paper(order, ["customer"], L);
+    assert.ok(h.includes('<span class="type">Pickup</span>'));
+    assert.ok(typeOnPaper(p, "Pickup"));
+    for (const s of [h, p]) assert.ok(!s.includes("Takeaway"));
+  });
+
+  it("takeaway stays Takeaway; a missing type stays Dine-in", () => {
+    const h = html(BASE, ["customer"], L);
+    const p = paper(BASE, ["customer"], L);
+    assert.ok(h.includes('<span class="type">Takeaway</span>'));
+    assert.ok(typeOnPaper(p, "Takeaway"));
+    for (const s of [h, p]) assert.ok(!s.includes("Pickup"));
+    const none = { ...BASE, orderType: undefined };
+    assert.ok(html(none, ["customer"], L).includes('<span class="type">Dine-in</span>'));
+    assert.ok(typeOnPaper(paper(none, ["customer"], L), "Dine-in"));
   });
 });

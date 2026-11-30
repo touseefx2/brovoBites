@@ -126,6 +126,7 @@ export interface StaffAudit {
   pending: number;
   dineIn: number;
   takeaway: number;
+  pickup: number;
   delivery: number;
   discountOrders: number;
   discountAmount: number;
@@ -523,6 +524,7 @@ function emptyStaff(uid: string, name: string): StaffAudit {
     pending: 0,
     dineIn: 0,
     takeaway: 0,
+    pickup: 0,
     delivery: 0,
     discountOrders: 0,
     discountAmount: 0,
@@ -630,6 +632,7 @@ export function computeOwnerReport(params: {
     else if (bucket === "digital") r.digital += net;
     if (o.orderType === "dine-in") r.dineIn += 1;
     else if (o.orderType === "takeaway") r.takeaway += 1;
+    else if (o.orderType === "pickup") r.pickup += 1;
     else if (o.orderType === "delivery") r.delivery += 1;
     if ((o.discountAmount ?? 0) > 0) {
       r.discountOrders += 1;
@@ -944,7 +947,7 @@ export function computeOwnerReport(params: {
   }
   flags.sort((a, b) => LEVEL_RANK[a.level] - LEVEL_RANK[b.level] || b.at.localeCompare(a.at));
 
-  const TYPE_ORDER: TypeRow["type"][] = ["dine-in", "takeaway", "delivery", "unset"];
+  const TYPE_ORDER: TypeRow["type"][] = ["dine-in", "takeaway", "pickup", "delivery", "unset"];
   const byType = TYPE_ORDER.map((t) => typeMap.get(t)).filter((x): x is TypeRow => !!x);
   const byPayment = (["cash", "card", "digital"] as const).map(
     (m) => payMap.get(m) ?? { method: m, orders: 0, amount: 0 },

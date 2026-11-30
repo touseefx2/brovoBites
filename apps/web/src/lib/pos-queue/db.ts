@@ -181,10 +181,20 @@ export async function allocateOrderNumber(): Promise<number> {
  */
 export async function allocateAndEnqueueOrder(
   build: (orderNumber: number) => QueuedOrder,
+  clientId?: string,
 ): Promise<QueuedOrder> {
   const work = async () => {
     const db = await getDb();
     const tx = db.transaction(["meta", "orders"], "readwrite");
+    // A fixed clientId (web order confirm) seen before = the same sale retried:
+    // return it as is — no second number, no overwrite.
+    if (clientId) {
+      const existing = await tx.objectStore("orders").get(clientId);
+      if (existing) {
+        await tx.done;
+        return existing;
+      }
+    }
     const metaStore = tx.objectStore("meta");
     let meta = await metaStore.get("meta");
     if (!meta) meta = { id: "meta", lastOrderNumber: 0 };

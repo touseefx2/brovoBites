@@ -71,8 +71,17 @@ export function businessDayHoursFromSettings(
 }
 
 /** Pure Karachi calendar YYYY-MM-DD (ignores shop open/close). */
+let karachiDateFormat: Intl.DateTimeFormat | null = null;
+
 function calendarDateKey(d: Date): string {
-  return d.toLocaleDateString("en-CA", { timeZone: SHOP_TIMEZONE });
+  // Same output as d.toLocaleDateString("en-CA", { timeZone }), built once (fast).
+  karachiDateFormat ??= new Intl.DateTimeFormat("en-CA", {
+    timeZone: SHOP_TIMEZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+  return karachiDateFormat.format(d);
 }
 
 function minutesFromHm(hm: string): number {
@@ -80,13 +89,17 @@ function minutesFromHm(hm: string): number {
   return h * 60 + m;
 }
 
+/** Built once: a new Intl.DateTimeFormat per call is slow (tens of µs each). */
+let karachiHmFormat: Intl.DateTimeFormat | null = null;
+
 function karachiMinutes(d: Date): number {
-  const parts = new Intl.DateTimeFormat("en-GB", {
+  karachiHmFormat ??= new Intl.DateTimeFormat("en-GB", {
     timeZone: SHOP_TIMEZONE,
     hour: "numeric",
     minute: "numeric",
     hour12: false,
-  }).formatToParts(d);
+  });
+  const parts = karachiHmFormat.formatToParts(d);
   let hour = 0;
   let minute = 0;
   for (const p of parts) {
@@ -96,6 +109,104 @@ function karachiMinutes(d: Date): number {
   // en-GB hour12:false can yield "24" for midnight in some engines
   if (hour === 24) hour = 0;
   return hour * 60 + minute;
+}
+
+/**
+ * Is `d` inside the daily window `[from, to)` in Pakistan time?
+ * `to` on/before `from` = the window runs past midnight (15:00 → 03:00).
+ * `from === to` = open all day.
+ */
+export function isWithinDailyWindow(d: Date, from: string, to: string): boolean {
+  const f = coerceBusinessTime(from);
+  const t = coerceBusinessTime(to);
+  if (!f || !t) return true;
+  const startM = minutesFromHm(f);
+  const endM = minutesFromHm(t);
+  if (startM === endM) return true;
+  const mins = karachiMinutes(d);
+  if (endM > startM) return mins >= startM && mins < endM;
+  return mins >= startM || mins < endM;
+}
+
+/**
+ * Minutes after closing during which a web order may still be PLACED (the
+ * menu already takes no new Adds): a Place order pressed right at closing,
+ * or a slow connection, must not fail.
+ */
+export const WEB_ORDER_CLOSE_GRACE_MIN = 3;
+
+/**
+ * May a web order be placed at `d`? Inside `[from, to)` (isWithinDailyWindow)
+ * or up to `graceMin` minutes after `to` (`[to, to + grace)`), Pakistan time.
+ * Midnight-crossing windows work the same way (15:00 → 03:00 + 3 → 03:03).
+ */
+export function isWithinOrderPlacementWindow(
+  d: Date,
+  from: string,
+  to: string,
+  graceMin: number = WEB_ORDER_CLOSE_GRACE_MIN,
+): boolean {
+  if (isWithinDailyWindow(d, from, to)) return true;
+  const t = coerceBusinessTime(to);
+  if (!t || !(graceMin > 0)) return false;
+  const sinceClose = (karachiMinutes(d) - minutesFromHm(t) + DAY_MIN) % DAY_MIN;
+  return sinceClose < graceMin;
+}
+
+const DAY_MIN = 24 * 60;
+const DAY_MS = DAY_MIN * 60_000;
+
+/** Milliseconds since Pakistan midnight (the offset is whole hours, so seconds are UTC's). */
+function karachiMsOfDay(d: Date): number {
+  return karachiMinutes(d) * 60_000 + d.getUTCSeconds() * 1000 + d.getUTCMilliseconds();
+}
+
+/** Where `d` sits in the daily order window — drives the site's open / closed / soon notices. */
+export type OrderWindowStatus = {
+  /** `from === to` (or unreadable hours): open all day, no countdowns. */
+  allDay: boolean;
+  /** Inside `[from, to)`: new Adds are taken. */
+  open: boolean;
+  /** Open, or within the grace minutes after closing: Place order is still accepted. */
+  placeable: boolean;
+  /** Closed: ms until the next opening (null while open). */
+  msToOpen: number | null;
+  /** Open (not all day): ms until closing (null otherwise). */
+  msToClose: number | null;
+};
+
+export function orderWindowStatus(
+  d: Date,
+  from: string,
+  to: string,
+  graceMin: number = WEB_ORDER_CLOSE_GRACE_MIN,
+): OrderWindowStatus {
+  const f = coerceBusinessTime(from);
+  const t = coerceBusinessTime(to);
+  if (!f || !t || f === t) {
+    return { allDay: true, open: true, placeable: true, msToOpen: null, msToClose: null };
+  }
+  const now = karachiMsOfDay(d);
+  const open = isWithinDailyWindow(d, f, t);
+  const until = (hm: string) => {
+    const r = (minutesFromHm(hm) * 60_000 - now + DAY_MS) % DAY_MS;
+    return r === 0 ? DAY_MS : r;
+  };
+  return {
+    allDay: false,
+    open,
+    placeable: open || isWithinOrderPlacementWindow(d, f, t, graceMin),
+    msToOpen: open ? null : until(f),
+    msToClose: open ? until(t) : null,
+  };
+}
+
+/**
+ * Whole minutes left as a clock shows it ("Opening in 12 min" at 14:48 for
+ * 15:00): 0 = under a minute.
+ */
+export function wholeMinutesLeft(ms: number): number {
+  return ms < 60_000 ? 0 : Math.ceil(ms / 60_000);
 }
 
 /**

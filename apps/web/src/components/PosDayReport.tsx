@@ -22,6 +22,7 @@ import {
   openingOfBusinessDay,
   formatPkr,
   isOrderUnpaid,
+  isWebSale,
   shiftBusinessDateKey,
   startOfBusinessDay,
 } from "@bravobites/domain";
@@ -271,6 +272,7 @@ const ICON: Record<string, ReactNode> = {
   shield: <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10ZM9 12l2 2 4-4" />,
   box: <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16ZM3.27 6.96 12 12.01l8.73-5.05M12 22.08V12" />,
   chef: <path d="M6 13.9A4 4 0 0 1 7.5 6a5 5 0 0 1 9 0A4 4 0 0 1 18 13.9V20H6v-6.1ZM6 17h12" />,
+  globe: <path d="M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20ZM2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20" />,
 };
 
 const TAB_ICON: Record<Tab, keyof typeof ICON> = {
@@ -1198,6 +1200,28 @@ function SummaryTab({
                   </div>
                 ))}
               </div>
+              {/* Website orders: the online share — already inside the sales above (Pickup / Delivery). */}
+              {report.webSales.orders > 0 ? (
+                <p
+                  className="mt-2 flex max-w-xl flex-wrap items-center gap-x-2 gap-y-0.5 rounded-xl border border-[#efdcc6] bg-white/80 px-2.5 py-1.5 text-[12px] text-stone-500"
+                  data-testid="report-web-sales"
+                  title={t("woRptWebHint")}
+                >
+                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-[#fdeccb] text-[var(--gold-deep)]">
+                    <Icon name="globe" size={12} />
+                  </span>
+                  <span className="font-semibold text-[var(--ink)]">{t("woRptWebOrders")}</span>
+                  <span style={NUM}>
+                    <span className="tabular-nums">{report.webSales.orders}</span> {t("orders")}
+                  </span>
+                  <span className="font-bold text-[var(--ink)]" style={NUM} dir="ltr">
+                    {formatPkr(report.webSales.amount)}
+                  </span>
+                  <span className="rounded-full bg-stone-100 px-1.5 py-px text-[11px] font-semibold tabular-nums text-stone-600" style={NUM} dir="ltr">
+                    {pct(report.webSales.amount, report.totalSales)}%
+                  </span>
+                </p>
+              ) : null}
             </div>
           </div>
 
@@ -1712,6 +1736,7 @@ function OrderRow({
   const discountAmount = cancelled ? 0 : o.discountAmount ?? 0;
   const discounted = discountAmount > 0;
   const unpaid = isOrderUnpaid(o);
+  const web = isWebSale(o);
   const discountPct =
     discounted && o.discountType === "percent" && (o.discountValue ?? 0) > 0 ? `${o.discountValue}%` : null;
   const taxAmount = cancelled ? 0 : o.taxAmount ?? 0;
@@ -1722,7 +1747,13 @@ function OrderRow({
     .map((i) => `${i.qty}× ${i.productName}${i.variationLabel ? ` (${i.variationLabel})` : ""}`)
     .join(", ");
   const type =
-    o.orderType === "takeaway" ? t("takeaway") : o.orderType === "delivery" ? t("delivery") : t("dineIn");
+    o.orderType === "takeaway"
+      ? t("takeaway")
+      : o.orderType === "pickup"
+        ? t("pickup")
+        : o.orderType === "delivery"
+          ? t("delivery")
+          : t("dineIn");
   const pay = o.paymentMethod === "card" ? t("card") : o.paymentMethod === "digital" ? t("digital") : t("cash");
   const cashier = (o.createdByName || "—").split("@")[0];
   const editor = edited ? (o.updatedByName || "").split("@")[0] : "";
@@ -1781,8 +1812,9 @@ function OrderRow({
       </td>
       <td className="max-w-[22rem] px-3 py-2.5">
         <p className={`font-medium leading-snug text-[var(--ink)] ${cancelled ? "line-through" : ""}`}>{items}</p>
-        {cancelled || unpaid || edited || refunded || discounted ? (
+        {web || cancelled || unpaid || edited || refunded || discounted ? (
           <div className="mt-1.5 flex flex-wrap gap-1">
+            {web ? tag(t("woSaleBadge"), "bg-[#fdeccb] text-[var(--gold-deep)]") : null}
             {cancelled ? tag(t("cancelled"), "bg-red-50 text-red-700") : null}
             {unpaid ? tag(t("paymentUnpaid"), "bg-red-600 text-white") : null}
             {edited ? tag(t("amended"), "bg-amber-50 text-amber-800") : null}
@@ -1927,6 +1959,7 @@ function OrdersTab({
             <option value="all">{t("orderType")}: {t("all")}</option>
             <option value="dine-in">{t("dineIn")}</option>
             <option value="takeaway">{t("takeaway")}</option>
+            <option value="pickup">{t("pickup")}</option>
             <option value="delivery">{t("delivery")}</option>
           </select>
         </div>

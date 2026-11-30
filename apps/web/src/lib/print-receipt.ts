@@ -22,6 +22,7 @@ export type PrintReceiptLabels = {
   deliveryCharges: string;
   dineIn: string;
   takeaway: string;
+  pickup: string;
   delivery: string;
   cash: string;
   card: string;
@@ -55,6 +56,7 @@ export function receiptLabels(t: (key: MessageKey) => string): PrintReceiptLabel
     deliveryCharges: t("deliveryCharges"),
     dineIn: t("dineIn"),
     takeaway: t("takeaway"),
+    pickup: t("pickup"),
     delivery: t("delivery"),
     cash: t("cash"),
     card: t("card"),
@@ -162,6 +164,7 @@ export const RECEIPT_PREVIEW_WIDTH = `calc(72mm + ${PREVIEW_GUTTER_PX * 2}px)`;
 
 function orderTypeLabel(labels: PrintReceiptLabels, type?: string): string {
   if (type === "takeaway") return labels.takeaway;
+  if (type === "pickup") return labels.pickup;
   if (type === "delivery") return labels.delivery;
   return labels.dineIn;
 }

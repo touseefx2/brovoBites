@@ -786,6 +786,8 @@ export async function syncQueuedOrderToFirestore(params: {
   branchName?: string;
   orderType: OrderType;
   customerName?: string;
+  /** Web order: the typed name when the saved one was kept (the customer's other names). */
+  altCustomerName?: string;
   customerPhone?: string;
   deliveryAddress?: string;
   tableNumber?: string;
@@ -877,6 +879,7 @@ export async function syncQueuedOrderToFirestore(params: {
       orderNumber: params.orderNumber,
       orderType: params.orderType,
       ...(params.customerName ? { customerName: params.customerName } : {}),
+      ...(params.customerName && params.altCustomerName ? { altCustomerName: params.altCustomerName } : {}),
       ...(params.customerPhone ? { customerPhone: params.customerPhone } : {}),
       // The phone as typed stays for the receipt; the key finds the customer's orders.
       ...(phoneKey(params.customerPhone) ? { customerKey: phoneKey(params.customerPhone) } : {}),

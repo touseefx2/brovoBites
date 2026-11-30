@@ -30,6 +30,7 @@ const ENUM: Record<string, MessageKey> = {
   digital: "digital",
   "dine-in": "dineIn",
   takeaway: "takeaway",
+  pickup: "pickup",
   delivery: "delivery",
 };
 

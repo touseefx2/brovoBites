@@ -13,13 +13,16 @@ import {
   canRestoreOrder,
   canUndoRefund,
   isPaymentMethod,
+  isWebSale,
   money,
+  WEB_ORDER_CLIENT_ID_PREFIX,
   orderRefundableAmount,
   orderRefundedAmount,
 } from "@bravobites/domain";
 import { orderItemsTotal, sanitizeOrderItems } from "@/lib/firestore";
 import { assertPcClockUsable, shopNow } from "@/lib/shop-clock";
-import { getQueuedOrder, listActiveQueuedMutations, putQueuedMutation } from "./db";
+import { notifyWebOrderCustomer } from "@/lib/web-orders/notify-client";
+import { getQueuedMutation, getQueuedOrder, listActiveQueuedMutations, putQueuedMutation } from "./db";
 import type { QueuedMutation } from "./types";
 
 function newMutationId(): string {
@@ -193,7 +196,7 @@ export async function enqueueOrderCancel(params: {
     updatedBy: params.user.uid,
     updatedByName: params.user.displayName || params.user.email,
   };
-  await enqueueMutation({
+  const row = await enqueueMutation({
     kind: "cancel",
     orderId: order.id,
     orderBefore: order,
@@ -201,7 +204,33 @@ export async function enqueueOrderCancel(params: {
     user: params.user,
     occurredAt: cancelAt,
   });
+  if (isWebSale(order)) {
+    notifyWebCustomerWhenSynced(row.mutationId, order.id.slice(WEB_SALE_PREFIX.length));
+  }
   return orderAfter;
+}
+
+/** A confirmed web order's sale is orders/web_<webOrderId> (isWebSale). */
+const WEB_SALE_PREFIX = WEB_ORDER_CLIENT_ID_PREFIX;
+
+/**
+ * A web order's sale was cancelled (or restored): tell the customer (push) once
+ * the change is on the server — the notify route reads the sale there. Watches this PC's
+ * queue row while the tab is open (up to 30 min); a dropped cancel tells nobody.
+ */
+function notifyWebCustomerWhenSynced(mutationId: string, webOrderId: string): void {
+  if (typeof window === "undefined") return;
+  const started = Date.now();
+  const check = async () => {
+    const m = await getQueuedMutation(mutationId).catch(() => undefined);
+    if (!m || m.outcome === "dropped") return;
+    if (m.status === "synced") {
+      notifyWebOrderCustomer(webOrderId);
+      return;
+    }
+    if (Date.now() - started < 30 * 60_000) window.setTimeout(() => void check(), 4_000);
+  };
+  window.setTimeout(() => void check(), 1_500);
 }
 
 /**
@@ -239,7 +268,7 @@ export async function enqueueOrderRestore(params: {
     updatedBy: params.user.uid,
     updatedByName: params.user.displayName || params.user.email,
   };
-  await enqueueMutation({
+  const row = await enqueueMutation({
     kind: "restore",
     orderId: order.id,
     orderBefore: order,
@@ -248,6 +277,10 @@ export async function enqueueOrderRestore(params: {
     ...(restoresCancelId ? { restoresCancelId } : {}),
     occurredAt: now,
   });
+  // A web order's sale is back: its customer (told "cancelled") hears it is on again.
+  if (isWebSale(order)) {
+    notifyWebCustomerWhenSynced(row.mutationId, order.id.slice(WEB_SALE_PREFIX.length));
+  }
   return orderAfter;
 }
 

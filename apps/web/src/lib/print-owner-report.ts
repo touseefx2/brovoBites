@@ -592,7 +592,7 @@ function staffHtml(c: Ctx, staff: StaffAudit[]): string {
   const { t } = c;
   if (staff.length === 0) return `<p class="muted">${e(t("orNoStaffActivity"))}</p>`;
   const types = (s: StaffAudit) =>
-    `${e(t("dineIn"))} <b>${num(s.dineIn)}</b> · ${e(t("takeaway"))} <b>${num(s.takeaway)}</b> · ${e(t("delivery"))} <b>${num(s.delivery)}</b>`;
+    `${e(t("dineIn"))} <b>${num(s.dineIn)}</b> · ${e(t("takeaway"))} <b>${num(s.takeaway)}</b> · ${e(t("pickup"))} <b>${num(s.pickup)}</b> · ${e(t("delivery"))} <b>${num(s.delivery)}</b>`;
   const pay = (v: number) => (v ? rs(v) : "—");
 
   if (c.slip) {
@@ -1126,7 +1126,14 @@ export function buildOwnerReportHtml(
     report.collectedTotal > 0
       ? `<p class="cap">${e(t("oldBillsCollected"))} · ${rs(report.collectedTotal)}</p>${splitHtml(c, collectedRows, t("reportNotInSales"))}`
       : "";
-  const orderedSec = sec(c, { title: t("orOrderedTitle"), icon: PATH.bag, body: splitHtml(c, ordered) });
+  // Website orders: the online share — already inside Pickup / Delivery above (same line as the screen).
+  const web = report.day.webSales;
+  const webShare = report.totals.gross > 0 ? Math.round((Math.max(0, web.amount) / report.totals.gross) * 100) : 0;
+  const webHtml =
+    web.orders > 0
+      ? `<p class="cap">${e(t("woRptWebOrders"))} · ${orders(t, web.orders)} · ${rs(web.amount)} · ${num(webShare)}%</p><p class="foot">${e(t("woRptWebHint"))}</p>`
+      : "";
+  const orderedSec = sec(c, { title: t("orOrderedTitle"), icon: PATH.bag, body: splitHtml(c, ordered) + webHtml });
   const paidSec = sec(c, { title: t("orPayments"), icon: PATH.wallet, body: splitHtml(c, paid, t("orPaidAfterRefunds")) + collectedHtml });
   const itemsTotal = report.items.qty > 0 ? `${tpl(t(nKey(report.items.qty, "orItemsTotalOne", "orItemsTotal")), { n: report.items.qty })} · ${rs(report.items.revenue)}` : "";
   // Item prices are before the bill's discount: tie the total to the Sales tile when they differ.

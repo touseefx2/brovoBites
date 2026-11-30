@@ -697,6 +697,7 @@ async function syncOne(q: QueuedOrder, user: AppUser, epoch: number): Promise<vo
         branchName: q.branchName,
         orderType: q.orderType,
         customerName: q.customerName,
+        altCustomerName: q.altCustomerName,
         customerPhone: q.customerPhone,
         deliveryAddress: q.deliveryAddress,
         tableNumber: q.tableNumber,

@@ -1,7 +1,9 @@
 import {
   collection,
   doc,
+  getDoc,
   getDocs,
+  limit,
   onSnapshot,
   query,
   serverTimestamp,
@@ -70,6 +72,26 @@ export function onCustomersSnapshot(
     },
     (err) => onError?.(err),
   );
+}
+
+/**
+ * The saved customer behind a phone, read directly (also through a merged
+ * number) — for when the live list hasn't loaded. null = no saved customer.
+ */
+export async function fetchCustomerByPhone(rawPhone: string): Promise<Customer | null> {
+  const key = phoneKey(rawPhone);
+  if (!key) return null;
+  const db = getClientDb();
+  const snap = await getDoc(doc(db, "customers", key));
+  const into = snap.exists() ? String(snap.get("mergedInto") ?? "") : "";
+  if (into) {
+    const owner = await getDoc(doc(db, "customers", into));
+    return owner.exists() ? asCustomer(owner.id, owner.data()) : null;
+  }
+  if (snap.exists()) return asCustomer(snap.id, snap.data());
+  const alt = await getDocs(query(collection(db, "customers"), where("altPhones", "array-contains", key), limit(1)));
+  const d = alt.docs[0];
+  return d ? asCustomer(d.id, d.data()) : null;
 }
 
 /**

@@ -183,6 +183,14 @@ describe("statsFromOrders", () => {
     expect(statsFromOrders([o("x", "2026-11-21T10:00:00Z", { status: "cancelled" })])).toBeNull();
     expect(statsFromOrders([])).toBeNull();
   });
+  it("a web order's typed name (saved name kept) becomes another name", () => {
+    const s = statsFromOrders([
+      o("a", "2026-11-21T10:00:00Z", { customerName: "Ali Khan" }),
+      o("web_x", "2026-11-23T10:00:00Z", { customerName: "Ali Khan", altCustomerName: "Ali" }),
+    ]);
+    expect(s?.name).toBe("Ali Khan");
+    expect(s?.otherNames).toEqual(["Ali"]);
+  });
 });
 
 describe("customerKpis", () => {

@@ -34,6 +34,7 @@ import {
   formatPkr,
   isOrderUnpaid,
   isPaymentMethod,
+  isWebSale,
   lineTotal,
   money,
   orderRefundableAmount,
@@ -922,6 +923,7 @@ export function OrderDetailSheet({
   const typeOptions: { id: OrderType; label: string }[] = [
     { id: "dine-in", label: t("dineIn") },
     { id: "takeaway", label: t("takeaway") },
+    { id: "pickup", label: t("pickup") },
     { id: "delivery", label: t("delivery") },
   ];
   const payOptions: { id: PaymentMethod; label: string }[] = [
@@ -1003,6 +1005,15 @@ export function OrderDetailSheet({
                   ) : order.updatedAt ? (
                     <span className="rounded-full bg-[rgba(240,176,40,0.14)] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#f6c95a] ring-1 ring-[rgba(240,176,40,0.35)]">
                       {t("amended")}
+                    </span>
+                  ) : null}
+                  {isWebSale(order) ? (
+                    <span
+                      className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#f0b028] ring-1 ring-[#f0b028]/40"
+                      title={t("woSaleBadgeTitle")}
+                      data-testid="order-detail-web-badge"
+                    >
+                      {t("woSaleBadge")}
                     </span>
                   ) : null}
                   {isUnpaid ? (
@@ -1198,9 +1209,11 @@ export function OrderDetailSheet({
                 <span className="pos-seg-on rounded-lg px-2.5 py-1 text-xs font-bold">
                   {draftOrderType === "takeaway"
                     ? t("takeaway")
-                    : draftOrderType === "delivery"
-                      ? t("delivery")
-                      : t("dineIn")}
+                    : draftOrderType === "pickup"
+                      ? t("pickup")
+                      : draftOrderType === "delivery"
+                        ? t("delivery")
+                        : t("dineIn")}
                 </span>
                 <span className="pos-seg-on rounded-lg px-2.5 py-1 text-xs font-bold">
                   {draftPayment === "card"

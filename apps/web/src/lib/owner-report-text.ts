@@ -57,6 +57,7 @@ export const EVENT_KEY: Record<ReportEventKind, MessageKey> = {
 export const TYPE_LABEL: Record<TypeRow["type"], MessageKey> = {
   "dine-in": "dineIn",
   takeaway: "takeaway",
+  pickup: "pickup",
   delivery: "delivery",
   unset: "orTypeUnset",
 };

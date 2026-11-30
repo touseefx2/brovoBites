@@ -35,6 +35,7 @@ function asOrderLike(id: string, d: DocumentData): CustomerOrderLike {
     total: Number(d.total) || 0,
     refundAmount: Number(d.refundAmount) || 0,
     customerName: str(d.customerName),
+    altCustomerName: str(d.altCustomerName),
     deliveryAddress: str(d.deliveryAddress),
     branchId: str(d.branchId),
   };

@@ -91,7 +91,7 @@ function billCard(
   let foot = "";
   if (bill) {
     const typeKey: MessageKey | null =
-      bill.orderType === "dine-in" ? "dineIn" : bill.orderType === "takeaway" ? "takeaway" : bill.orderType === "delivery" ? "delivery" : null;
+      bill.orderType === "dine-in" ? "dineIn" : bill.orderType === "takeaway" ? "takeaway" : bill.orderType === "pickup" ? "pickup" : bill.orderType === "delivery" ? "delivery" : null;
     const rows = [
       `<div><span>${e(t("subtotal"))}</span>${money(bill.subtotal)}</div>`,
       bill.discountAmount > 0

@@ -114,6 +114,7 @@ const PATH = {
   chevron: "m6 9 6 6 6-6",
   chevronEnd: "m9 18 6-6-6-6",
   chart: "M3 3v18h18M7 15l4-4 3 3 5-6",
+  globe: "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20ZM2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20",
 } as const;
 
 function Svg({ d, size = 16, className = "" }: { d: string; size?: number; className?: string }) {
@@ -1581,7 +1582,7 @@ function StaffPerson({ s, onPerson }: { s: StaffAudit; onPerson: (uid: string) =
         </p>
       ) : null}
       <p className="mt-2 text-sm text-stone-700">
-        {t("dineIn")} <b style={NUM}>{s.dineIn}</b> · {t("takeaway")} <b style={NUM}>{s.takeaway}</b> · {t("delivery")} <b style={NUM}>{s.delivery}</b>
+        {t("dineIn")} <b style={NUM}>{s.dineIn}</b> · {t("takeaway")} <b style={NUM}>{s.takeaway}</b> · {t("pickup")} <b style={NUM}>{s.pickup}</b> · {t("delivery")} <b style={NUM}>{s.delivery}</b>
       </p>
       {theirs.length > 0 ? (
         <div className="mt-3 border-t border-[#f0dcc6] pt-3">
@@ -1615,7 +1616,7 @@ function StaffTable({ staff }: { staff: StaffAudit[] }) {
   const cell = "px-3 py-3 align-top text-end";
   return (
     <div className="overflow-x-auto">
-      <table className="w-full min-w-[980px] text-sm" data-testid="owner-staff">
+      <table className="w-full min-w-[1060px] text-sm" data-testid="owner-staff">
         <thead className="bg-[#fff4e8]">
           <tr>
             <th scope="col" className={`${head} text-start`}>{t("orColStaff")}</th>
@@ -1625,6 +1626,7 @@ function StaffTable({ staff }: { staff: StaffAudit[] }) {
             <th scope="col" className={head}>{t("digital")}</th>
             <th scope="col" className={head}>{t("dineIn")}</th>
             <th scope="col" className={head}>{t("takeaway")}</th>
+            <th scope="col" className={head}>{t("pickup")}</th>
             <th scope="col" className={head}>{t("delivery")}</th>
             <th scope="col" className={head}>{t("orDiscounts")}</th>
             <th scope="col" className={head}>{t("orCancelled")}</th>
@@ -1661,6 +1663,7 @@ function StaffTable({ staff }: { staff: StaffAudit[] }) {
               <td className={cell}>{s.digital ? <Rs value={s.digital} /> : zero}</td>
               <td className={cell} style={NUM}>{s.dineIn}</td>
               <td className={cell} style={NUM}>{s.takeaway}</td>
+              <td className={cell} style={NUM}>{s.pickup}</td>
               <td className={cell} style={NUM}>{s.delivery}</td>
               <td className={cell}>
                 {s.discountOrders ? (
@@ -2098,6 +2101,35 @@ function SplitSection({ title, icon, rows, foot, after }: { title: string; icon:
   );
 }
 
+/** Website orders: the online share of the sales (already inside Pickup / Delivery). */
+function WebSalesLine({ orders, amount, gross }: { orders: number; amount: number; gross: number }) {
+  const { t } = useLocale();
+  if (!(orders > 0)) return null;
+  const share = gross > 0 ? Math.round((Math.max(0, amount) / gross) * 100) : 0;
+  return (
+    <div className="border-t border-[#f0dcc6] px-4 py-4 sm:px-6" data-testid="owner-web-sales">
+      <p className="flex items-baseline justify-between gap-3">
+        <span className="flex min-w-0 items-center gap-2">
+          <Svg d={PATH.globe} size={18} className="text-[var(--gold-deep)]" />
+          <span className="text-[15px] font-bold text-[var(--ink)]">{t("woRptWebOrders")}</span>
+          <span className="text-sm text-stone-600">
+            · <Tpl text={t(nKey(orders, "orOneOrder", "orNOrders"))} vars={{ n: orders }} />
+          </span>
+        </span>
+        <span className="flex shrink-0 items-baseline gap-2">
+          <Rs value={amount} className="text-[15px] font-bold text-[var(--ink)]" />
+          <span className="w-12 text-end text-sm text-stone-600" style={NUM}>
+            {share}%
+          </span>
+        </span>
+      </p>
+      <p className="mt-1 text-sm text-stone-600">
+        <Tpl text={t("woRptWebShare")} vars={{ pct: share }} /> · {t("woRptWebHint")}
+      </p>
+    </div>
+  );
+}
+
 /** Old bills collected: credit sales of earlier days paid in the period — money in, not sales. */
 function CollectedList({ rows, total }: { rows: SplitRow[]; total: number }) {
   const { t } = useLocale();
@@ -2355,7 +2387,7 @@ type CheckState = {
   highlight: FlagKind | null;
 };
 
-const TYPE_ICON: Record<string, string> = { "dine-in": PATH.utensils, takeaway: PATH.bag, delivery: PATH.bike, unset: PATH.info };
+const TYPE_ICON: Record<string, string> = { "dine-in": PATH.utensils, takeaway: PATH.bag, pickup: PATH.clock, delivery: PATH.bike, unset: PATH.info };
 const PAY_ICON: Record<string, string> = { cash: PATH.banknote, card: PATH.card, digital: PATH.phone };
 
 type ViewProps = {
@@ -2477,6 +2509,7 @@ function ReportBody({
           title={t("orOrderedTitle")}
           icon={PATH.bag}
           rows={report.byType.map((r) => ({ id: r.type, label: t(TYPE_LABEL[r.type]), icon: TYPE_ICON[r.type] ?? PATH.info, orders: r.orders, amount: r.amount }))}
+          after={<WebSalesLine orders={report.day.webSales.orders} amount={report.day.webSales.amount} gross={report.totals.gross} />}
         />
         <SplitSection
           title={t("orPayments")}

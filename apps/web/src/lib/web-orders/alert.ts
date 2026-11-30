@@ -1,0 +1,211 @@
+"use client";
+
+/**
+ * Counter alert for unhandled web orders:
+ *  - sound (WebAudio, no audio file — see alert-sound.ts): the full "new
+ *    order" ringtone for every NEW order (and whenever the count goes up);
+ *    no repeating reminder while orders wait (owner's choice) — the banner,
+ *    the "(N)" title and the desktop notification stay until it is handled;
+ *  - a Mac / desktop notification per NEW order while the POS is in the
+ *    background (permission asked from "Enable desktop alerts"); a click
+ *    focuses the POS and opens Web orders; it closes once the order is handled;
+ *  - "(N) " in the tab title;
+ *  - the automatic app update held off (a reload would drop the sound unlock
+ *    mid-alert).
+ * Browsers keep audio locked until a click / key press, so the AudioContext is
+ * resumed on the first one; `soundReady` false = show "Enable sound".
+ */
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { WebOrder } from "@bravobites/domain";
+import { useLocale } from "@/i18n/locale-context";
+import { holdAppUpdate } from "@/lib/app-update";
+import {
+  alertAudioContext,
+  playNewOrderRingtone,
+  unlockAlertAudio,
+} from "./alert-sound";
+import {
+  desktopAlertState,
+  posInBackground,
+  requestDesktopAlerts,
+  showWebOrderNotification,
+  takeFreshIds,
+  type DesktopAlertState,
+} from "./desktop-notify";
+
+const TITLE_PREFIX = /^\(\d+\)\s/;
+
+export type WebOrderAlert = {
+  soundReady: boolean;
+  /** "Enable sound": unlock audio and play the ringtone once. */
+  enableSound: () => void;
+  /** "Test sound": same — for checking the volume any time. */
+  testSound: () => void;
+  desktop: DesktopAlertState;
+  /** "Enable desktop alerts": ask the browser (from a click). */
+  enableDesktop: () => void;
+  /**
+   * "Turn on web order alerts" (one click): unlock sound + ask for desktop
+   * notifications, then ring once. Resolves to the permission the browser ended on.
+   */
+  turnOnAlerts: () => Promise<DesktopAlertState>;
+};
+
+export function useWebOrderAlert(
+  unhandledCount: number,
+  opts: {
+    /** The orders that ring (new, not Missed) — one notification each. */
+    orders?: readonly WebOrder[];
+    /** A notification was clicked: open Web orders. */
+    onOpenOrders?: () => void;
+  } = {},
+): WebOrderAlert {
+  const { t } = useLocale();
+  const [soundReady, setSoundReady] = useState(false);
+
+  const unlock = useCallback(async () => {
+    const ok = await unlockAlertAudio();
+    setSoundReady(ok);
+    return ok;
+  }, []);
+
+  // The first click / key press anywhere unlocks audio (and again after the OS suspends it).
+  useEffect(() => {
+    const onGesture = () => void unlock();
+    window.addEventListener("pointerdown", onGesture, true);
+    window.addEventListener("keydown", onGesture, true);
+    const c = alertAudioContext();
+    const onState = () => setSoundReady(c?.state === "running");
+    c?.addEventListener("statechange", onState);
+    if (c) setSoundReady(c.state === "running");
+    return () => {
+      window.removeEventListener("pointerdown", onGesture, true);
+      window.removeEventListener("keydown", onGesture, true);
+      c?.removeEventListener("statechange", onState);
+    };
+  }, [unlock, soundReady]);
+
+  const ring = useCallback(() => {
+    playNewOrderRingtone();
+  }, []);
+
+  const playAfterUnlock = useCallback(() => {
+    void unlock().then((ok) => {
+      if (ok) ring();
+    });
+  }, [unlock, ring]);
+
+  // Desktop notifications: permission state (it can change in the browser's site settings).
+  const [desktop, setDesktop] = useState<DesktopAlertState>("unsupported");
+  useEffect(() => {
+    const sync = () => setDesktop(desktopAlertState());
+    sync();
+    window.addEventListener("focus", sync);
+    document.addEventListener("visibilitychange", sync);
+    let status: PermissionStatus | null = null;
+    let alive = true;
+    navigator.permissions
+      ?.query({ name: "notifications" as PermissionName })
+      .then((s) => {
+        if (!alive) return;
+        status = s;
+        s.addEventListener("change", sync);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+      window.removeEventListener("focus", sync);
+      document.removeEventListener("visibilitychange", sync);
+      status?.removeEventListener("change", sync);
+    };
+  }, []);
+  const enableDesktop = useCallback(() => {
+    void requestDesktopAlerts().then(setDesktop);
+    // The click also unlocks sound (capture listener above).
+  }, []);
+
+  const turnOnAlerts = useCallback(async () => {
+    // Both start inside the click: browsers want the gesture for each.
+    const sound = unlock();
+    const permission = requestDesktopAlerts();
+    const [ok, state] = await Promise.all([sound, permission]);
+    setDesktop(state);
+    // Confirmation once the browser's question is answered.
+    if (ok) ring();
+    return state;
+  }, [unlock, ring]);
+
+  const active = unhandledCount > 0;
+  const orders = opts.orders ?? [];
+  const idsKey = orders.map((o) => o.id).join(",");
+  const ordersRef = useRef(orders);
+  ordersRef.current = orders;
+  const onOpenRef = useRef(opts.onOpenOrders);
+  onOpenRef.current = opts.onOpenOrders;
+  const textRef = useRef({ title: "", pickup: "", delivery: "" });
+  textRef.current = { title: t("woNotifTitle"), pickup: t("woPickup"), delivery: t("woDelivery") };
+
+  // Ring at once for a NEW order (or when the count goes up); notify while in the background.
+  const prevCount = useRef(0);
+  const seen = useRef(new Set<string>());
+  const shown = useRef(new Map<string, Notification>());
+  useEffect(() => {
+    const list = ordersRef.current;
+    const fresh = takeFreshIds(
+      list.map((o) => o.id),
+      seen.current,
+    );
+    const countUp = unhandledCount > prevCount.current;
+    prevCount.current = unhandledCount;
+    if (fresh.length > 0 || countUp) ring();
+
+    if (fresh.length > 0 && posInBackground()) {
+      const freshSet = new Set(fresh);
+      for (const o of list) {
+        if (!freshSet.has(o.id)) continue;
+        const n = showWebOrderNotification(o, textRef.current, () => onOpenRef.current?.());
+        if (n) shown.current.set(o.id, n);
+      }
+    }
+    // Handled / Missed / gone: its notification goes too.
+    const waiting = new Set(list.map((o) => o.id));
+    for (const [id, n] of shown.current) {
+      if (waiting.has(id)) continue;
+      n.close();
+      shown.current.delete(id);
+    }
+  }, [unhandledCount, idsKey, ring]);
+  useEffect(() => {
+    const open = shown.current;
+    return () => {
+      open.forEach((n) => n.close());
+      open.clear();
+    };
+  }, []);
+
+  // "(2) Brovo Bites POS" — seen from another tab / the dock.
+  useEffect(() => {
+    const base = document.title.replace(TITLE_PREFIX, "");
+    document.title = unhandledCount > 0 ? `(${unhandledCount}) ${base}` : base;
+  }, [unhandledCount]);
+  useEffect(
+    () => () => {
+      document.title = document.title.replace(TITLE_PREFIX, "");
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (!active) return;
+    return holdAppUpdate();
+  }, [active]);
+
+  return {
+    soundReady,
+    enableSound: playAfterUnlock,
+    testSound: playAfterUnlock,
+    desktop,
+    enableDesktop,
+    turnOnAlerts,
+  };
+}

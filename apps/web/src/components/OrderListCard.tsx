@@ -1,7 +1,7 @@
 "use client";
 
 import type { Order, OrderItem, OrderType, PaymentMethod } from "@bravobites/domain";
-import { formatOrderDateTime, formatOrderNumber, formatPkr, isOrderUnpaid } from "@bravobites/domain";
+import { formatOrderDateTime, formatOrderNumber, formatPkr, isOrderUnpaid, isWebSale } from "@bravobites/domain";
 import { ReviewRequest } from "@/components/ReviewRequest";
 import { useLocale } from "@/i18n/locale-context";
 
@@ -77,9 +77,10 @@ function paymentLabel(
 
 function orderTypeLabel(
   type: OrderType | undefined,
-  t: (k: "dineIn" | "takeaway" | "delivery") => string,
+  t: (k: "dineIn" | "takeaway" | "pickup" | "delivery") => string,
 ) {
   if (type === "takeaway") return t("takeaway");
+  if (type === "pickup") return t("pickup");
   if (type === "delivery") return t("delivery");
   if (type === "dine-in") return t("dineIn");
   return null;
@@ -228,6 +229,15 @@ export function OrderListCard({
                   </span>
                   <span className="font-medium">{typeLabel}</span>
                 </>
+              ) : null}
+              {isWebSale(order) ? (
+                <span
+                  className="rounded-full bg-[#fdeccb] px-1.5 py-px text-[10.5px] font-bold uppercase tracking-wide text-[var(--gold-deep)]"
+                  title={t("woSaleBadgeTitle")}
+                  data-testid="order-web-badge"
+                >
+                  {t("woSaleBadge")}
+                </span>
               ) : null}
               {cancelled ? (
                 <span className="font-semibold text-red-600">{t("cancelled")}</span>

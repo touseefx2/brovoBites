@@ -474,6 +474,17 @@ export function parseShopSettings(d: DocumentData): ShopSettings {
       coerceBusinessTime(
         d.businessDayEnd != null ? String(d.businessDayEnd) : null,
       ) ?? DEFAULT_SETTINGS.businessDayEnd,
+    onlineOrderingEnabled: d.onlineOrderingEnabled === true,
+    onlineOrderFrom:
+      coerceBusinessTime(d.onlineOrderFrom != null ? String(d.onlineOrderFrom) : null) ??
+      DEFAULT_SETTINGS.onlineOrderFrom,
+    onlineOrderTo:
+      coerceBusinessTime(d.onlineOrderTo != null ? String(d.onlineOrderTo) : null) ??
+      DEFAULT_SETTINGS.onlineOrderTo,
+    freeDeliveryKm:
+      Number.isFinite(Number(d.freeDeliveryKm)) && Number(d.freeDeliveryKm) >= 0
+        ? Number(d.freeDeliveryKm)
+        : DEFAULT_SETTINGS.freeDeliveryKm,
   };
 }
 

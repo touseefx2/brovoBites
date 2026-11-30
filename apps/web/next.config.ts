@@ -55,6 +55,10 @@ const withPWA = withPWAInit({
   // wipes a half-built cart / open checkout. The app already re-syncs and
   // refreshes images & catalog itself on reconnect.
   reloadOnOnline: false,
+  // worker/index.ts: the web-order push handler (shows the notification, opens
+  // the order on tap). Built to public/worker-<hash>.js and imported by sw.js.
+  // Absolute, so it is found whatever directory the build runs from.
+  customWorkerSrc: path.join(__dirname, "worker"),
   // Clock check must never be answered from cache (stale time → false
   // "PC clock is wrong" banner and wrong shop time while offline).
   extendDefaultRuntimeCaching: true,
@@ -89,6 +93,14 @@ const withPWA = withPWAInit({
           sameOrigin && url.pathname === "/api/health",
         handler: "NetworkOnly",
         options: { cacheName: "clock-health" },
+      },
+      {
+        // Web orders, their status and push setup: always the live answer, never
+        // a stored copy (next-pwa's default "apis" cache would serve one offline).
+        urlPattern: ({ url, sameOrigin }) =>
+          sameOrigin && /^\/api\/(public\/web-order|public\/web-push|web-order)(\/|$)/.test(url.pathname),
+        handler: "NetworkOnly",
+        options: { cacheName: "web-orders" },
       },
       {
         // POS must open offline after a PC restart however long ago it was last
@@ -163,8 +175,21 @@ const nextConfig: NextConfig = {
   // Next would infer anyway — the monorepo root, where pnpm-lock.yaml lives.
   turbopack: { root: path.join(__dirname, "../..") },
   // Server-only: the daily owner-report email (Chromium prints its PDF).
-  serverExternalPackages: ["firebase-admin", "puppeteer-core", "@sparticuz/chromium-min", "nodemailer"],
+  // web-push: web-order notifications (lib/server/web-push.ts).
+  serverExternalPackages: ["firebase-admin", "puppeteer-core", "@sparticuz/chromium-min", "nodemailer", "web-push"],
   transpilePackages: ["@bravobites/domain"],
+  // The customer website gets its own install manifest (public/manifest-site.json:
+  // "Brovo Bites", opens "/"). public/manifest.json is the POS app (opens /pos):
+  // installed from brovobites.com it would be named "Brovo Bites POS" and open
+  // /pos, which the middleware bounces to "/". A shopper adds the site to the
+  // Home Screen for order notifications on iPhone (Web Push needs it there).
+  async rewrites() {
+    return {
+      beforeFiles: isCustomerBuild ? [{ source: "/manifest.json", destination: "/manifest-site.json" }] : [],
+      afterFiles: [],
+      fallback: [],
+    };
+  },
   // Bundled photos / logo / icons are served with `max-age=0` by default, so
   // every revisit re-asks for each one, and /_next/image copies of them only
   // live 60s. A week in the browser (a changed file still shows up: after a

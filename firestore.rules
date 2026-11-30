@@ -883,5 +883,71 @@ service cloud.firestore {
         );
       allow delete: if isOwner();
     }
+
+    // ── Web orders (customer website) ──
+    // Created only by the server (Admin SDK, /api/public/web-order). The
+    // counter makes exactly one of three changes, each stamped with who did it
+    // and the server time: Confirm, Cancel, or mark a confirmed one ready / out
+    // / done. The customer's own cancel (reason "customer") is made by the
+    // server only. webOrderPush (push subscriptions) and serverState (VAPID
+    // keys) have no match here: Admin SDK only.
+    function webOrderChangedOnly(keys) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
+    }
+
+    function webOrderHandledNow() {
+      return request.resource.data.handledBy == request.auth.uid
+        && request.resource.data.handledAt == request.time;
+    }
+
+    // Confirm: the real sale is orders/web_<id> (made by the normal POS checkout).
+    function webOrderConfirm(id) {
+      let d = request.resource.data;
+      return resource.data.status == 'new'
+        && d.status == 'confirmed'
+        && webOrderChangedOnly([
+          'status', 'orderId', 'handledBy', 'handledByName', 'handledDeviceId',
+          'handledAt', 'readyInMin', 'confirmedDeliveryCharges', 'deliveryPay',
+          'confirmedTotal',
+        ])
+        && d.orderId == 'web_' + id
+        && webOrderHandledNow()
+        // 5 min – 12 h: WEB_ORDER_READY_MIN / WEB_ORDER_READY_MAX in packages/domain/src/web-order.ts.
+        && d.readyInMin is int
+        && d.readyInMin >= 5
+        && d.readyInMin <= 720
+        && (!('deliveryPay' in d) || d.deliveryPay in ['bill', 'rider']);
+    }
+
+    function webOrderCancel() {
+      return resource.data.status == 'new'
+        && request.resource.data.status == 'cancelled'
+        && webOrderChangedOnly([
+          'status', 'handledBy', 'handledByName', 'handledDeviceId', 'handledAt',
+          'cancelReason',
+        ])
+        && request.resource.data.cancelReason in ['busy', 'unavailable', 'fake', 'other']
+        && webOrderHandledNow();
+    }
+
+    // Food ready (pickup) / rider left (delivery) / done (picked up ·
+    // delivered: the customer sees Completed). Status stays confirmed.
+    function webOrderFulfil() {
+      let d = request.resource.data;
+      return resource.data.status == 'confirmed'
+        && webOrderChangedOnly(['fulfilment', 'fulfilledAt', 'fulfilledBy', 'fulfilledByName'])
+        && d.fulfilment in ['ready', 'out', 'done']
+        && d.fulfilledBy == request.auth.uid
+        && d.fulfilledAt == request.time;
+    }
+
+    match /webOrders/{id} {
+      allow read: if isActiveUser() && canAccessBranch(resource.data.branchId);
+      allow create: if false;
+      allow update: if isActiveUser()
+        && canAccessBranch(resource.data.branchId)
+        && (webOrderConfirm(id) || webOrderCancel() || webOrderFulfil());
+      allow delete: if isOwner();
+    }
   }
 }

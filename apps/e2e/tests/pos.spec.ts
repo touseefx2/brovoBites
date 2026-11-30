@@ -1,6 +1,10 @@
+import { mkdirSync } from "fs";
+import { join } from "path";
 import { expect, test } from "@playwright/test";
 import { login, PASSWORD, STAFF_EMAIL } from "./helpers";
 import { isTimestamp, Pos, tag, waitForOne } from "./support";
+
+const SHOTS = process.env.E2E_SHOTS_DIR || join(__dirname, "..", "test-results", "pos-shots");
 
 test.describe("POS checkout", () => {
   test("staff can add a product and open checkout preview", async ({ page }) => {
@@ -55,5 +59,46 @@ test.describe("POS checkout", () => {
     const order = await waitForOne("orders", { customerName: customer }, (d) => isTimestamp(d.data.syncedAtServer));
     expect(order.data.total).toBe(580);
     expect((order.data.items as unknown[]).length).toBe(2);
+  });
+
+  test("Pickup is its own order type: the receipt says PICKUP and the sale is saved as pickup", async ({ page }) => {
+    await page.route("**/api/local-print", (r) => r.fulfill({ status: 404, body: "" }));
+    await page.route("http://127.0.0.1:17800/**", (r) => r.abort());
+    page.on("dialog", (d) => void d.accept());
+    await login(page, STAFF_EMAIL, PASSWORD);
+    const pos = new Pos(page);
+    await pos.goto();
+    const customer = tag("pickup");
+    await pos.addProduct("Special Sandwich");
+    await page.getByRole("button", { name: "Review bill" }).click();
+    const dlg = page.getByRole("dialog", { name: "Receipt preview" });
+    await expect(dlg).toBeVisible();
+
+    // Four type cards, in order: Dine-in · Takeaway · Pickup · Delivery.
+    const types = dlg
+      .locator(".pos-rail", { has: page.locator(".pos-rail-title", { hasText: /^Order type$/ }) })
+      .locator("button[aria-pressed]");
+    await expect(types).toHaveText(["Dine-in", "Takeaway", "Pickup", "Delivery"]);
+    const pickup = dlg.getByRole("button", { name: "Pickup", exact: true });
+    await pickup.click();
+    await expect(pickup).toHaveAttribute("aria-pressed", "true");
+    const receipt = dlg.frameLocator("iframe").locator(".receipt").first();
+    await expect(receipt.locator(".type")).toHaveText("PICKUP", { useInnerText: true });
+    await expect(receipt).not.toContainText("Takeaway");
+    await dlg.locator("#checkout-customer-name").fill(customer);
+    mkdirSync(SHOTS, { recursive: true });
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: join(SHOTS, "pos-checkout-pickup.png") });
+
+    const sw = dlg.getByRole("switch");
+    if ((await sw.getAttribute("aria-checked")) === "true") await sw.click();
+    const btn = dlg.getByRole("button", { name: "Checkout", exact: true });
+    await expect(btn).toBeEnabled({ timeout: 30_000 });
+    await btn.click();
+    await expect(dlg).toBeHidden({ timeout: 15_000 });
+    const order = await waitForOne("orders", { customerName: customer }, (d) => isTimestamp(d.data.syncedAtServer));
+    expect(order.data.orderType).toBe("pickup");
+    expect(order.data.tableNumber).toBeUndefined();
+    expect(order.data.deliveryAddress).toBeUndefined();
   });
 });

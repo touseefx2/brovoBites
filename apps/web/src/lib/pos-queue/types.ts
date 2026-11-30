@@ -22,6 +22,8 @@ export interface QueuedOrder {
   branchName?: string;
   orderType: OrderType;
   customerName?: string;
+  /** Web order: the name the customer typed when the saved name was kept (→ the customer's other names). */
+  altCustomerName?: string;
   customerPhone?: string;
   deliveryAddress?: string;
   tableNumber?: string;
@@ -94,6 +96,8 @@ export type EnqueueCheckoutInput = {
   paymentStatus?: "paid" | "pending";
   orderType: OrderType;
   customerName?: string;
+  /** Web order: the typed name when the saved one was kept (the customer's other names). */
+  altCustomerName?: string;
   customerPhone?: string;
   deliveryAddress?: string;
   tableNumber?: string;
@@ -104,6 +108,11 @@ export type EnqueueCheckoutInput = {
   discountValue?: number;
   discountAmount?: number;
   user: AppUser;
+  /**
+   * Fixed sale id (web order confirm: "web_<id>"), so a retry or double click
+   * returns the same queued sale. Missing = a new random id (counter sale).
+   */
+  clientId?: string;
 };
 
 export function queuedToOrder(q: QueuedOrder): Order {

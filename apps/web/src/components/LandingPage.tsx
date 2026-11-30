@@ -9,7 +9,9 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type ReactNode,
 } from "react";
+import dynamic from "next/dynamic";
 import Image from "next/image";
 import Link from "next/link";
 import { preload } from "react-dom";
@@ -40,6 +42,24 @@ import { LANDING_BOOT_SEEN_ATTR, LANDING_BOOT_SEEN_KEY } from "@/lib/landing-boo
 import { MenuMediaImage } from "@/components/MenuMediaImage";
 import { cdnCrossOrigin, cdnImageLoader } from "@/lib/image-cdn";
 import { loadBranches, peekBranches, type PublicBranch } from "@/lib/branches-data";
+import { cartProductQty, cartQty, priceCart, setCartQty, useWebCart } from "@/lib/web-orders/cart";
+import { buildWhatsAppUrl, formatTime12h, telHref } from "@/components/web-order/links";
+import { useOrderWindow } from "@/components/web-order/useOrderWindow";
+import { FloatingBasket } from "@/components/web-order/FloatingBasket";
+import { CLOSED_STRIP_ID, useClosedAddGate } from "@/components/web-order/ClosedNotice";
+import { OrderWatcher } from "@/components/web-order/OrderWatcher";
+import {
+  AddControl,
+  ClosedBanner,
+  ClosingSoonBanner,
+  InCartBadge,
+  SizedAddButton,
+  SizeSheet,
+} from "@/components/web-order/MenuControls";
+
+/** Cart + checkout: its own chunk, fetched once the cart has something (never on first paint). */
+const loadCheckoutSheet = () => import("@/components/web-order/CheckoutSheet");
+const CheckoutSheet = dynamic(loadCheckoutSheet, { ssr: false });
 
 /** Keep section titles clear of the fixed nav (+ small breathing gap). */
 const NAV_SCROLL_GAP_PX = 12;
@@ -116,38 +136,6 @@ function scrollLandingTargetIntoView(
   return smoothScrollTo(targetY, signal ?? { cancelled: false });
 }
 
-/** wa.me link with a ready-made order message, or null when no number is set. */
-function buildWhatsAppUrl(
-  raw: string | undefined,
-  locale: string,
-  customMessage?: string,
-): string | null {
-  const phone = (raw ?? "").trim();
-  if (!phone) return null;
-  const cleaned = phone.replace(/[^\d]/g, "");
-  if (!cleaned) return null;
-  const waNum = cleaned.startsWith("0") ? "92" + cleaned.slice(1) : cleaned;
-  const message =
-    customMessage ??
-    (locale === "ur"
-      ? "السلام علیکم! میں آرڈر کرنا چاہتا/چاہتی ہوں۔"
-      : "Hi! I would like to place an order.");
-  return `https://wa.me/${waNum}?text=${encodeURIComponent(message)}`;
-}
-
-function telHref(phone: string) {
-  return `tel:${phone.replace(/[^+\d]/g, "")}`;
-}
-
-function formatTime12h(hhmm: string): string {
-  const [hStr, mStr] = hhmm.split(":");
-  let h = Number(hStr) || 0;
-  const m = Number(mStr) || 0;
-  const ampm = h >= 12 ? "PM" : "AM";
-  h = h % 12 || 12;
-  return m > 0 ? `${h}:${String(m).padStart(2, "0")} ${ampm}` : `${h} ${ampm}`;
-}
-
 /** The shop's accounts. Same username everywhere; change it here if it ever changes. */
 const SOCIAL_LINKS = [
   {
@@ -187,24 +175,6 @@ function WhatsAppIcon({ size = 18 }: { size?: number }) {
   );
 }
 
-function PhoneIcon({ size = 16 }: { size?: number }) {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden
-    >
-      <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z" />
-    </svg>
-  );
-}
-
 function ClockIcon({ size = 16 }: { size?: number }) {
   return (
     <svg
@@ -239,6 +209,25 @@ function PinIcon({ size = 16 }: { size?: number }) {
     >
       <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
       <circle cx="12" cy="10" r="3" />
+    </svg>
+  );
+}
+
+function ReceiptIcon({ size = 16 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <path d="M6 2h12v20l-3-2-3 2-3-2-3 2V2Z" />
+      <path d="M9 7h6M9 11h6M9 15h4" />
     </svg>
   );
 }
@@ -326,6 +315,7 @@ function DealCard({
   orderLabel,
   fromLabel,
   revealDelayMs,
+  addSlot,
 }: {
   product: Product;
   src: string;
@@ -333,11 +323,14 @@ function DealCard({
   orderLabel: string;
   fromLabel: string;
   revealDelayMs: number;
+  /** Online ordering ON: Add / qty replaces the WhatsApp button. */
+  addSlot?: ReactNode;
 }) {
   return (
     <article
       className="landing-item landing-deal landing-reveal"
       style={{ "--reveal-delay": `${revealDelayMs}ms` } as CSSProperties}
+      data-wo-pid={product.id}
     >
       <div className="landing-item-media">
         <MenuMediaImage
@@ -370,7 +363,9 @@ function DealCard({
             </li>
           ))}
         </ul>
-        {orderHref ? (
+        {addSlot ? (
+          addSlot
+        ) : orderHref ? (
           <a
             href={orderHref}
             target="_blank"
@@ -453,14 +448,14 @@ const HERO_DROPS = ["a", "b", "c"] as const;
  * container clips whatever does not fit.
  */
 const DRIP_FALLS = [
-  { x: 150, y: 56, w: 18, dur: 4.6, delay: -0.6 },
-  { x: 354, y: 44, w: 14, dur: 5.8, delay: -3.4 },
-  { x: 590, y: 48, w: 16, dur: 5.2, delay: -1.9 },
-  { x: 1110, y: 56, w: 18, dur: 6.2, delay: -4.6 },
-  { x: 1550, y: 48, w: 16, dur: 4.9, delay: -2.6 },
-  { x: 1750, y: 56, w: 18, dur: 5.6, delay: -0.2 },
-  { x: 2190, y: 48, w: 16, dur: 5.1, delay: -3.1 },
-  { x: 2390, y: 56, w: 18, dur: 6, delay: -1.2 },
+  { x: 150, y: 56, w: 18, dur: 3.91, delay: -0.51 },
+  { x: 354, y: 44, w: 14, dur: 4.93, delay: -2.89 },
+  { x: 590, y: 48, w: 16, dur: 4.42, delay: -1.61 },
+  { x: 1110, y: 56, w: 18, dur: 5.27, delay: -3.91 },
+  { x: 1550, y: 48, w: 16, dur: 4.17, delay: -2.21 },
+  { x: 1750, y: 56, w: 18, dur: 4.76, delay: -0.17 },
+  { x: 2190, y: 48, w: 16, dur: 4.33, delay: -2.63 },
+  { x: 2390, y: 56, w: 18, dur: 5.1, delay: -1.02 },
 ] as const;
 
 /** The cheese line between sections, with sauce oozing and falling from some of its drips. */
@@ -536,6 +531,8 @@ type LandingHeroProps = {
   viewMenuLabel: string;
   orderLabel: string;
   waUrl: string | null;
+  /** Online ordering ON: "Order Now" scrolls to the menu (Add buttons) instead of WhatsApp. */
+  orderOnSite: boolean;
   /** settings.heroSlides — owner uploads win over the bundled photos. */
   heroSlides?: string[];
   /** Shop settings are known (or failed), so the right hero photos can load. */
@@ -562,6 +559,7 @@ const LandingHero = memo(function LandingHero({
   viewMenuLabel,
   orderLabel,
   waUrl,
+  orderOnSite,
   heroSlides,
   settingsReady,
   introStartAt,
@@ -708,7 +706,18 @@ const LandingHero = memo(function LandingHero({
               {viewMenuLabel}
               <ArrowIcon />
             </a>
-            {waUrl ? (
+            {orderOnSite ? (
+              <a
+                href="#menu"
+                className="btn landing-cta landing-cta-order"
+                onClick={(e) => {
+                  e.preventDefault();
+                  onViewMenu();
+                }}
+              >
+                {orderLabel}
+              </a>
+            ) : waUrl ? (
               <a
                 href={waUrl}
                 target="_blank"
@@ -810,6 +819,7 @@ export function LandingPage() {
     settings,
     categories,
     products,
+    branchId: menuBranchId,
     showBootLoader,
     error,
     hasData,
@@ -837,6 +847,41 @@ export function LandingPage() {
   const [bootAssetsReady, setBootAssetsReady] = useState(false);
   const menuSettled = hasData || Boolean(error);
 
+  // Web ordering. OFF (the default) → nothing below changes the page. The cart
+  // and My orders come from localStorage after hydration (empty on the server).
+  const orderWindow = useOrderWindow(settings);
+  const webOn = orderWindow.enabled;
+  // Add buttons stay enabled while closed: the closed gate (below) adds nothing and says why.
+  const canAdd = hasData;
+  const closedBranch = branchesData.find((b) => b.id === menuBranchId) ?? branchesData[0] ?? null;
+  const closedPhone = closedBranch?.phone || settings.phone || "";
+  // The shop's WhatsApp, else the branch number (like the cart's closed alert).
+  const closedWaUrl = buildWhatsAppUrl(settings.whatsappNumber || closedBranch?.phone, locale);
+  const webCart = useWebCart();
+  const cartItems = webCart.items;
+  const hasMyOrders = webCart.myOrders.length > 0;
+  const pricedCart = useMemo(
+    () => (webOn ? priceCart(cartItems, products, settings.taxPercent) : null),
+    [webOn, cartItems, products, settings.taxPercent],
+  );
+  const cartCount = pricedCart?.count ?? 0;
+  const [sizeFor, setSizeFor] = useState<Product | null>(null);
+  const [cartOpen, setCartOpen] = useState(false);
+  const openCart = useCallback(() => setCartOpen(true), []);
+  const closeCart = useCallback(() => setCartOpen(false), []);
+  const closeSizes = useCallback(() => setSizeFor(null), []);
+  // The basket sits above the size sheet: tapping it there swaps to the cart.
+  const openBasket = useCallback(() => {
+    setSizeFor(null);
+    setCartOpen(true);
+  }, []);
+  const preloadCheckout = useCallback(() => void loadCheckoutSheet(), []);
+
+  // Something in the cart: fetch the checkout chunk now, so View cart opens at once.
+  useEffect(() => {
+    if (webOn && cartCount > 0) void loadCheckoutSheet();
+  }, [webOn, cartCount]);
+
   // Refs + setState only, so these stay stable (the memoised hero keeps its props).
   const runLockedScroll = useCallback((id: string) => {
     if (scrollAnimRef.current) scrollAnimRef.current.cancelled = true;
@@ -848,6 +893,45 @@ export function LandingPage() {
       catScrollLockRef.current = false;
     });
   }, []);
+
+  /** Closed: bring the strip above the menu into view under the fixed nav (no move when it already is). */
+  const revealClosedStrip = useCallback(() => {
+    const el = document.getElementById(CLOSED_STRIP_ID);
+    if (!el) return Promise.resolve();
+    const r = el.getBoundingClientRect();
+    const navBottom = navRef.current?.getBoundingClientRect().bottom ?? 0;
+    if (r.top >= navBottom && r.bottom <= window.innerHeight) return Promise.resolve();
+    if (scrollAnimRef.current) scrollAnimRef.current.cancelled = true;
+    const signal = { cancelled: false };
+    scrollAnimRef.current = signal;
+    catScrollLockRef.current = true;
+    return scrollLandingTargetIntoView(CLOSED_STRIP_ID, signal).then(() => {
+      if (scrollAnimRef.current === signal) catScrollLockRef.current = false;
+    });
+  }, []);
+
+  // Outside the hours no Add goes in: the item bounces off the basket; the first
+  // tap then slides up to the closed strip, later ones show the closed alert.
+  // The guard reads the clock at tap time (exact minute, even before a re-render).
+  const checkOrderWindow = orderWindow.check;
+  const isOpenNow = useCallback(() => !webOn || checkOrderWindow().open, [webOn, checkOrderWindow]);
+  const closedGate = useClosedAddGate({
+    closed: webOn && !orderWindow.open,
+    isOpenNow,
+    from: orderWindow.from,
+    to: orderWindow.to,
+    opensIn: orderWindow.opensIn,
+    phone: closedPhone,
+    waUrl: closedWaUrl,
+    held: Boolean(sizeFor) || cartOpen,
+    reveal: revealClosedStrip,
+  });
+  const addGuard = closedGate.guard;
+  const dismissClosed = closedGate.dismiss;
+  // The cart has its own closed line: drop the closed alert (and a waiting slide).
+  useEffect(() => {
+    if (cartOpen) dismissClosed();
+  }, [cartOpen, dismissClosed]);
 
   /** In-page jump (category chip / tile / footer link): keeps the hash, eased scroll. */
   const jumpTo = useCallback(
@@ -863,6 +947,11 @@ export function LandingPage() {
     [runLockedScroll],
   );
   const jumpToMenu = useCallback(() => jumpTo("menu"), [jumpTo]);
+  /** Empty basket → "See the menu". */
+  const browseMenu = useCallback(() => {
+    setCartOpen(false);
+    jumpTo("menu");
+  }, [jumpTo]);
 
   useEffect(() => {
     setRoleHint(getAuthRoleHint());
@@ -1207,6 +1296,13 @@ export function LandingPage() {
   ).trim();
   const copyrightName = settings.copyrightName || DEFAULT_SETTINGS.copyrightName;
   const waUrl = buildWhatsAppUrl(settings.whatsappNumber, locale);
+  // Where orders are picked up / delivered from: the menu's branch (else the first one).
+  const orderBranch = webOn
+    ? (branchesData.find((b) => b.id === menuBranchId) ?? branchesData[0] ?? null)
+    : null;
+  const orderBranchMaps = orderBranch ? branchMapsUrl(orderBranch) : null;
+  // Always there while ordering is on (closed too: the basket fills for later).
+  const showBasket = webOn;
 
   const isDefaultHours =
     settings.businessDayStart === DEFAULT_SETTINGS.businessDayStart &&
@@ -1253,7 +1349,7 @@ export function LandingPage() {
   const year = new Date().getFullYear();
 
   return (
-    <div className="landing" ref={rootRef} data-boot={boot}>
+    <div className={webOn ? "landing wo-has-basket" : "landing"} ref={rootRef} data-boot={boot}>
       {boot !== "off" ? (
         <LogoLoader
           className={`landing-boot-loader${boot === "exit" ? " is-exiting" : ""}`}
@@ -1315,6 +1411,12 @@ export function LandingPage() {
           </nav>
 
           <div className="landing-nav-actions">
+            {hasMyOrders ? (
+              <Link href="/orders" className="wo-nav-orders" aria-label={t("woMyOrders")}>
+                <ReceiptIcon />
+                <span className="wo-nav-orders-text">{t("woMyOrders")}</span>
+              </Link>
+            ) : null}
             <LanguageToggle />
             {!hideStaffLinks && (
               authPending ? (
@@ -1339,6 +1441,7 @@ export function LandingPage() {
         viewMenuLabel={t("viewMenu")}
         orderLabel={t("orderWhatsApp")}
         waUrl={waUrl}
+        orderOnSite={webOn}
         heroSlides={settings.heroSlides}
         settingsReady={menuSettled}
         introStartAt={introStartAt}
@@ -1380,6 +1483,52 @@ export function LandingPage() {
               />
             </label>
           </div>
+
+          {webOn && orderBranch ? (
+            <p className="wo-menu-place" data-testid="wo-menu-place">
+              <PinIcon size={15} />
+              <span className="wo-menu-place-text">
+                <bdi className="wo-menu-place-name">
+                  {t("woMenuPlace").replace("{branch}", orderBranch.name)}
+                </bdi>
+                {orderBranch.address ? (
+                  <>
+                    <span aria-hidden> · </span>
+                    <bdi>{orderBranch.address}</bdi>
+                  </>
+                ) : null}
+                {orderBranchMaps ? (
+                  <>
+                    <span aria-hidden> · </span>
+                    <a
+                      href={orderBranchMaps}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="wo-menu-place-link"
+                      data-testid="wo-menu-place-maps"
+                    >
+                      {t("woDirections")}
+                    </a>
+                  </>
+                ) : null}
+              </span>
+            </p>
+          ) : null}
+
+          {webOn && !orderWindow.open ? (
+            <ClosedBanner
+              from={orderWindow.from}
+              to={orderWindow.to}
+              opensIn={orderWindow.opensIn}
+              phone={closedPhone}
+              waUrl={closedWaUrl}
+              testId="wo-closed-menu"
+            />
+          ) : null}
+          {/* The last half hour: a calm "Orders close at 3 AM · 15 min left" (Adds work as usual). */}
+          {webOn && orderWindow.open && orderWindow.closesIn != null ? (
+            <ClosingSoonBanner to={orderWindow.to} minutes={orderWindow.closesIn} />
+          ) : null}
 
           {menuPending ? <MenuSkeleton label={t("landingMenuLoading")} /> : null}
 
@@ -1507,6 +1656,18 @@ export function LandingPage() {
                             orderLabel={t("landingDealOrder")}
                             fromLabel={t("from")}
                             revealDelayMs={Math.min(idx % 3, 2) * 70}
+                            addSlot={
+                              webOn ? (
+                                <AddControl
+                                  product={product}
+                                  qty={cartQty(cartItems, product.id)}
+                                  canAdd={canAdd}
+                                  guard={addGuard}
+                                  onChange={(q) => setCartQty(product.id, undefined, q)}
+                                  wide
+                                />
+                              ) : undefined
+                            }
                           />
                         ))}
                       </div>
@@ -1521,6 +1682,7 @@ export function LandingPage() {
                         return (
                           <article
                             key={product.id}
+                            data-wo-pid={product.id}
                             className="landing-item landing-reveal"
                             style={
                               {
@@ -1538,6 +1700,9 @@ export function LandingPage() {
                                 deferOffscreen
                                 shimmer
                               />
+                              {webOn && product.type === "sized" ? (
+                                <InCartBadge n={cartProductQty(cartItems, product.id)} />
+                              ) : null}
                             </div>
                             <div className="landing-item-body">
                               <h4 className="landing-item-name">{product.name}</h4>
@@ -1562,8 +1727,24 @@ export function LandingPage() {
                                   ))}
                                 </ul>
                               ) : null}
-                              <div className="landing-item-foot">
+                              <div className={webOn ? "landing-item-foot wo-foot" : "landing-item-foot"}>
                                 <PriceBlock product={product} fromLabel={t("from")} />
+                                {!webOn ? null : product.type === "sized" ? (
+                                  <SizedAddButton
+                                    product={product}
+                                    canAdd={canAdd}
+                                    guard={addGuard}
+                                    onChoose={setSizeFor}
+                                  />
+                                ) : (
+                                  <AddControl
+                                    product={product}
+                                    qty={cartQty(cartItems, product.id)}
+                                    canAdd={canAdd}
+                                    guard={addGuard}
+                                    onChange={(q) => setCartQty(product.id, undefined, q)}
+                                  />
+                                )}
                               </div>
                             </div>
                           </article>
@@ -1579,7 +1760,38 @@ export function LandingPage() {
         </div>
       </section>
 
-      {waUrl ? (
+      {webOn ? (
+        <section className="landing-order-band" aria-labelledby="landing-order-title">
+          <CheeseDrip />
+          <div className="landing-container landing-order-inner landing-reveal">
+            <div className="landing-order-copy">
+              <h2 id="landing-order-title" className="landing-order-title">
+                {t("landingOrderTitle")}
+              </h2>
+              <p className="landing-order-hint">
+                {orderWindow.open
+                  ? t("woOrderBandHint")
+                  : t("woClosedBanner").replace("{hours}", orderWindow.hours)}
+              </p>
+            </div>
+            <div className="wo-band-actions">
+              <button
+                type="button"
+                className="landing-order-btn"
+                onClick={cartCount > 0 ? openCart : jumpToMenu}
+              >
+                {cartCount > 0 ? t("woViewCart") : t("orderWhatsApp")}
+              </button>
+              {waUrl ? (
+                <a href={waUrl} target="_blank" rel="noopener noreferrer" className="wo-band-wa">
+                  <WhatsAppIcon size={16} />
+                  {t("woOrWhatsApp")}
+                </a>
+              ) : null}
+            </div>
+          </div>
+        </section>
+      ) : waUrl ? (
         <section className="landing-order-band" aria-labelledby="landing-order-title">
           <CheeseDrip />
           <div className="landing-container landing-order-inner landing-reveal">
@@ -1700,6 +1912,12 @@ export function LandingPage() {
                 <span>{t("orderWhatsApp")}</span>
               </a>
             ) : null}
+            {hasMyOrders ? (
+              <Link href="/orders" className="landing-footer-link wo-footer-orders">
+                <ReceiptIcon />
+                {t("woMyOrders")}
+              </Link>
+            ) : null}
             <div className="landing-footer-social">
               <p className="landing-footer-social-label">{t("landingFollowUs")}</p>
               <ul className="landing-social-list">
@@ -1761,6 +1979,45 @@ export function LandingPage() {
           </div>
         </div>
       </footer>
+
+      {/* This phone's web orders: a toast when one changes (does nothing without active orders). */}
+      <OrderWatcher />
+      {showBasket ? (
+        <>
+          {/* Room under the footer so the floating basket never covers its last line. */}
+          <div className="wo-basket-spacer" aria-hidden />
+          <FloatingBasket
+            count={cartCount}
+            total={pricedCart?.total ?? 0}
+            onOpen={openBasket}
+            onIntent={preloadCheckout}
+            raised={Boolean(sizeFor)}
+            onRejected={closedGate.rejected}
+          />
+        </>
+      ) : null}
+      {webOn && sizeFor ? (
+        <SizeSheet
+          product={sizeFor}
+          qtyOf={(variationId) => cartQty(cartItems, sizeFor.id, variationId)}
+          canAdd={canAdd}
+          guard={addGuard}
+          onChange={(variationId, q) => setCartQty(sizeFor.id, variationId, q)}
+          onClose={closeSizes}
+        />
+      ) : null}
+      {webOn && cartOpen ? (
+        <CheckoutSheet
+          branches={branchesData}
+          open={orderWindow.open}
+          placeable={orderWindow.placeable}
+          closesIn={orderWindow.closesIn}
+          checkWindow={checkOrderWindow}
+          onClose={closeCart}
+          onBrowseMenu={browseMenu}
+        />
+      ) : null}
+      {webOn ? closedGate.ui : null}
     </div>
   );
 }

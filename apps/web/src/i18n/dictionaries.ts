@@ -1,3 +1,7 @@
+import { webOrderAdminDict } from "./weborder-admin";
+import { webOrderCustomerDict } from "./weborder-customer";
+import { webOrderPosDict } from "./weborder-pos";
+
 export type Locale = "en" | "ur";
 
 export const dictionaries = {
@@ -494,6 +498,7 @@ export const dictionaries = {
     orderType: "Order type",
     dineIn: "Dine-in",
     takeaway: "Takeaway",
+    pickup: "Pickup",
     delivery: "Delivery",
     subtotal: "Subtotal",
     tax: "Tax",
@@ -1388,6 +1393,9 @@ export const dictionaries = {
     // Shared admin UI (theme pass)
     imageNone: "No image",
     savingImagesHint: "Uploading images & saving settings…",
+    ...webOrderCustomerDict.en,
+    ...webOrderPosDict.en,
+    ...webOrderAdminDict.en,
   },
   ur: {
     brand: "بروو بائٹس",
@@ -1881,6 +1889,7 @@ export const dictionaries = {
     orderType: "آرڈر کی قسم",
     dineIn: "ڈائن اِن",
     takeaway: "ٹیک اوے",
+    pickup: "پک اپ",
     delivery: "ڈیلیوری",
     subtotal: "سب ٹوٹل",
     tax: "ٹیکس",
@@ -2775,6 +2784,9 @@ export const dictionaries = {
     // Shared admin UI (theme pass)
     imageNone: "کوئی تصویر نہیں",
     savingImagesHint: "تصاویر اپ لوڈ اور سیٹنگز محفوظ ہو رہی ہیں…",
+    ...webOrderCustomerDict.ur,
+    ...webOrderPosDict.ur,
+    ...webOrderAdminDict.ur,
   },
 } as const;
 

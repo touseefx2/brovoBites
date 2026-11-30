@@ -215,6 +215,7 @@ class EscPosBuffer {
 
 function orderTypeLabel(labels: PrintReceiptLabels, type?: string): string {
   if (type === "takeaway") return labels.takeaway;
+  if (type === "pickup") return labels.pickup;
   if (type === "delivery") return labels.delivery;
   return labels.dineIn;
 }

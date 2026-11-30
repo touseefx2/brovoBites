@@ -428,6 +428,7 @@ export default function OrdersPage() {
     { id: "all", label: t("all") },
     { id: "dine-in", label: t("dineIn") },
     { id: "takeaway", label: t("takeaway") },
+    { id: "pickup", label: t("pickup") },
     { id: "delivery", label: t("delivery") },
   ];
 

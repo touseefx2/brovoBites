@@ -1638,3 +1638,233 @@ describe("orders — owner undoes a refund", () => {
     await assertSucceeds(setDoc(doc(staffAuth(), "orders/new-plain"), fresh));
   });
 });
+
+describe("webOrders — written by the server, handled by the branch counter", () => {
+  const ID = "wo-abcdEFGH-1234";
+
+  /** As the server (Admin SDK) writes it on POST /api/public/web-order. */
+  const placed = (over: Record<string, unknown> = {}) => ({
+    v: 1,
+    source: "web",
+    branchId: "main",
+    branchName: "G-13",
+    status: "new",
+    orderType: "pickup",
+    customerName: "Ali",
+    customerPhone: "03001234567",
+    lines: [{ key: "p1", productId: "p1", productName: "Zinger", unitPrice: 500, qty: 1 }],
+    subtotal: 500,
+    taxPercent: 0,
+    taxAmount: 0,
+    total: 500,
+    createdAtServer: Timestamp.now(),
+    secretHash: "0".repeat(64),
+    ...over,
+  });
+
+  const confirm = (over: Record<string, unknown> = {}) => ({
+    status: "confirmed",
+    orderId: `web_${ID}`,
+    handledBy: "staff1",
+    handledByName: "Staff",
+    handledDeviceId: "dev-1",
+    handledAt: serverTimestamp(),
+    readyInMin: 20,
+    confirmedDeliveryCharges: 0,
+    deliveryPay: "bill",
+    confirmedTotal: 500,
+    ...over,
+  });
+
+  const cancel = (over: Record<string, unknown> = {}) => ({
+    status: "cancelled",
+    handledBy: "staff1",
+    handledByName: "Staff",
+    handledAt: serverTimestamp(),
+    cancelReason: "busy",
+    ...over,
+  });
+
+  const fulfil = (over: Record<string, unknown> = {}) => ({
+    fulfilment: "ready",
+    fulfilledAt: serverTimestamp(),
+    fulfilledBy: "staff1",
+    fulfilledByName: "Staff",
+    ...over,
+  });
+
+  async function seed(id: string, data: Record<string, unknown>) {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), `webOrders/${id}`), data);
+    });
+  }
+
+  beforeEach(async () => {
+    await seed(ID, placed());
+    await seed("wo-other-branch-0001", placed({ branchId: "other" }));
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "users/staffOther"), {
+        role: "counter",
+        isActive: true,
+        branchIds: ["other"],
+      });
+    });
+  });
+
+  it("anonymous visitors can't read or create", async () => {
+    const anon = env.unauthenticatedContext().firestore();
+    await assertFails(getDoc(doc(anon, `webOrders/${ID}`)));
+    await assertFails(setDoc(doc(anon, "webOrders/wo-anon-000000001"), placed()));
+  });
+
+  it("the branch's counter reads (one doc and the alert query); another branch's counter can't", async () => {
+    await assertSucceeds(getDoc(doc(staffAuth(), `webOrders/${ID}`)));
+    await assertSucceeds(
+      getDocs(query(collection(staffAuth(), "webOrders"), where("branchId", "==", "main"), where("status", "==", "new"))),
+    );
+    await assertSucceeds(getDoc(doc(ownerAuth(), "webOrders/wo-other-branch-0001")));
+    const other = env.authenticatedContext("staffOther").firestore();
+    await assertFails(getDoc(doc(other, `webOrders/${ID}`)));
+    await assertFails(getDocs(query(collection(other, "webOrders"), where("branchId", "==", "main"))));
+    await assertFails(getDoc(doc(staffAuth(), "webOrders/wo-other-branch-0001")));
+  });
+
+  it("staff (and the owner) can't create one", async () => {
+    await assertFails(setDoc(doc(staffAuth(), "webOrders/wo-staff-00000001"), placed()));
+    await assertFails(setDoc(doc(ownerAuth(), "webOrders/wo-owner-00000001"), placed()));
+  });
+
+  it("confirm: new → confirmed with the sale id, in my name, at server time", async () => {
+    await assertSucceeds(updateDoc(doc(staffAuth(), `webOrders/${ID}`), confirm()));
+  });
+
+  it("confirm without the optional fields works too", async () => {
+    await assertSucceeds(
+      updateDoc(doc(staffAuth(), `webOrders/${ID}`), {
+        status: "confirmed",
+        orderId: `web_${ID}`,
+        handledBy: "staff1",
+        handledAt: serverTimestamp(),
+        readyInMin: 15,
+      }),
+    );
+  });
+
+  it("confirm refuses an extra key, a wrong sale id, someone else's name, a bad time or ready-in", async () => {
+    const ref = doc(staffAuth(), `webOrders/${ID}`);
+    await assertFails(updateDoc(ref, confirm({ total: 1 })));
+    await assertFails(updateDoc(ref, confirm({ customerName: "Changed" })));
+    await assertFails(updateDoc(ref, confirm({ orderId: "web_someone-else-1234" })));
+    await assertFails(updateDoc(ref, confirm({ orderId: ID })));
+    await assertFails(updateDoc(ref, confirm({ handledBy: "staff2" })));
+    await assertFails(updateDoc(ref, confirm({ handledAt: Timestamp.now() })));
+    await assertFails(updateDoc(ref, confirm({ readyInMin: 4 })));
+    await assertFails(updateDoc(ref, confirm({ readyInMin: 721 })));
+    await assertFails(updateDoc(ref, confirm({ readyInMin: 20.5 })));
+    await assertFails(updateDoc(ref, confirm({ deliveryPay: "card" })));
+  });
+
+  it("confirm takes a ready-in of 5 min up to 12 hours (720 min)", async () => {
+    await assertSucceeds(updateDoc(doc(staffAuth(), `webOrders/${ID}`), confirm({ readyInMin: 720 })));
+  });
+
+  it("confirm takes the shortest ready-in, 5 min", async () => {
+    await assertSucceeds(updateDoc(doc(staffAuth(), `webOrders/${ID}`), confirm({ readyInMin: 5 })));
+  });
+
+  it("a cancelled (or already confirmed) order can't be confirmed", async () => {
+    await seed("wo-cancelled-0001", placed({ status: "cancelled", cancelReason: "busy" }));
+    await assertFails(
+      updateDoc(doc(staffAuth(), "webOrders/wo-cancelled-0001"), confirm({ orderId: "web_wo-cancelled-0001" })),
+    );
+    await assertSucceeds(updateDoc(doc(staffAuth(), `webOrders/${ID}`), confirm()));
+    await assertFails(updateDoc(doc(staffAuth(), `webOrders/${ID}`), confirm({ readyInMin: 30 })));
+  });
+
+  it("another branch's counter can't confirm", async () => {
+    const other = env.authenticatedContext("staffOther").firestore();
+    await assertFails(updateDoc(doc(other, `webOrders/${ID}`), confirm({ handledBy: "staffOther" })));
+  });
+
+  it("cancel: new → cancelled with a known reason", async () => {
+    await assertSucceeds(updateDoc(doc(staffAuth(), `webOrders/${ID}`), cancel({ handledDeviceId: "dev-1" })));
+  });
+
+  it("cancel refuses a bad reason, someone else's name or an extra key", async () => {
+    const ref = doc(staffAuth(), `webOrders/${ID}`);
+    await assertFails(updateDoc(ref, cancel({ cancelReason: "bored" })));
+    await assertFails(updateDoc(ref, cancel({ cancelReason: deleteField() })));
+    await assertFails(updateDoc(ref, cancel({ handledBy: "staff2" })));
+    await assertFails(updateDoc(ref, cancel({ orderId: `web_${ID}` })));
+  });
+
+  it("cancel can't claim the customer cancelled it (only the server sets that)", async () => {
+    await assertFails(updateDoc(doc(staffAuth(), `webOrders/${ID}`), cancel({ cancelReason: "customer" })));
+    await assertFails(updateDoc(doc(ownerAuth(), `webOrders/${ID}`), cancel({ cancelReason: "customer", handledBy: "owner1" })));
+    await assertFails(
+      updateDoc(doc(staffAuth(), `webOrders/${ID}`), cancel({ cancelReason: "customer", handledBy: "customer" })),
+    );
+  });
+
+  it("a customer-cancelled order can't be confirmed, cancelled again or fulfilled", async () => {
+    await seed(
+      "wo-cust-cancel-0001",
+      placed({ status: "cancelled", cancelReason: "customer", handledBy: "customer", handledByName: "Customer" }),
+    );
+    const ref = doc(staffAuth(), "webOrders/wo-cust-cancel-0001");
+    await assertFails(updateDoc(ref, confirm({ orderId: "web_wo-cust-cancel-0001" })));
+    await assertFails(updateDoc(ref, cancel()));
+    await assertFails(updateDoc(ref, fulfil()));
+  });
+
+  it("fulfil: a confirmed order is marked ready, then out, then done", async () => {
+    await seed("wo-confirmed-0001", placed({ status: "confirmed", orderId: "web_wo-confirmed-0001", readyInMin: 20 }));
+    const ref = doc(staffAuth(), "webOrders/wo-confirmed-0001");
+    await assertSucceeds(updateDoc(ref, fulfil()));
+    await assertSucceeds(updateDoc(ref, fulfil({ fulfilment: "out" })));
+    await assertSucceeds(updateDoc(ref, fulfil({ fulfilment: "done" })));
+    await assertFails(updateDoc(ref, fulfil({ fulfilment: "completed" })));
+    await assertFails(updateDoc(ref, fulfil({ fulfilment: "done", fulfilledAt: Timestamp.now() })));
+    await assertFails(updateDoc(ref, fulfil({ fulfilment: "done", status: "cancelled" })));
+    await assertFails(updateDoc(ref, fulfil({ fulfilment: "eaten" })));
+    await assertFails(updateDoc(ref, fulfil({ fulfilledBy: "staff2" })));
+    await assertFails(updateDoc(ref, fulfil({ status: "new" })));
+  });
+
+  it("fulfil refuses a new (not yet confirmed) order", async () => {
+    await assertFails(updateDoc(doc(staffAuth(), `webOrders/${ID}`), fulfil()));
+    await assertFails(updateDoc(doc(staffAuth(), `webOrders/${ID}`), fulfil({ fulfilment: "done" })));
+  });
+
+  it("a confirmed order goes straight to done (picked up without a Ready tap)", async () => {
+    await seed("wo-confirmed-0002", placed({ status: "confirmed", orderId: "web_wo-confirmed-0002", readyInMin: 15 }));
+    await assertSucceeds(updateDoc(doc(staffAuth(), "webOrders/wo-confirmed-0002"), fulfil({ fulfilment: "done" })));
+  });
+
+  it("another branch's counter can't mark it done", async () => {
+    await seed("wo-confirmed-0003", placed({ status: "confirmed", orderId: "web_wo-confirmed-0003", readyInMin: 15 }));
+    const other = env.authenticatedContext("staffOther").firestore();
+    await assertFails(
+      updateDoc(doc(other, "webOrders/wo-confirmed-0003"), fulfil({ fulfilment: "done", fulfilledBy: "staffOther" })),
+    );
+  });
+
+  it("push subscriptions and the VAPID keys are server-only (even for the owner)", async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), `webOrderPush/${ID}`), { branchId: "main", subs: [] });
+      await setDoc(doc(ctx.firestore(), "serverState/webPushVapid"), { publicKey: "p", privateKey: "k" });
+    });
+    const anon = env.unauthenticatedContext().firestore();
+    for (const db of [anon, staffAuth(), ownerAuth()]) {
+      await assertFails(getDoc(doc(db, `webOrderPush/${ID}`)));
+      await assertFails(setDoc(doc(db, `webOrderPush/${ID}`), { subs: [] }));
+      await assertFails(getDoc(doc(db, "serverState/webPushVapid")));
+      await assertFails(setDoc(doc(db, "serverState/webPushVapid"), { publicKey: "x" }));
+    }
+  });
+
+  it("delete: owner only", async () => {
+    await assertFails(deleteDoc(doc(staffAuth(), `webOrders/${ID}`)));
+    await assertSucceeds(deleteDoc(doc(ownerAuth(), `webOrders/${ID}`)));
+  });
+});

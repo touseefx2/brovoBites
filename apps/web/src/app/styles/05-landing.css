@@ -603,7 +603,7 @@ html[dir="rtl"] .landing-cats[data-overflow="start"] {
   pointer-events: none;
   /* negative delay: the first drop is already swelling at first paint and falls ~0.6s in,
      so the ~2s intro always shows the cheese dripping */
-  animation: landing-hero-drip 2.4s linear -0.5s infinite;
+  animation: landing-hero-drip 2.05s linear -0.45s infinite;
 }
 
 .landing-hero-drop-shine {
@@ -626,8 +626,8 @@ html[dir="rtl"] .landing-cats[data-overflow="start"] {
   width: 2.5em;
   height: 3.55em;
   margin-left: -1.25em;
-  animation-duration: 3.1s;
-  animation-delay: -0.25s;
+  animation-duration: 2.65s;
+  animation-delay: -0.2s;
 }
 
 @keyframes landing-hero-drip {

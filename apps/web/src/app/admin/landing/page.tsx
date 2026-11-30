@@ -5,13 +5,17 @@ import {
   DEFAULT_SETTINGS,
   coerceBusinessTime,
   isValidBusinessTime,
+  isValidLatLng,
   normalizeBusinessDayHours,
   toOrderItems,
+  type Branch,
   type ReceiptPaper,
   type ReviewMessageLang,
 } from "@bravobites/domain";
 import { useLocale } from "@/i18n/locale-context";
-import { fetchSettings, saveSettings } from "@/lib/firestore";
+import { fetchBranches, fetchSettings, saveSettings } from "@/lib/firestore";
+import { SHOP_FIREBASE_PROJECTS } from "@/lib/firebase/allowed-projects";
+import { fill } from "@/lib/owner-report-text";
 import { uploadLogoImage, uploadHeroSlide, deleteUploadedImage, MAX_HERO_SLIDES } from "@/lib/storage";
 import { ImageUploadField } from "@/components/ImageUpload";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -26,6 +30,18 @@ function clampPrintWidth(mm: number): number {
   if (!Number.isFinite(mm) || mm <= 0) return DEFAULT_SETTINGS.receiptPrintWidthMm;
   return Math.min(104, Math.max(40, Math.round(mm)));
 }
+
+/** Same rule as the parser: any finite km >= 0; 0.1 km steps are plenty. */
+function cleanFreeKm(km: number): number {
+  if (!Number.isFinite(km) || km < 0) return DEFAULT_SETTINGS.freeDeliveryKm;
+  return Math.round(km * 10) / 10;
+}
+
+/** The customer site this staff site feeds (LIVE project → brovobites.com). */
+const CUSTOMER_SITE =
+  process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID === SHOP_FIREBASE_PROJECTS[1]
+    ? "brovobites.com"
+    : "dev.brovobites.com";
 
 type SlideEntry = { type: "remote"; url: string } | { type: "pending"; file: File; preview: string };
 
@@ -77,6 +93,15 @@ export default function LandingPageSettings() {
   const [businessDayEnd, setBusinessDayEnd] = useState(
     DEFAULT_SETTINGS.businessDayEnd,
   );
+  const [onlineOrderingEnabled, setOnlineOrderingEnabled] = useState(
+    DEFAULT_SETTINGS.onlineOrderingEnabled,
+  );
+  const [onlineToggleSaving, setOnlineToggleSaving] = useState(false);
+  const [onlineOrderFrom, setOnlineOrderFrom] = useState(DEFAULT_SETTINGS.onlineOrderFrom);
+  const [onlineOrderTo, setOnlineOrderTo] = useState(DEFAULT_SETTINGS.onlineOrderTo);
+  const [freeDeliveryKm, setFreeDeliveryKm] = useState(DEFAULT_SETTINGS.freeDeliveryKm);
+  // The web-order API measures delivery from the first active branch (same pick as the public menu).
+  const [pinBranch, setPinBranch] = useState<Branch | null | undefined>(undefined);
   const [logoUrl, setLogoUrl] = useState("");
   const [logoPending, setLogoPending] = useState<File | null>(null);
 
@@ -110,12 +135,23 @@ export default function LandingPageSettings() {
         setReceiptPrintWidthMm(s.receiptPrintWidthMm);
         setBusinessDayStart(s.businessDayStart || DEFAULT_SETTINGS.businessDayStart);
         setBusinessDayEnd(s.businessDayEnd || DEFAULT_SETTINGS.businessDayEnd);
+        setOnlineOrderingEnabled(s.onlineOrderingEnabled);
+        setOnlineOrderFrom(s.onlineOrderFrom);
+        setOnlineOrderTo(s.onlineOrderTo);
+        setFreeDeliveryKm(s.freeDeliveryKm);
         setLogoUrl(s.logoUrl);
         setSlides((s.heroSlides ?? []).map((url) => ({ type: "remote" as const, url })));
       })
       .catch(() => showToast("error", t("loadFailed")))
       .finally(() => setLoading(false));
   }, [t]);
+
+  useEffect(() => {
+    // Info only: a failed read just hides the pin line.
+    fetchBranches()
+      .then((list) => setPinBranch(list.find((b) => b.isActive !== false) ?? null))
+      .catch(() => setPinBranch(undefined));
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -133,6 +169,25 @@ export default function LandingPageSettings() {
     }
   }
 
+  /**
+   * The on/off switch saves on its own, so turning orders off never waits on
+   * (or gets lost in) the big Save with its image uploads.
+   */
+  async function handleOnlineToggle(next: boolean) {
+    setOnlineOrderingEnabled(next);
+    setOnlineToggleSaving(true);
+    setToast(null);
+    try {
+      await saveSettings({ onlineOrderingEnabled: next });
+      showToast("success", t(next ? "woAdminEnabledOn" : "woAdminEnabledOff"));
+    } catch (err) {
+      setOnlineOrderingEnabled(!next);
+      showToast("error", err instanceof Error ? err.message : t("errGeneric"));
+    } finally {
+      setOnlineToggleSaving(false);
+    }
+  }
+
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
     setSaving(true);
@@ -146,6 +201,14 @@ export default function LandingPageSettings() {
         setSaving(false);
         return;
       }
+      const orderFrom = coerceBusinessTime(onlineOrderFrom);
+      const orderTo = coerceBusinessTime(onlineOrderTo);
+      if (!orderFrom || !orderTo || !isValidBusinessTime(orderFrom) || !isValidBusinessTime(orderTo)) {
+        showToast("error", t("woAdminHoursInvalid"));
+        setSaving(false);
+        return;
+      }
+      const freeKm = cleanFreeKm(freeDeliveryKm);
 
       let finalLogoUrl = logoUrl;
       if (logoPending) {
@@ -184,6 +247,10 @@ export default function LandingPageSettings() {
         receiptPrintWidthMm: clampPrintWidth(receiptPrintWidthMm),
         businessDayStart: start,
         businessDayEnd: end,
+        // onlineOrderingEnabled is left out on purpose: the switch saves itself.
+        onlineOrderFrom: orderFrom,
+        onlineOrderTo: orderTo,
+        freeDeliveryKm: freeKm,
         logoUrl: finalLogoUrl,
         heroSlides: finalSlides,
       });
@@ -191,6 +258,9 @@ export default function LandingPageSettings() {
       forgetReviewSetup();
       setBusinessDayStart(start);
       setBusinessDayEnd(end);
+      setOnlineOrderFrom(orderFrom);
+      setOnlineOrderTo(orderTo);
+      setFreeDeliveryKm(freeKm);
       setLogoUrl(finalLogoUrl);
       setSlides(newEntries);
       showToast("success", t("settingsSaved"));
@@ -561,6 +631,94 @@ export default function LandingPageSettings() {
               onChange={(e) => setWhatsappNumber(e.target.value)}
               disabled={saving}
             />
+          </div>
+        </SectionCard>
+
+        {/* ── Online ordering (website) ── */}
+        <SectionCard title={t("woAdminSection")} description={t("woAdminSectionHint")}>
+          <div className="space-y-4">
+            <label className="flex cursor-pointer items-start gap-3">
+              <input
+                type="checkbox"
+                className="mt-0.5 h-5 w-5 shrink-0 accent-[var(--gold-deep)]"
+                checked={onlineOrderingEnabled}
+                onChange={(e) => void handleOnlineToggle(e.target.checked)}
+                disabled={saving || onlineToggleSaving}
+              />
+              <span>
+                <span className="block text-sm font-semibold text-[var(--ink)]">
+                  {t("woAdminEnabledLabel")}
+                  {onlineToggleSaving ? (
+                    <span className="ms-2 text-xs font-normal text-[var(--muted)]">{t("saving")}</span>
+                  ) : null}
+                </span>
+                <span className="block text-xs text-[var(--muted)]">
+                  {fill(t("woAdminEnabledHint"), { site: CUSTOMER_SITE })}
+                </span>
+              </span>
+            </label>
+
+            <div>
+              <p className="block text-xs font-semibold text-[var(--muted)] uppercase tracking-wide mb-1.5">{t("woAdminHoursLabel")}</p>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="block text-xs font-semibold text-[var(--muted)] uppercase tracking-wide mb-1.5">{t("woAdminFromLabel")}</label>
+                  <input
+                    type="time"
+                    className="input w-full min-h-11 text-base sm:max-w-xs"
+                    value={onlineOrderFrom}
+                    onChange={(e) => setOnlineOrderFrom(coerceBusinessTime(e.target.value) ?? e.target.value)}
+                    disabled={saving}
+                    dir="ltr"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[var(--muted)] uppercase tracking-wide mb-1.5">{t("woAdminToLabel")}</label>
+                  <input
+                    type="time"
+                    className="input w-full min-h-11 text-base sm:max-w-xs"
+                    value={onlineOrderTo}
+                    onChange={(e) => setOnlineOrderTo(coerceBusinessTime(e.target.value) ?? e.target.value)}
+                    disabled={saving}
+                    dir="ltr"
+                    required
+                  />
+                </div>
+              </div>
+              <p className="mt-1 text-xs text-[var(--muted)]">{t("woAdminHoursHint")}</p>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-[var(--muted)] uppercase tracking-wide mb-1.5">{t("woAdminFreeKmLabel")}</label>
+              <input
+                type="number"
+                min="0"
+                step="0.5"
+                className="input w-full sm:max-w-xs"
+                value={Number.isFinite(freeDeliveryKm) ? freeDeliveryKm : ""}
+                onChange={(e) => setFreeDeliveryKm(e.target.value === "" ? 0 : Number(e.target.value))}
+                onBlur={() => setFreeDeliveryKm(cleanFreeKm(freeDeliveryKm))}
+                disabled={saving}
+                dir="ltr"
+              />
+              <p className="mt-1 text-xs text-[var(--muted)]">{t("woAdminFreeKmHint")}</p>
+              {pinBranch !== undefined ? (
+                <p className="mt-1.5 text-xs text-[var(--ink)]">
+                  <span className="font-semibold">{t("woAdminPinLabel")}:</span>{" "}
+                  {pinBranch && isValidLatLng(pinBranch.latitude, pinBranch.longitude) ? (
+                    <>
+                      {pinBranch.name}{" "}
+                      <span dir="ltr">
+                        ({pinBranch.latitude!.toFixed(5)}, {pinBranch.longitude!.toFixed(5)})
+                      </span>
+                    </>
+                  ) : (
+                    <span className="text-[var(--danger)]">{t("woAdminPinMissing")}</span>
+                  )}
+                </p>
+              ) : null}
+            </div>
           </div>
         </SectionCard>
 

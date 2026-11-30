@@ -151,7 +151,7 @@ function BillCard({
   const { t } = useLocale();
   const hl = tone === "after" ? "bg-emerald-50" : "bg-red-50";
   const textItems = !bill && itemsText ? itemsText.split(/,\s+/) : [];
-  const typeKey = bill?.orderType === "dine-in" ? "dineIn" : bill?.orderType === "takeaway" ? "takeaway" : bill?.orderType === "delivery" ? "delivery" : null;
+  const typeKey = bill?.orderType === "dine-in" ? "dineIn" : bill?.orderType === "takeaway" ? "takeaway" : bill?.orderType === "pickup" ? "pickup" : bill?.orderType === "delivery" ? "delivery" : null;
   return (
     <div className="min-w-0 rounded-xl border border-[#e7d0b8] bg-white p-3">
       <p className="text-[11px] font-bold uppercase tracking-wide text-stone-500">{title}</p>

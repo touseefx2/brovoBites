@@ -38,6 +38,7 @@ export async function enqueueCheckout(
   });
 
   const customerName = (input.customerName || "").trim();
+  const altCustomerName = (input.altCustomerName || "").trim();
   const customerPhone = (input.customerPhone || "").trim();
   const deliveryAddress =
     input.orderType === "delivery"
@@ -49,7 +50,7 @@ export async function enqueueCheckout(
   // Payment pending: customer name / phone optional (the shop's choice).
   const unpaid = input.paymentStatus === "pending";
 
-  const clientId = newClientId();
+  const clientId = input.clientId || newClientId();
   const { at, stamp } = takeClockStamp();
   const now = at.getTime();
   const createdAt = at.toISOString();
@@ -62,6 +63,7 @@ export async function enqueueCheckout(
     ...(branchLabel ? { branchName: branchLabel } : {}),
     orderType: input.orderType,
     ...(customerName ? { customerName } : {}),
+    ...(altCustomerName && customerName ? { altCustomerName } : {}),
     ...(customerPhone ? { customerPhone } : {}),
     ...(deliveryAddress ? { deliveryAddress } : {}),
     ...(tableNumber ? { tableNumber } : {}),
@@ -92,7 +94,7 @@ export async function enqueueCheckout(
     stockStatus: "pending",
     enqueuedAt: now,
     updatedAt: now,
-  }));
+  }), input.clientId);
 
   return queuedToOrder(queued);
 }
