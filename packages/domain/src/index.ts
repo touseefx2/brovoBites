@@ -266,5 +266,7 @@ export {
   isValidLatLng,
   deliveryDistance,
   priceWebOrder,
+  webOrderLinesTooBig,
+  WEB_ORDER_MAX_LINES_BYTES,
   validateWebOrderCustomer,
 } from "./web-order";

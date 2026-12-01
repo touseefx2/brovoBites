@@ -564,6 +564,9 @@ export default function CheckoutSheet({
       case "conflict":
         setSubmitError({ message: t("woErrConflict"), whatsapp: false });
         break;
+      case "too_big":
+        setSubmitError({ message: t("woErrTooBig"), whatsapp: true });
+        break;
       default:
         setSubmitError({ message: t("woErrServer"), whatsapp: true });
     }

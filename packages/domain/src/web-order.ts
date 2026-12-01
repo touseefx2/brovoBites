@@ -77,6 +77,20 @@ export const WEB_ORDER_LIMITS = {
   maxLocationAccuracyM: 150,
 } as const;
 
+/**
+ * Firestore keeps at most 1 MiB in one document. A web order's lines (and the
+ * sale made from them at Confirm) are held well under that: lines bigger than
+ * this, as JSON, are refused before anything is written. Far above any real
+ * basket — only hundreds of lines, each with long notes and many deal picks,
+ * come near it.
+ */
+export const WEB_ORDER_MAX_LINES_BYTES = 600_000;
+
+/** The priced lines too big to store as one order (see WEB_ORDER_MAX_LINES_BYTES). */
+export function webOrderLinesTooBig(lines: readonly CartLine[]): boolean {
+  return new TextEncoder().encode(JSON.stringify(lines)).length > WEB_ORDER_MAX_LINES_BYTES;
+}
+
 /** Real sale id made on Confirm — deterministic, so a retry never makes a second sale. */
 export const WEB_ORDER_CLIENT_ID_PREFIX = "web_";
 export function webOrderClientId(webOrderId: string): string {

@@ -136,9 +136,11 @@ async function readAll(cols: CollectionReference[], out: DocEntry[] = []): Promi
       const snaps = await col.firestore.getAll(...chunk);
       for (const s of snaps) if (s.exists) out.push({ path: s.ref.path, data: s.data()! });
     }
-    for (const ref of refs) {
-      const subs = await ref.listCollections();
-      if (subs.length) await readAll(subs, out);
+    // Subcollections of every doc, asked 50 at a time (one by one is thousands of
+    // round trips on orders / stockMovements) — still every doc, so nothing is missed.
+    for (let i = 0; i < refs.length; i += 50) {
+      const found = await Promise.all(refs.slice(i, i + 50).map((ref) => ref.listCollections()));
+      for (const subs of found) if (subs.length) await readAll(subs, out);
     }
   }
   return out;

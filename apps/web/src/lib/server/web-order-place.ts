@@ -7,6 +7,7 @@ import {
   deliveryDistance,
   hasArabicScript,
   priceWebOrder,
+  webOrderLinesTooBig,
   validateWebOrderCustomer,
   type Product,
 } from "@bravobites/domain";
@@ -149,6 +150,8 @@ export async function placeWebOrder(
       : fail(400, { code: "invalid", field: "lines" });
   }
   const { lines, subtotal, taxPercent, taxAmount, total } = priced.value;
+  // Firestore holds at most 1 MiB in a document: an order this big could never be saved / confirmed.
+  if (webOrderLinesTooBig(lines)) return fail(413, { code: "too_big" });
 
   // j. The customer must have seen this total.
   if (Math.abs(input.expectedTotal - total) > PRICE_TOLERANCE) return fail(409, { code: "price_changed", total });

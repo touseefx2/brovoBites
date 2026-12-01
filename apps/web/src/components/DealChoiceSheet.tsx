@@ -45,13 +45,17 @@ type OptionRef = { productId: string; variationId?: string };
 
 const optKey = (part: number, o: OptionRef) => `${part}|${o.productId}|${o.variationId ?? ""}`;
 
-/** The option can still be sold: its item is on the menu, active, and (if a size) the size still exists. */
+/**
+ * The option can still be sold: its item is on the menu, active, and (if a
+ * size) the size still exists — an option saved without a size is gone once
+ * its item became sized. Same rule as the website and the server.
+ */
 export function choiceAvailable(menu: readonly Product[]): (o: DealChoiceOption) => boolean {
   const byId = new Map(menu.map((p) => [p.id, p]));
   return (o) => {
     const p = byId.get(o.productId);
     if (!p || p.isActive === false || p.type === "bundle") return false;
-    return !o.variationId || p.variations.some((v) => v.id === o.variationId);
+    return o.variationId ? p.variations.some((v) => v.id === o.variationId) : p.type !== "sized";
   };
 }
 

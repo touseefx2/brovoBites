@@ -11,6 +11,8 @@ import {
   isWebSale,
   priceWebOrder,
   WEB_ORDER_LIMITS,
+  WEB_ORDER_MAX_LINES_BYTES,
+  webOrderLinesTooBig,
   readyInParts,
   validateWebOrderCustomer,
   webOrderClientId,
@@ -229,5 +231,37 @@ describe("isWithinDailyWindow (Pakistan = UTC+5)", () => {
     expect(isWithinDailyWindow(at("07:00"), "11:00", "23:00")).toBe(true); // noon
     expect(isWithinDailyWindow(at("19:00"), "11:00", "23:00")).toBe(false); // midnight
     expect(isWithinDailyWindow(at("19:00"), "00:00", "00:00")).toBe(true);
+  });
+});
+
+describe("webOrderLinesTooBig", () => {
+  const line = (i: number, extra: Partial<import("./types").CartLine> = {}) => ({
+    key: `p${i}`,
+    productId: `prod_${String(i).padStart(16, "0")}`,
+    productName: "Zinger Deal",
+    unitPrice: 650,
+    qty: 2,
+    ...extra,
+  });
+
+  it("a full basket of ordinary lines fits", () => {
+    const lines = Array.from({ length: WEB_ORDER_LIMITS.maxLines }, (_, i) => line(i, { note: "Dip: garlic" }));
+    expect(webOrderLinesTooBig(lines)).toBe(false);
+  });
+
+  it("hundreds of lines with long notes and many picks are too big for one document", () => {
+    const parts = Array.from({ length: 20 }, (_, n) => ({
+      productId: `drink_${String(n).padStart(14, "0")}`,
+      variationId: "1_5l",
+      label: "Soft Drink (1.5 Litre)",
+      qty: 1,
+      choiceOf: "Chilled Drink",
+    }));
+    const lines = Array.from({ length: WEB_ORDER_LIMITS.maxLines }, (_, i) =>
+      line(i, { note: "x".repeat(WEB_ORDER_LIMITS.lineNoteMax), parts }),
+    );
+    expect(JSON.stringify(lines).length).toBeLessThan(1024 * 1024 * 2);
+    expect(webOrderLinesTooBig(lines)).toBe(true);
+    expect(WEB_ORDER_MAX_LINES_BYTES).toBeLessThan(1024 * 1024);
   });
 });

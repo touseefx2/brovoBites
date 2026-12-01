@@ -42,6 +42,7 @@ export type PlaceWebOrderErrorCode =
   | "urdu" // Urdu letters in name / address / note
   | "unavailable" // an item is no longer on the menu
   | "price_changed" // menu prices changed since the page loaded
+  | "too_big" // more than one order can hold (Firestore's 1 MiB per document)
   | "busy" // too many orders waiting at the branch
   | "rate" // too many orders from this phone / connection
   | "conflict" // requestId already used with another secret
