@@ -645,38 +645,71 @@ html[lang="ur"] .landing .wo-closed-toast-head {
 }
 
 /* ───────────── My orders links ───────────── */
-.landing .wo-nav-orders {
+.landing .wo-footer-orders {
+  align-self: flex-start;
+}
+
+/* ───────────── Account button (header) + account sheet ───────────── */
+.landing .wo-account-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 0.4rem;
   min-height: 44px;
   min-width: 44px;
-  padding: 0 0.85rem;
+  max-width: 11rem;
+  padding: 0 0.85rem 0 0.7rem;
   border-radius: var(--bb-radius-pill);
   border: 1px solid var(--landing-cream-24);
   background: var(--landing-cream-08);
   color: var(--bb-cream-100);
+  font: inherit;
   font-size: 0.8125rem;
   font-weight: 700;
   white-space: nowrap;
   flex-shrink: 0;
+  cursor: pointer;
 }
 
-.landing .wo-nav-orders svg {
+html[dir="rtl"] .landing .wo-account-btn {
+  padding: 0 0.7rem 0 0.85rem;
+}
+
+.landing .wo-account-btn svg {
+  flex-shrink: 0;
   color: var(--bb-mustard-500);
 }
 
-.landing .wo-nav-orders:hover {
+.landing .wo-account-btn:hover,
+.landing .wo-account-btn[aria-expanded="true"] {
   background: var(--landing-cream-14);
   border-color: var(--bb-mustard-500);
 }
 
-@media (max-width: 640px) {
-  .landing .wo-nav-orders {
+.landing .wo-account-btn:focus-visible {
+  outline: 2px solid var(--bb-mustard-500);
+  outline-offset: 2px;
+}
+
+.landing .wo-account-btn-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 420px) {
+  .landing .wo-account-btn {
+    max-width: 7.5rem;
+    padding-inline: 0.6rem;
+  }
+}
+
+/* Order pages also carry "Back to menu": the button is the icon alone on small phones. */
+@media (max-width: 480px) {
+  .landing .wo-page-nav .wo-account-btn {
     padding: 0;
   }
-  .landing .wo-nav-orders-text {
+  .landing .wo-page-nav .wo-account-btn-name {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -686,8 +719,155 @@ html[lang="ur"] .landing .wo-closed-toast-head {
   }
 }
 
-.landing .wo-footer-orders {
-  align-self: flex-start;
+.landing .wo-sheet.wo-account-sheet {
+  max-width: 440px;
+}
+
+.landing .wo-account-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  padding-bottom: calc(0.5rem + env(safe-area-inset-bottom, 0px));
+}
+
+.landing .wo-account-who {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+}
+
+.landing .wo-account-avatar {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--bb-mustard-500) 20%, transparent);
+  color: var(--bb-mustard-400);
+}
+
+.landing .wo-account-who-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
+.landing .wo-account-name {
+  font-size: 1.05rem;
+  font-weight: 800;
+  color: var(--bb-cream-100);
+  overflow-wrap: anywhere;
+}
+
+.landing .wo-account-phone {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--bb-cream-100);
+  unicode-bidi: isolate;
+  text-align: start;
+}
+
+.landing .wo-account-saved {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--bb-muted-on-dark);
+}
+
+.landing .wo-account-orders {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  min-height: 52px;
+  padding: 0 0.9rem;
+  border-radius: 14px;
+  border: 1px solid var(--landing-cream-14);
+  background: var(--bb-brown-850);
+  color: var(--bb-cream-100);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.landing .wo-account-orders:hover {
+  border-color: var(--bb-mustard-500);
+}
+
+.landing .wo-account-orders > svg:first-child {
+  flex-shrink: 0;
+  color: var(--bb-mustard-500);
+}
+
+.landing .wo-account-orders-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.landing .wo-account-count {
+  min-width: 1.6rem;
+  padding: 0.1rem 0.45rem;
+  border-radius: var(--bb-radius-pill);
+  background: var(--bb-mustard-500);
+  color: var(--bb-brown-950);
+  font-size: 0.8125rem;
+  font-weight: 800;
+  text-align: center;
+}
+
+.landing .wo-account-chev {
+  flex-shrink: 0;
+  color: var(--bb-muted-on-dark);
+}
+
+html[dir="rtl"] .landing .wo-account-chev {
+  transform: scaleX(-1);
+}
+
+.landing .wo-account-logout {
+  padding-top: 0.85rem;
+  border-top: 1px solid var(--landing-cream-14);
+}
+
+/* Log out (account sheet + My orders) */
+.landing .wo-logout-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-height: 44px;
+  padding: 0 1rem;
+  border-radius: var(--bb-radius-pill);
+  border: 1px solid color-mix(in srgb, var(--bb-red-400) 60%, transparent);
+  background: transparent;
+  color: #ffb4ad;
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.landing .wo-logout-btn:hover {
+  background: color-mix(in srgb, var(--bb-red-500) 16%, transparent);
+  border-color: var(--bb-red-400);
+}
+
+html[dir="rtl"] .landing .wo-logout-icon {
+  transform: scaleX(-1);
+}
+
+.landing .wo-forget-ask p.wo-logout-hint {
+  margin-top: -0.4rem;
+  font-size: 0.8125rem;
+  color: var(--bb-muted-on-dark);
+}
+
+/* My orders: the lead under the title (beats .wo-page-note's margin, which comes later), the empty state */
+.landing .wo-page-note.wo-orders-lead {
+  margin: -0.4rem 0 1rem;
+}
+
+.landing .wo-orders-empty {
+  text-align: center;
+  padding-block: 1.5rem;
 }
 
 /* ───────────── Floating basket (bottom-end corner) ───────────── */
@@ -2308,13 +2488,109 @@ html[dir="rtl"] .landing .wo-checkout .wo-legend {
   font-size: 0.875rem;
 }
 
-/* "Not you?" sits on the heading line, at its end. */
+/* Returning customer: "Ordering as" card (name + number) with Change; the fields open behind it. */
+.landing .wo-checkout .wo-contact-card {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.75rem 0.8rem;
+  border-radius: 14px;
+  border: 1px solid var(--landing-cream-14);
+  background: var(--bb-brown-950);
+}
+
+.landing .wo-checkout .wo-contact-avatar {
+  width: 42px;
+  height: 42px;
+}
+
+.landing .wo-contact-text {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 0.05rem;
+  min-width: 0;
+}
+
+.landing .wo-contact-kicker {
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--bb-muted-on-dark);
+}
+
+html[dir="rtl"] .landing .wo-contact-kicker {
+  letter-spacing: 0;
+  font-size: 0.8125rem;
+}
+
+.landing .wo-contact-name {
+  font-size: 1rem;
+  font-weight: 800;
+  color: var(--bb-cream-100);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.landing .wo-contact-phone {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--bb-cream-200);
+  unicode-bidi: isolate;
+  text-align: start;
+}
+
+.landing .wo-contact-change {
+  flex-shrink: 0;
+  min-height: 40px;
+  padding: 0 0.95rem;
+  border-radius: var(--bb-radius-pill);
+  border: 1px solid var(--landing-mustard-35);
+  background: color-mix(in srgb, var(--bb-mustard-500) 10%, transparent);
+  color: var(--bb-mustard-300);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.landing .wo-contact-change:hover {
+  background: color-mix(in srgb, var(--bb-mustard-500) 18%, transparent);
+}
+
+/* "Not you? Log out" under the card (or the fields); asks first, like the account menu. */
+.landing .wo-checkout .wo-not-you-row {
+  margin-top: 0.35rem;
+}
+
 .landing .wo-checkout .wo-not-you {
-  position: absolute;
-  top: -0.6rem;
-  inset-inline-end: -0.4rem;
   min-height: 36px;
-  font-size: 0.75rem;
+  margin: 0;
+  padding: 0;
+  color: var(--bb-muted-on-dark);
+  font-size: 0.8125rem;
+  text-decoration: none;
+}
+
+.landing .wo-checkout .wo-not-you strong {
+  color: #ffb4ad;
+  font-weight: 800;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.landing .wo-checkout .wo-not-you:hover strong {
+  color: var(--bb-cream-100);
+}
+
+.landing .wo-checkout .wo-not-you-row .wo-forget-ask {
+  margin-top: 0.35rem;
+}
+
+.landing .wo-checkout .wo-new-number {
+  color: var(--bb-mustard-300);
 }
 
 .landing .wo-checkout .wo-segment-btn {
@@ -2339,6 +2615,12 @@ html[dir="rtl"] .landing .wo-checkout .wo-legend {
   margin-top: 0.7rem;
 }
 
+/* The fields after the "Ordering as" card / the "Not you?" line keep their gap (neither is a label). */
+.landing .wo-checkout .wo-group > .wo-contact-card ~ .wo-field,
+.landing .wo-checkout .wo-group > .wo-not-you-row ~ .wo-field {
+  margin-top: 0.7rem;
+}
+
 .landing .wo-checkout .wo-input {
   min-height: 46px;
   background: var(--bb-brown-950);
@@ -2354,48 +2636,11 @@ html[dir="rtl"] .landing .wo-checkout .wo-legend {
   color: var(--bb-muted-on-dark);
 }
 
-.landing .wo-checkout .wo-location {
-  gap: 0.4rem;
-  margin-top: 0.55rem;
-}
-
-.landing .wo-locate-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  min-height: 36px;
-  padding: 0 0.8rem;
-  border-radius: var(--bb-radius-pill);
-  border: 1px solid var(--landing-mustard-35);
-  background: color-mix(in srgb, var(--bb-mustard-500) 10%, transparent);
-  color: var(--bb-mustard-300);
-  font: inherit;
-  font-size: 0.8125rem;
-  font-weight: 800;
-  cursor: pointer;
-}
-
-.landing .wo-locate-btn:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--bb-mustard-500) 18%, transparent);
-}
-
-.landing .wo-locate-btn:disabled {
-  opacity: 0.6;
-  cursor: progress;
-}
-
+/* Delivery: the free-delivery rule under the address box. */
 .landing .wo-checkout .wo-location-text {
+  margin-top: 0.55rem;
   font-size: 0.8125rem;
   line-height: 1.4;
-}
-
-.landing .wo-checkout .wo-location-text strong {
-  font-weight: 700;
-  color: var(--bb-cream-200);
-}
-
-.landing .wo-checkout .wo-location-text.wo-free strong {
-  color: #7ee2a8;
 }
 
 /* Footer: errors near the CTA, then the CTA. */
@@ -2984,10 +3229,6 @@ html[dir="rtl"] .landing .wo-place-maps svg {
   background: var(--bb-primary-hover);
 }
 
-.landing .wo-forgotten {
-  color: var(--bb-mustard-500);
-}
-
 /* ───────────── Order alerts: toasts (menu + order pages) ───────────── */
 .landing .wo-toasts {
   position: fixed;
@@ -3000,6 +3241,26 @@ html[dir="rtl"] .landing .wo-place-maps svg {
   gap: 0.5rem;
   padding-inline: max(1rem, env(safe-area-inset-left, 0px)) max(1rem, env(safe-area-inset-right, 0px));
   pointer-events: none;
+}
+
+/* A sheet is open: the toasts sit in the sheet, under its header (BottomSheet's
+   toast slot), so they never cover its Back / Close buttons. */
+.landing .wo-toasts.wo-toasts-in-sheet {
+  position: static;
+  z-index: auto;
+  flex-shrink: 0;
+  padding: 0.6rem 1rem 0.2rem;
+}
+
+.landing .wo-toasts.wo-toasts-in-sheet:empty {
+  display: none;
+}
+
+.landing .wo-toasts-in-sheet .wo-toast {
+  width: 100%;
+  max-width: none;
+  box-shadow: none;
+  animation-name: wo-fade; /* no slide: it would pass over the header */
 }
 
 .landing .wo-toast {
@@ -3251,4 +3512,221 @@ html[dir="rtl"] .landing .wo-place-maps svg {
   font-size: 0.875rem;
   font-weight: 700;
   line-height: 1.4;
+}
+
+/* ───────────── Deal choices ("Chilled Drink": Cola / Fizzup / Water) ───────────── */
+
+/* Menu card: the options after a choice part, quieter than the part itself. */
+.landing .landing-deal-options {
+  color: var(--bb-muted-on-dark);
+  font-weight: 500;
+}
+
+/* The choose sheet (DealChoiceSheet): one section per choice. */
+.landing .wo-choice-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 1.1rem;
+  padding-top: 0.25rem;
+}
+
+.landing .wo-choice-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.55rem;
+}
+
+.landing .wo-choice-label {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 800;
+  color: var(--bb-cream-100);
+}
+
+.landing .wo-choice-need {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  flex-shrink: 0;
+  min-height: 26px;
+  padding: 0 0.6rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bb-mustard-500) 16%, transparent);
+  color: var(--bb-mustard-400);
+  font-size: 0.75rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.landing .wo-choice-need.is-done {
+  background: color-mix(in srgb, #22c55e 22%, transparent);
+  color: #c8f7da;
+}
+
+.landing .wo-choice-count {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+}
+
+.landing .wo-choice-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* One option: a big row (thumb, name, radio / stepper). */
+.landing .wo-choice-opt {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  width: 100%;
+  min-height: 64px;
+  padding: 0.5rem 0.75rem;
+  border: 1.5px solid var(--landing-cream-14);
+  border-radius: 14px;
+  background: var(--landing-cream-08);
+  color: var(--bb-cream-100);
+  font: inherit;
+  text-align: start;
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease;
+}
+
+.landing button.wo-choice-opt {
+  cursor: pointer;
+}
+
+.landing button.wo-choice-opt:hover {
+  background: var(--landing-cream-14);
+}
+
+.landing .wo-choice-opt:focus-visible {
+  outline: 2px solid var(--bb-mustard-500);
+  outline-offset: 2px;
+}
+
+.landing .wo-choice-opt.is-on {
+  border-color: var(--bb-mustard-500);
+  background: color-mix(in srgb, var(--bb-mustard-500) 12%, transparent);
+}
+
+.landing .wo-choice-opt .wo-thumb {
+  width: 46px;
+  height: 46px;
+  border-radius: 10px;
+}
+
+.landing .wo-choice-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.9375rem;
+  font-weight: 700;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+/* The radio dot (a tick when picked). */
+.landing .wo-choice-radio {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 2px solid var(--landing-cream-24);
+  color: var(--bb-brown-950);
+}
+
+.landing .wo-choice-opt.is-on .wo-choice-radio {
+  border-color: var(--bb-mustard-500);
+  background: var(--bb-mustard-500);
+}
+
+.landing .wo-choice-opt .wo-stepper {
+  flex-shrink: 0;
+  height: 44px;
+}
+
+.landing .wo-choice-opt .wo-stepper-btn {
+  width: 44px;
+}
+
+.landing .wo-choice-price {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Basket line: the deal's picks, Change, or "Choose Chilled Drink". */
+.landing .wo-line-picks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  margin-top: 0.15rem;
+}
+
+.landing .wo-line-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-height: 26px;
+  max-width: 100%;
+  padding: 0 0.55rem;
+  border: 1px solid var(--landing-cream-14);
+  border-radius: 999px;
+  background: var(--landing-cream-08);
+  color: var(--bb-cream-100);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.landing .wo-line-pick-qty {
+  font-variant-numeric: tabular-nums;
+  color: var(--bb-mustard-400);
+}
+
+/* A choice still to pick: stands out, tap opens the sheet. */
+.landing .wo-line-pick.is-needed {
+  min-height: 32px;
+  border-color: var(--bb-mustard-500);
+  background: color-mix(in srgb, var(--bb-mustard-500) 14%, transparent);
+  color: var(--bb-mustard-400);
+  cursor: pointer;
+}
+
+.landing .wo-line-pick.is-needed:hover {
+  background: color-mix(in srgb, var(--bb-mustard-500) 24%, transparent);
+}
+
+.landing .wo-line-pick-change {
+  min-height: 32px;
+  padding: 0 0.35rem;
+  border: 0;
+  background: none;
+  color: var(--bb-mustard-400);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 800;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.landing .wo-line-pick-change:hover {
+  color: var(--bb-mustard-300);
+}
+
+.landing .wo-line-pick.is-needed:focus-visible,
+.landing .wo-line-pick-change:focus-visible {
+  outline: 2px solid var(--bb-mustard-500);
+  outline-offset: 2px;
+  border-radius: 999px;
 }

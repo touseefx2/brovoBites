@@ -19,6 +19,7 @@ import {
   addToCart,
   computeOrderTotals,
   CUSTOM_DEAL_ID,
+  dealNeedsChoice,
   DEFAULT_SETTINGS,
   formatOrderDateTime,
   formatPhone,
@@ -26,6 +27,8 @@ import {
   googleMapsUrl,
   isWebOrderMissed,
   partText,
+  picksFromParts,
+  swapPicksInParts,
   toOrderItems,
   WEB_ORDER_LIMITS,
   WEB_ORDER_STAFF_CANCEL_REASONS,
@@ -34,6 +37,7 @@ import {
   type AppUser,
   type CartLine,
   type Customer,
+  type DealPick,
   type Product,
   type ShopSettings,
   type WebOrder,
@@ -44,6 +48,10 @@ import {
 import { useLocale } from "@/i18n/locale-context";
 import type { MessageKey } from "@/i18n/dictionaries";
 import { ReceiptPreview } from "@/components/ReceiptPreview";
+import { autoPicks, DealChoiceSheet, missingChoices } from "@/components/DealChoiceSheet";
+import { useStockLookup } from "@/lib/use-stock-lookup";
+import { resolveProductImage } from "@/lib/menu-images";
+import { cdnImageLoader, isServedByImageKit } from "@/lib/image-cdn";
 import { ReadyInPicker } from "@/components/web-orders/ReadyInPicker";
 import { readyClock } from "@/lib/web-orders/ready-time";
 import { buildReceiptHtml, printReceipt, receiptLabels, type ReceiptCopy, type ReceiptOptions } from "@/lib/print-receipt";
@@ -146,8 +154,49 @@ function editKey(e: WebOrderEdit): string {
   ]);
 }
 
+/**
+ * A deal line with other picks (drink), keyed like addToCart (same deal + same
+ * picks = one line): merged into an identical plain line if there is one, else
+ * rebuilt in place — qty, price and line note kept.
+ */
+function withLinePicks(lines: CartLine[], lineKey: string, product: Product, picks: readonly DealPick[]): CartLine[] {
+  const target = lines.find((l) => l.key === lineKey);
+  if (!target || target.changed) return lines;
+  const fresh = addToCart([], product, target.qty, target.variationId, picks)[0];
+  if (!fresh) return lines;
+  // Only the picks change: the rest of a plain line stays as it was added / sold.
+  const built: CartLine =
+    !target.changed && target.parts?.length ? { ...fresh, parts: swapPicksInParts(product, target.parts, picks) } : fresh;
+  if (built.key === target.key) return lines;
+  const twin = lines.find((l) => l !== target && l.key === built.key && !l.changed);
+  if (twin) {
+    const note =
+      twin.note && target.note && twin.note !== target.note ? `${twin.note}; ${target.note}` : twin.note || target.note;
+    return lines
+      .filter((l) => l !== target)
+      .map((l) => (l === twin ? { ...l, qty: Math.min(EDIT_MAX_QTY, l.qty + target.qty), ...(note ? { note } : {}) } : l));
+  }
+  const next: CartLine = { ...built, unitPrice: target.unitPrice, ...(target.note ? { note: target.note } : {}) };
+  return lines.map((l) => (l === target ? next : l));
+}
+
+/** Small photo for a picker row: ImageKit resizes it; anything else loads unchanged (never Vercel's optimizer). */
+function pickerThumb(src: string): string {
+  return isServedByImageKit(src) ? cdnImageLoader({ src, width: 128, quality: 75 }) : src;
+}
+
+/** DealChoiceSheet with the branch's live stock (listener only while open). */
+function WebDealChoice({
+  branchId,
+  ...props
+}: { branchId: string } & Omit<Parameters<typeof DealChoiceSheet>[0], "stock">) {
+  const stock = useStockLookup(branchId);
+  return <DealChoiceSheet {...props} stock={stock} />;
+}
+
 /** Highest qty one line takes in Edit order (the counter's own sanity cap). */
-const EDIT_MAX_QTY = 99;
+/** As much as the website lets a customer order of one item. */
+const EDIT_MAX_QTY = WEB_ORDER_LIMITS.maxQty;
 /** Search results shown at once. */
 const EDIT_MAX_RESULTS = 12;
 
@@ -215,7 +264,6 @@ export function WebOrderConfirmDialog({
   const canRun = isNew || claimed;
 
   const [showPayStatus, setShowPayStatus] = useState(true);
-  const [useWebName, setUseWebName] = useState(false);
   const [paymentPending, setPaymentPending] = useState(true);
   const [readyIn, setReadyIn] = useState<number | null>(order.readyInMin ?? null);
   const [riderPays, setRiderPays] = useState(order.deliveryPay === "rider");
@@ -231,6 +279,8 @@ export function WebOrderConfirmDialog({
   const [menuQuery, setMenuQuery] = useState("");
   /** A sized product tapped in the search: its sizes show under it. */
   const [sizeFor, setSizeFor] = useState<Product | null>(null);
+  /** "Which drink?" for a deal being added (no lineKey) or a line already on the order. */
+  const [dealChoice, setDealChoice] = useState<{ productId: string; lineKey?: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [cancelOpen, setCancelOpen] = useState(false);
@@ -274,13 +324,15 @@ export function WebOrderConfirmDialog({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || lockRef.current) return;
+      // The choice sheet closes itself.
+      if (dealChoice) return;
       if (cancelOpen) setCancelOpen(false);
       else if (sizeFor) setSizeFor(null);
       else onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [cancelOpen, sizeFor, onClose]);
+  }, [cancelOpen, sizeFor, dealChoice, onClose]);
 
   // The live list may not have loaded (POS just opened, or its listener failed): read the customer directly.
   const listed = findCustomer(customers, order.customerPhone);
@@ -296,18 +348,23 @@ export function WebOrderConfirmDialog({
       });
   }, [listed, canRun, order.customerPhone]);
   const known = listed ?? fetched;
-  const sentName = order.customerName.trim();
-  const webName = cur.customerName.trim() || sentName;
-  /** The counter typed another name (after the call): it wins over the saved one, like "Use the web name". */
-  const nameEdited = webName.toLowerCase() !== sentName.toLowerCase();
-  /** Owner rule: a saved customer keeps the saved name unless the counter ticks "Use the web name". */
+  /** The name the customer gave on this order (or the counter's fix after the call). */
+  const webName = cur.customerName.trim() || order.customerName.trim();
+  /**
+   * Owner rule (customers are keyed by phone): the sale carries the name given on THIS order, so the
+   * customer's latest order sets their main name in the customer list. The name saved before rides
+   * along as altCustomerName and stays in the list's "Other names". This order's name
+   * also replaces a name the owner set by hand (that one stays in the history too — see
+   * lib/server/customers.ts statsDoc). Delivery address: the latest order's comes first there too.
+   */
   const nameFor = (c: Customer | null) => {
+    const name = webName || c?.name.trim() || "";
     const saved = c?.name.trim() || "";
-    return saved && !((useWebName || nameEdited) && !c?.nameLocked) ? saved : webName;
+    return { name, alt: saved && name && saved.toLowerCase() !== name.toLowerCase() ? saved : "" };
   };
   const savedName = known?.name.trim() || "";
   const nameDiffers = Boolean(savedName) && savedName.toLowerCase() !== webName.toLowerCase();
-  const saleName = nameFor(known);
+  const saleName = nameFor(known).name;
 
   const activeIds = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
   const goneLines = cur.lines.filter((l) => {
@@ -355,13 +412,23 @@ export function WebOrderConfirmDialog({
       }),
     }));
   }
-  function addProduct(p: Product, variationId?: string) {
+  function addProduct(p: Product, variationId?: string, picked?: readonly DealPick[]) {
     if (p.type === "sized" && !variationId) {
       setSizeFor(p);
       return;
     }
+    // A deal with a choice ("Chilled Drink"): ask which one, unless only one can be sold.
+    let picks = picked;
+    if (!picks && p.type === "bundle" && dealNeedsChoice(p)) {
+      const auto = autoPicks(p, products);
+      if (!auto) {
+        setDealChoice({ productId: p.id });
+        return;
+      }
+      picks = auto;
+    }
     try {
-      const next = addToCart(cur.lines, p, 1, variationId);
+      const next = addToCart(cur.lines, p, 1, variationId, picks);
       patch((e) => ({ ...e, lines: next }));
       setSizeFor(null);
       setError(null);
@@ -369,6 +436,59 @@ export function WebOrderConfirmDialog({
       setError(mapFirebaseError(e));
     }
   }
+  /** A plain menu deal line with a choice: what it still has to pick (empty = all picked). */
+  function lineChoiceNeeded(l: CartLine): string[] | null {
+    if (l.changed || l.productId === CUSTOM_DEAL_ID) return null;
+    const p = activeIds.get(l.productId);
+    if (!p || p.type !== "bundle" || !dealNeedsChoice(p)) return null;
+    return missingChoices(p, l.parts, products).map((g) => g.label);
+  }
+  function applyDealChoice(picks: DealPick[]) {
+    const open = dealChoice;
+    setDealChoice(null);
+    if (!open) return;
+    const product = activeIds.get(open.productId);
+    if (!product || !editable) return;
+    if (!open.lineKey) {
+      addProduct(product, undefined, picks);
+      return;
+    }
+    const lineKey = open.lineKey;
+    try {
+      // The drink is part of the order the counter sells: kept like any other edit.
+      const next = withLinePicks(cur.lines, lineKey, product, picks);
+      if (next !== cur.lines) patch((e) => ({ ...e, lines: next }));
+      setError(null);
+    } catch (e) {
+      setError(mapFirebaseError(e));
+    }
+  }
+  /** Small "Choose Chilled Drink" / "Change" under a deal line (while the order can still change). */
+  function choiceButton(l: CartLine) {
+    if (!editable || closingMsg) return null;
+    const needed = lineChoiceNeeded(l);
+    if (!needed) return null;
+    return (
+      <button
+        type="button"
+        className={`pos-cart-choose-btn mt-1${needed.length ? "" : " is-change"}`}
+        disabled={busy}
+        data-testid="wo-line-choose"
+        onClick={() => {
+          setSizeFor(null);
+          setDealChoice({ productId: l.productId, lineKey: l.key });
+        }}
+      >
+        {needed.length ? (
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M12 8v5M12 16.5v.01" /><circle cx="12" cy="12" r="9" /></svg>
+        ) : null}
+        {needed.length ? t("dealChooseNeeded").replace("{label}", needed.join(", ")) : t("dealChooseChange")}
+      </button>
+    );
+  }
+  // An older website (or a drink hidden since) sent a deal without its pick: the counter picks before Confirm.
+  const lineNeedsChoice = editable ? cur.lines.find((l) => (lineChoiceNeeded(l)?.length ?? 0) > 0) : undefined;
+
   function resetEdit() {
     setEdit(null);
     setDlvText(defaultDlv(order.orderType));
@@ -447,6 +567,13 @@ export function WebOrderConfirmDialog({
 
   async function confirm() {
     if (lockRef.current || !readyIn || itemGone || editProblem) return;
+    if (lineNeedsChoice) {
+      // Each deal's drink first (receipt, kitchen, stock): open the first one still to pick.
+      setError(null);
+      setSizeFor(null);
+      setDealChoice({ productId: lineNeedsChoice.productId, lineKey: lineNeedsChoice.key });
+      return;
+    }
     const blocked = notReadyMessage();
     if (blocked) {
       setError(blocked);
@@ -456,7 +583,7 @@ export function WebOrderConfirmDialog({
     setBusy(true);
     setError(null);
     try {
-      // 0. The saved customer (owner rule: keep the saved name), read now if the list didn't have it.
+      // 0. The saved customer (their old name is kept as another name), read now if the list didn't have it.
       let customer = known;
       if (!customer) {
         try {
@@ -467,9 +594,8 @@ export function WebOrderConfirmDialog({
           return;
         }
       }
-      const finalName = nameFor(customer);
-      // The web name, kept as the customer's other name when the saved one is used.
-      const altName = finalName && webName && finalName.toLowerCase() !== webName.toLowerCase() ? webName : "";
+      // This order's name leads; the previously saved one is kept as the customer's other name.
+      const { name: finalName, alt: altName } = nameFor(customer);
 
       // 1. Claim on the server first: two counters can never both make this sale.
       let finalDlv = dlvCharges;
@@ -593,7 +719,9 @@ export function WebOrderConfirmDialog({
   const readyAt = webOrderReadyAt(order);
   const statusLabel = saleCancelled && order.status === "confirmed" ? t("woPosSaleCancelled") : t(woStateKey(order));
   const steps = !canRun && !saleCancelled ? woNextSteps(order) : [];
-  const canOpenSale = !canRun && order.status === "confirmed" && !saleCancelled && Boolean(onOpenSale);
+  // Picked up / Delivered = finished: no Cancel (Recent orders still can, for the owner).
+  const canOpenSale =
+    !canRun && order.status === "confirmed" && order.fulfilment !== "done" && !saleCancelled && Boolean(onOpenSale);
 
   return (
     <div
@@ -743,29 +871,14 @@ export function WebOrderConfirmDialog({
             {known && known.orderCount > 0 ? (
               <div className="mt-2 flex flex-wrap items-center gap-2">
                 <span className="pos-cust-badge">
-                  {t("woReturning")
+                  {t(known.orderCount === 1 ? "woReturningOne" : "woReturning")
                     .replace("{n}", String(known.orderCount))
                     .replace("{date}", known.lastOrderAt ? formatOrderDateTime(known.lastOrderAt).split(" · ")[0]! : "—")}
                 </span>
                 {nameDiffers ? (
-                  <span className="wo-names">
-                    {t("woSavedName")}: <bdi>{savedName}</bdi> / {t("woWebName")}: <bdi>{webName}</bdi>
+                  <span className="wo-names" data-testid="wo-saved-as">
+                    {t("woSavedAs")}: <bdi>{savedName}</bdi>
                   </span>
-                ) : null}
-                {nameDiffers && editable ? (
-                  known.nameLocked ? (
-                    <span className="wo-names">{t("woNameLocked")}</span>
-                  ) : (
-                    <label className="flex cursor-pointer items-center gap-1.5 select-none">
-                      <input
-                        type="checkbox"
-                        checked={useWebName}
-                        onChange={(e) => setUseWebName(e.target.checked)}
-                        className="size-4 rounded accent-amber-600"
-                      />
-                      <span className="text-xs font-medium text-stone-300">{t("woUseWebName")}</span>
-                    </label>
-                  )
                 ) : null}
               </div>
             ) : (
@@ -867,6 +980,7 @@ export function WebOrderConfirmDialog({
                         </button>
                       </div>
                       {l.parts?.length ? <p className="wo-item-sub">{l.parts.map(partText).join(", ")}</p> : null}
+                      {choiceButton(l)}
                       <div className="wo-edit-qty-row">
                         <div className="wo-edit-stepper" dir="ltr">
                           <button
@@ -929,6 +1043,7 @@ export function WebOrderConfirmDialog({
                         <p className="wo-item-sub">{l.parts.map(partText).join(", ")}</p>
                       ) : null}
                       {l.note ? <p className="wo-item-sub is-note">{l.note}</p> : null}
+                      {choiceButton(l)}
                     </li>
                   );
                 })}
@@ -1105,6 +1220,10 @@ export function WebOrderConfirmDialog({
             <p className="wo-warn mb-2.5" role="alert" data-testid="wo-edit-problem">
               {t(editProblem)}
             </p>
+          ) : lineNeedsChoice && !closingMsg ? (
+            <p className="wo-warn mb-2.5" role="alert" data-testid="wo-choose-first">
+              {t("woConfirmChooseFirst")}
+            </p>
           ) : null}
           <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
             <div className="me-auto">
@@ -1218,6 +1337,28 @@ export function WebOrderConfirmDialog({
           </div>
         ) : null}
       </div>
+
+      {dealChoice ? (() => {
+        const product = activeIds.get(dealChoice.productId);
+        if (!product || product.type !== "bundle") return null;
+        const line = dealChoice.lineKey ? cur.lines.find((l) => l.key === dealChoice.lineKey) : undefined;
+        if (dealChoice.lineKey && !line) return null;
+        return (
+          <WebDealChoice
+            key={dealChoice.lineKey ?? `new:${product.id}`}
+            branchId={order.branchId}
+            product={product}
+            menu={products}
+            imageOf={(productId, name) => {
+              const p = activeIds.get(productId);
+              return pickerThumb(resolveProductImage(p?.imageUrl, p?.name ?? name));
+            }}
+            {...(line ? { initialPicks: picksFromParts(product, line.parts), confirmLabel: t("dealChooseSave") } : {})}
+            onConfirm={applyDealChoice}
+            onClose={() => setDealChoice(null)}
+          />
+        );
+      })() : null}
     </div>
   );
 }

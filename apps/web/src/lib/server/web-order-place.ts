@@ -121,7 +121,10 @@ export async function placeWebOrder(
   if ((await waitingAtBranch(db, input.branchId, missedBefore)) >= BRANCH_WAITING_CAP) return fail(429, { code: "busy" });
 
   // i. Menu: a product is on sale only when it and its category are both active.
-  const productIds = [...new Set(input.lines.map((l) => l.productId))];
+  // The picked items of deals too (a drink picked for a deal is checked like a line).
+  const productIds = [
+    ...new Set(input.lines.flatMap((l) => [l.productId, ...(l.picks ?? []).map((p) => p.productId)])),
+  ];
   const productSnaps = await db.getAll(...productIds.map((id) => db.collection("products").doc(id)));
   const products = productSnaps.filter((s) => s.exists).map((s) => asProduct(s.id, s.data()!));
   const categoryIds = [...new Set(products.map((p) => p.categoryId).filter(Boolean))];
@@ -134,9 +137,13 @@ export async function placeWebOrder(
   const available = new Map<string, Product>(
     products.filter((p) => p.isActive && activeCategories.has(p.categoryId)).map((p) => [p.id, p]),
   );
-  const priced = priceWebOrder(input.lines, available, settings.taxPercent);
+  const pickable = new Map<string, Product>(products.filter((p) => p.isActive).map((p) => [p.id, p]));
+  const priced = priceWebOrder(input.lines, available, settings.taxPercent, pickable);
   if (!priced.ok) {
     const e = priced.error;
+    // bad_choice: a picked drink was hidden / changed since the page loaded — the deal
+    // itself is still on sale, so the page only asks for the pick again (`choice`).
+    if (e.code === "bad_choice") return fail(409, { code: "unavailable", productId: e.productId, choice: true });
     return e.code === "unavailable" || e.code === "bad_size"
       ? fail(409, { code: "unavailable", productId: e.productId })
       : fail(400, { code: "invalid", field: "lines" });

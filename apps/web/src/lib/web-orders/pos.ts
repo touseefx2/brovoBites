@@ -27,6 +27,7 @@ import {
 import {
   cartLineKey,
   isValidReadyInMin,
+  orderItemKey,
   webOrderClientId,
   type AppUser,
   type CartLine,
@@ -582,18 +583,25 @@ export async function webSalesLocally(webOrderIds: string[]): Promise<Map<string
 export function webOrderAsSold(o: WebOrder, sale: Order | undefined): WebOrder {
   if (!sale || o.status !== "confirmed" || !Array.isArray(sale.items) || sale.items.length === 0) return o;
   const orderType: WebOrderType = sale.orderType === "delivery" ? "delivery" : "pickup";
-  const lines: CartLine[] = sale.items.map((it) => ({
-    key: cartLineKey(it.productId, it.variationId),
-    productId: it.productId,
-    productName: it.productName,
-    ...(it.variationId ? { variationId: it.variationId } : {}),
-    ...(it.variationLabel ? { variationLabel: it.variationLabel } : {}),
-    unitPrice: it.unitPrice,
-    qty: it.qty,
-    ...(it.note ? { note: it.note } : {}),
-    ...(it.parts?.length ? { parts: it.parts } : {}),
-    ...(it.changed ? { changed: true } : {}),
-  }));
+  // Display keys, one per line: the same deal with another drink (or a changed one) is its own line.
+  const seen = new Set<string>();
+  const lines: CartLine[] = sale.items.map((it, i) => {
+    let key = it.parts?.length ? orderItemKey(it) : cartLineKey(it.productId, it.variationId);
+    if (seen.has(key)) key = `${key}#${i}`;
+    seen.add(key);
+    return {
+      key,
+      productId: it.productId,
+      productName: it.productName,
+      ...(it.variationId ? { variationId: it.variationId } : {}),
+      ...(it.variationLabel ? { variationLabel: it.variationLabel } : {}),
+      unitPrice: it.unitPrice,
+      qty: it.qty,
+      ...(it.note ? { note: it.note } : {}),
+      ...(it.parts?.length ? { parts: it.parts } : {}),
+      ...(it.changed ? { changed: true } : {}),
+    };
+  });
   return {
     ...o,
     orderType,

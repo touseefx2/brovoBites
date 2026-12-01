@@ -9,8 +9,10 @@ export type LookupResult =
   | { ok: true; orders: PublicWebOrderView[] }
   | { ok: false; code: "invalid" | "rate" | "server" | "network" };
 
-/** This device's orders (id + secret from localStorage) → what the customer may see. */
-export async function lookupWebOrders(orders: { id: string; secret: string }[]): Promise<LookupResult> {
+/** The lookup API takes up to 20 ids per call (WEB_ORDER_LOOKUP_MAX). */
+const LOOKUP_CHUNK = 20;
+
+async function lookupChunk(orders: { id: string; secret: string }[]): Promise<LookupResult> {
   try {
     const res = await fetch(WEB_ORDER_LOOKUP_API, {
       method: "POST",
@@ -24,6 +26,23 @@ export async function lookupWebOrders(orders: { id: string; secret: string }[]):
   } catch {
     return { ok: false, code: "network" };
   }
+}
+
+/**
+ * This device's orders (id + secret from localStorage) → what the customer may
+ * see. My orders keeps up to 30, so a long list goes in calls of 20.
+ */
+export async function lookupWebOrders(orders: { id: string; secret: string }[]): Promise<LookupResult> {
+  if (orders.length <= LOOKUP_CHUNK) return lookupChunk(orders);
+  const parts: { id: string; secret: string }[][] = [];
+  for (let i = 0; i < orders.length; i += LOOKUP_CHUNK) parts.push(orders.slice(i, i + LOOKUP_CHUNK));
+  const results = await Promise.all(parts.map(lookupChunk));
+  const out: PublicWebOrderView[] = [];
+  for (const r of results) {
+    if (!r.ok) return r;
+    out.push(...r.orders);
+  }
+  return { ok: true, orders: out };
 }
 
 /**

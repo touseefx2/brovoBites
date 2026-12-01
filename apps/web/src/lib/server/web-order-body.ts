@@ -9,12 +9,13 @@ import {
   WEB_ORDER_LIMITS,
   WEB_ORDER_REF_RE,
   isValidLatLng,
+  type DealPick,
   type WebOrderLineInput,
   type WebOrderLocation,
   type WebOrderType,
 } from "@bravobites/domain";
 
-/** Largest body either route reads (a full 30-line order is ~4 KB). */
+/** Largest body the small routes read (lookup, cancel, push subscribe). */
 export const WEB_ORDER_MAX_BODY_BYTES = 16 * 1024;
 /** Orders one lookup may ask about (the website keeps this device's last 20). */
 export const WEB_ORDER_LOOKUP_MAX = 20;
@@ -33,6 +34,38 @@ const RAW_CAP = {
   note: WEB_ORDER_LIMITS.noteMax * 2,
   lineNote: WEB_ORDER_LIMITS.lineNoteMax * 2,
 } as const;
+
+/** Deal picks one line may carry (a deal has a few choice parts; each pick is one option). */
+export const WEB_ORDER_MAX_LINE_PICKS = 20;
+/** A deal's part index — far above any real deal, only stops absurd numbers. */
+const MAX_PICK_PART = 999;
+
+/*
+ * Largest Place-order body a VALID order can be, worked out from the limits
+ * above — so raising maxLines / maxQty can never make a real order "too big".
+ * Every field at its longest; free text counted at 6 bytes a character (JSON
+ * may write one as "\u0000").
+ */
+const LONGEST_REF = "x".repeat(64);
+const longestLineBytes =
+  JSON.stringify({
+    productId: LONGEST_REF,
+    variationId: LONGEST_REF,
+    qty: WEB_ORDER_LIMITS.maxQty,
+    note: "",
+    picks: Array.from({ length: WEB_ORDER_MAX_LINE_PICKS }, () => ({
+      part: MAX_PICK_PART,
+      productId: LONGEST_REF,
+      variationId: LONGEST_REF,
+      qty: WEB_ORDER_LIMITS.maxQty,
+    })),
+  }).length +
+  RAW_CAP.lineNote * 6 +
+  1;
+/** The order's own fields (ids, name, phone, address, note, location, total) — with room to spare. */
+const ORDER_FIELDS_BYTES = 4 * 1024 + (RAW_CAP.name + RAW_CAP.phone + RAW_CAP.address + RAW_CAP.note) * 6;
+/** Largest body POST /api/public/web-order reads: the biggest order the limits allow. */
+export const WEB_ORDER_PLACE_MAX_BODY_BYTES = ORDER_FIELDS_BYTES + WEB_ORDER_LIMITS.maxLines * longestLineBytes;
 
 /** Phone GPS can report thousands of metres indoors; beyond this it is junk. */
 const MAX_ACCURACY_M = 100_000;
@@ -74,6 +107,27 @@ function parseLocation(v: unknown): WebOrderLocation | null | undefined {
   return { lat: lat as number, lng: lng as number, accuracyM };
 }
 
+/**
+ * A line's deal picks (`[{part, productId, variationId?, qty}]`). Missing /
+ * null / empty → none (older pages). Anything malformed → null (invalid). The
+ * menu check (one of the deal's options, still sold) is priceWebOrder's.
+ */
+function parsePicks(v: unknown): DealPick[] | null {
+  if (absent(v)) return [];
+  if (!Array.isArray(v) || v.length > WEB_ORDER_MAX_LINE_PICKS) return null;
+  const out: DealPick[] = [];
+  for (const raw of v) {
+    if (!isObj(raw)) return null;
+    const { part, productId, variationId, qty } = raw;
+    if (typeof part !== "number" || !Number.isInteger(part) || part < 0 || part > MAX_PICK_PART) return null;
+    if (typeof productId !== "string" || !WEB_ORDER_REF_RE.test(productId)) return null;
+    if (!absent(variationId) && (typeof variationId !== "string" || !WEB_ORDER_REF_RE.test(variationId))) return null;
+    if (typeof qty !== "number" || !Number.isInteger(qty) || qty < 1 || qty > WEB_ORDER_LIMITS.maxQty) return null;
+    out.push({ part, productId, ...(typeof variationId === "string" ? { variationId } : {}), qty });
+  }
+  return out;
+}
+
 function parseLine(v: unknown): WebOrderLineInput | null {
   if (!isObj(v)) return null;
   const { productId, variationId, qty, note } = v;
@@ -86,11 +140,14 @@ function parseLine(v: unknown): WebOrderLineInput | null {
   }
   const lineNote = optStr(note, RAW_CAP.lineNote);
   if (lineNote === null) return null;
+  const picks = parsePicks(v.picks);
+  if (picks === null) return null;
   return {
     productId,
     ...(typeof variationId === "string" ? { variationId } : {}),
     qty,
     ...(lineNote ? { note: lineNote } : {}),
+    ...(picks.length ? { picks } : {}),
   };
 }
 

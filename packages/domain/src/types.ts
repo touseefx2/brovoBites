@@ -74,6 +74,40 @@ export interface DealLineItem {
    * their own or sells in other units ("4 Crispy Wings" from a 6-piece item).
    */
   noStock?: boolean;
+  /**
+   * A pack item counted by the piece ("4 Wings" from "Wings (6 pcs)"): pieces
+   * in one deal. Stock counted in pieces takes exactly these; `qty` is then the
+   * packs it counts as for stock kept in packs (4 of 6 → 1).
+   */
+  pieces?: number;
+  /** Pieces in the linked item's pack — set with `pieces`. */
+  pack?: number;
+  /**
+   * Two or more → this part is a choice ("Chilled Drink": Cola / Fizzup /
+   * Water). `label` names the choice; what the cashier / customer picks is
+   * what is sold, printed and taken off stock (see DealPick).
+   */
+  choices?: DealChoiceOption[];
+}
+
+/** One item that can be picked for a deal's choice part ("Fizzup 350ml"). */
+export interface DealChoiceOption {
+  productId: string;
+  /** A size of a sized item ("Soft Drink" · "1.5 Litre") — its own stock row. */
+  variationId?: string;
+  /** Printed name, size included, as set in Admin. */
+  label: string;
+}
+
+/**
+ * What was picked for one choice part of a deal. `part` = index in the
+ * deal's dealItems; a part of qty 2 can be split (1 Cola + 1 Fizzup).
+ */
+export interface DealPick {
+  part: number;
+  productId: string;
+  variationId?: string;
+  qty: number;
 }
 
 export interface Product {
@@ -123,6 +157,11 @@ export interface OrderItemPart {
   /** Price of the whole part, for parts added at the counter. Absent = paid by the deal price. */
   price?: number;
   noStock?: boolean;
+  /**
+   * Picked for the deal's choice part of this name ("Chilled Drink"): this
+   * part is the pick (Fizzup 350ml). Lets the counter switch the pick later.
+   */
+  choiceOf?: string;
 }
 
 export interface CartLine {

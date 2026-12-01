@@ -1,6 +1,42 @@
 "use client";
 
-import { useEffect, useRef, type ReactNode, type Ref } from "react";
+import { useEffect, useId, useRef, useSyncExternalStore, type ReactNode, type Ref } from "react";
+
+/*
+ * Toast slots: every open sheet has an empty spot under its header. While a
+ * sheet is open the site toasts (order status, "Logged out") render there —
+ * in the sheet, under its Back / Close buttons — instead of fixed at the top
+ * of the screen, where they would cover the sheet's header (phones) and sit
+ * outside the modal dialog. The newest open sheet wins.
+ */
+const toastSlots: HTMLElement[] = [];
+const slotListeners = new Set<() => void>();
+
+function setToastSlot(el: HTMLElement, open: boolean) {
+  const at = toastSlots.indexOf(el);
+  if (at >= 0) toastSlots.splice(at, 1);
+  if (open) toastSlots.push(el);
+  slotListeners.forEach((l) => l());
+}
+
+function subscribeToastSlot(listener: () => void) {
+  slotListeners.add(listener);
+  return () => {
+    slotListeners.delete(listener);
+  };
+}
+
+/** The open sheet's toast spot (portal the toasts there), or null when no sheet is open. */
+export function useSheetToastSlot(): HTMLElement | null {
+  return useSyncExternalStore(
+    subscribeToastSlot,
+    () => toastSlots[toastSlots.length - 1] ?? null,
+    () => null,
+  );
+}
+
+/** Open sheets, oldest first: Escape closes only the top one (a deal's choices over the basket). */
+const openSheets: object[] = [];
 
 /**
  * A bottom sheet on phones, a centred panel on wide screens. Escape / the
@@ -36,10 +72,19 @@ export function BottomSheet({
   bodyRef?: Ref<HTMLDivElement>;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
+  const toastSlotRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
   const onCloseRef = useRef(onClose);
   useEffect(() => {
     onCloseRef.current = onClose;
   }, [onClose]);
+
+  useEffect(() => {
+    const slot = toastSlotRef.current;
+    if (!slot) return;
+    setToastSlot(slot, true);
+    return () => setToastSlot(slot, false);
+  }, []);
 
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
@@ -47,11 +92,15 @@ export function BottomSheet({
     const prevOverflow = root.style.overflow;
     root.style.overflow = "hidden";
     panelRef.current?.focus({ preventScroll: true });
+    const me = {};
+    openSheets.push(me);
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onCloseRef.current();
+      if (e.key === "Escape" && openSheets[openSheets.length - 1] === me) onCloseRef.current();
     };
     document.addEventListener("keydown", onKey);
     return () => {
+      const at = openSheets.indexOf(me);
+      if (at >= 0) openSheets.splice(at, 1);
       document.removeEventListener("keydown", onKey);
       root.style.overflow = prevOverflow;
       opener?.focus?.({ preventScroll: true });
@@ -67,14 +116,14 @@ export function BottomSheet({
         role="dialog"
         aria-modal="true"
         aria-label={label}
-        aria-labelledby={label ? undefined : "wo-sheet-title"}
+        aria-labelledby={label ? undefined : titleId}
         tabIndex={-1}
       >
         {/* Phones: the grab-handle look of a bottom sheet (visual only). */}
         <span className="wo-sheet-grab" aria-hidden />
         <div className="wo-sheet-head">
           {headStart}
-          <h2 id="wo-sheet-title" className="wo-sheet-title">
+          <h2 id={titleId} className="wo-sheet-title">
             {title}
           </h2>
           <button type="button" className="wo-icon-btn" onClick={() => onCloseRef.current()} aria-label={closeLabel}>
@@ -83,6 +132,7 @@ export function BottomSheet({
             </svg>
           </button>
         </div>
+        <div ref={toastSlotRef} className="wo-sheet-toast-slot" />
         {subhead}
         <div ref={bodyRef} className="wo-sheet-body">
           {children}

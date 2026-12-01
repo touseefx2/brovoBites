@@ -107,3 +107,8 @@ export function cdnImageLoader({ src, width, quality }: ImageLoaderProps): strin
   // Same URL Next's default loader builds — Vercel's optimizer.
   return `/_next/image?url=${encodeURIComponent(src)}&w=${width}&q=${q}`;
 }
+
+/** Small photo for a picker row / plain <img>: ImageKit resizes it; anything else loads unchanged (never Vercel's optimizer). */
+export function cdnThumb(src: string, width = 128): string {
+  return isServedByImageKit(src) ? cdnImageLoader({ src, width, quality: 75 }) : src;
+}

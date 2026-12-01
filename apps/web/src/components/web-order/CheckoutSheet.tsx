@@ -8,6 +8,12 @@
  * through the same priceWebOrder the server uses; the server re-prices anyway
  * and answers price_changed when the total it gets differs.
  *
+ * Returning customer (this phone remembers the last order's details): the
+ * contact shows as an "Ordering as" card (name + number, Change) with "Not you?
+ * Log out" under it — the header account menu's Log out, with its confirm.
+ * A name / number error opens the card and focuses the field. Each order saves
+ * its details, so a changed number becomes this phone's number.
+ *
  * Order hours: closed, "+" adds nothing and Place order explains (Call /
  * WhatsApp) — the basket stays for later; once it opens again Place order
  * sends and the server re-prices (price_changed if the menu moved meanwhile).
@@ -15,17 +21,23 @@
  * grace minutes after closing (WEB_ORDER_CLOSE_GRACE_MIN) a basket with items
  * can still be placed ("Orders closing now") — the server accepts it too.
  */
-import { useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import {
   branchMapsUrl,
-  deliveryDistance,
+  dealNeedsChoice,
   formatPkr,
   hasArabicScript,
+  isMobileKey,
+  phoneKey,
+  picksFromParts,
   validateWebOrderCustomer,
   WEB_ORDER_LIMITS,
+  type CartLine,
+  type DealChoiceGroup,
+  type DealPick,
+  type Product,
   type WebOrderCustomerError,
-  type WebOrderLocation,
   type WebOrderType,
 } from "@bravobites/domain";
 import { useLocale } from "@/i18n/locale-context";
@@ -42,28 +54,33 @@ import {
   attemptFor,
   clearAttempt,
   clearCart,
-  forgetCustomer,
+  clearCartPicks,
   priceCart,
   rememberOrder,
   removeCartProduct,
+  repickCartLine,
   saveCustomer,
   setCartNote,
   setCartQty,
   useWebCart,
   type PricedCart,
+  type WebCartItem,
 } from "@/lib/web-orders/cart";
+import { dealChoicePlan, lineMissing, menuById, type MenuById } from "@/lib/web-orders/deal-choices";
 import { BrandLogo } from "@/components/Brand";
 import { BottomSheet } from "./BottomSheet";
 import { BucketArt } from "./FloatingBasket";
+import { DealChoiceSheet } from "./DealChoiceSheet";
 import { LineThumb } from "./LineThumb";
 import { MinusIcon, PlusIcon } from "./MenuControls";
 import { CallIcon, ChatIcon, ClockIcon, ContactChips, closingSoonText, withTime } from "./ClosedNotice";
 import { buildWhatsAppUrl, formatTime12h, telHref } from "./links";
 import { PickupPlace } from "./PickupPlace";
 import { askPushOnPlace, pushAfterPlace, willAskOnPlace } from "./push-client";
+import { displayPhone, onLoggedOut } from "./account";
+import { LogOutBox, PersonIcon } from "./WebAccount";
 
 type Field = "name" | "phone" | "address" | "note";
-type LocStatus = "idle" | "locating" | "denied" | "failed";
 type Step = "basket" | "details";
 /** `closed`: outside the order hours — Call / WhatsApp too, next to "Send this order on WhatsApp". */
 type SubmitError = {
@@ -72,6 +89,8 @@ type SubmitError = {
   closed?: boolean;
   /** Closed by this phone's clock: the reason goes once the hours open again. */
   untilOpen?: boolean;
+  /** A field's error repeated at Place order (cleared with that field's error). */
+  field?: WebOrderCustomerError;
 };
 
 const FIELD_ERROR: Record<WebOrderCustomerError, MessageKey> = {
@@ -123,13 +142,6 @@ const BackIcon = () => (
     </Icon>
   </span>
 );
-const LocateIcon = () => (
-  <Icon size={16}>
-    <circle cx="12" cy="12" r="3" />
-    <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
-  </Icon>
-);
-
 /** The order as WhatsApp text — the fallback when the website can't take it. */
 function whatsappOrderText(
   greeting: string,
@@ -139,8 +151,13 @@ function whatsappOrderText(
 ): string {
   const rows = priced.lines.map((l) => {
     const name = l.variationLabel ? `${l.productName} (${l.variationLabel})` : l.productName;
+    // A deal's picks ("Fizzup 350ml" for its Chilled Drink) under it, like the kitchen slip.
+    const picked = (l.parts ?? [])
+      .filter((p) => p.choiceOf && p.qty > 0)
+      .map((p) => `\n   ${p.qty > 1 ? `${p.qty}x ` : ""}${p.label}`)
+      .join("");
     const note = l.note ? `\n   ${l.note}` : "";
-    return `${l.qty}x ${name} - ${formatPkr(l.unitPrice * l.qty)}${note}`;
+    return `${l.qty}x ${name} - ${formatPkr(l.unitPrice * l.qty)}${picked}${note}`;
   });
   const who = [
     d.orderType === "delivery" ? `${labels.delivery}: ${d.address}` : labels.pickup,
@@ -149,6 +166,23 @@ function whatsappOrderText(
     d.note ? `Note: ${d.note}` : null,
   ].filter((s): s is string => s !== null);
   return [greeting, ...rows, `${labels.total}: ${formatPkr(priced.total)}`, "", ...who].join("\n");
+}
+
+/** A basket line's deal choices: what is picked, what is still to pick, whether it can be changed. */
+interface LineChoices {
+  /** The line's picks as priced (only ones that still fit the deal). */
+  picks: DealPick[];
+  /** Choice parts with options to pick from that the line hasn't picked in full. */
+  missing: DealChoiceGroup[];
+  /** Some choice part has two or more options on the menu now ("Change"). */
+  changeable: boolean;
+}
+
+function lineChoices(l: CartLine, product: Product | undefined, byId: MenuById): LineChoices | null {
+  if (!product || product.type !== "bundle" || !dealNeedsChoice(product)) return null;
+  const plan = dealChoicePlan(product, byId);
+  const picks = picksFromParts(product, l.parts);
+  return { picks, missing: lineMissing(plan, picks), changeable: plan.ask.length > 0 };
 }
 
 export default function CheckoutSheet({
@@ -187,6 +221,9 @@ export default function CheckoutSheet({
     [items, products, settings.taxPercent],
   );
   const productById = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
+  const menuByIdMap = useMemo(() => menuById(products), [products]);
+  /** Deal line being (re)picked: the "Choose for your deal" sheet over the basket. */
+  const [repick, setRepick] = useState<{ product: Product; ref: WebCartItem; picks: DealPick[] } | null>(null);
   const categoryName = useMemo(() => new Map(categories.map((c) => [c.id, c.name])), [categories]);
 
   const [step, setStep] = useState<Step>("basket");
@@ -198,11 +235,13 @@ export default function CheckoutSheet({
   const [phone, setPhone] = useState(customer?.phone ?? "");
   const [address, setAddress] = useState(customer?.address ?? "");
   const [note, setNote] = useState("");
-  const [location, setLocation] = useState<WebOrderLocation | null>(customer?.location ?? null);
-  const [locStatus, setLocStatus] = useState<LocStatus>("idle");
-  // Last order's pin belongs to last order's address: a new address drops it.
-  const [locFromLastOrder, setLocFromLastOrder] = useState(Boolean(customer?.location));
   const [branchPick, setBranchPick] = useState<string>("");
+  /**
+   * Returning customer: name + number sit in a compact "Ordering as" card until
+   * "Change" (or a name / number error) opens the fields. A first order shows them.
+   */
+  const [contactOpen, setContactOpen] = useState(() => !(customer?.name && customer?.phone));
+  const contactCollapsed = !contactOpen && customer != null;
   const [fieldErr, setFieldErr] = useState<WebOrderCustomerError | null>(null);
   const [submitError, setSubmitError] = useState<SubmitError | null>(null);
   const [busy, setBusy] = useState(false);
@@ -234,9 +273,7 @@ export default function CheckoutSheet({
   const branch = branches.find((b) => b.id === branchId) ?? null;
   const branchName = branch?.name || settings.shopName || "Brovo Bites";
   const freeKm = settings.freeDeliveryKm;
-  const distance = deliveryDistance(branch ?? {}, location, freeKm);
   const isDelivery = orderType === "delivery";
-  const freeDelivery = isDelivery && distance.free;
   const waNumber = settings.whatsappNumber || branch?.phone || "";
   const callNumber = branch?.phone || settings.phone || "";
   const plainWaUrl = buildWhatsAppUrl(waNumber, locale);
@@ -281,7 +318,25 @@ export default function CheckoutSheet({
     });
   }
 
+  /** Open the choose sheet for a basket line (its deal picks, kept where they still fit). */
+  function openRepick(l: CartLine) {
+    const product = productById.get(l.productId);
+    const ref = priced.refOf.get(l.key);
+    if (!product || !ref) return;
+    setRepick({ product, ref, picks: picksFromParts(product, l.parts) });
+  }
+
+  /** A deal line still to pick (its drink…), or undefined. */
+  const linePendingChoice = () =>
+    priced.lines.find((l) => (lineChoices(l, productById.get(l.productId), menuByIdMap)?.missing.length ?? 0) > 0);
+
   function continueToDetails() {
+    // A deal's drink (…) is picked before the details: it goes on the kitchen slip and off stock.
+    const unpicked = linePendingChoice();
+    if (unpicked) {
+      openRepick(unpicked);
+      return;
+    }
     // Deal choices print on the kitchen slip (the printer has no Urdu): fix them here, where they are.
     const bad = priced.lines.find((l) => l.note && urduIn(l.note));
     if (bad) {
@@ -293,40 +348,40 @@ export default function CheckoutSheet({
     goTo("details");
   }
 
-  /** "Not you?": blank details for someone else on this phone, and forget the saved ones. */
-  function clearDetails() {
-    forgetCustomer();
-    setName("");
-    setPhone("");
-    setAddress("");
-    setLocation(null);
-    setLocFromLastOrder(false);
-    setLocStatus("idle");
-    setFieldErr(null);
-    setSubmitError(null);
-    fieldRefs.current.name?.focus();
-  }
+  // Logged out ("Not you? Log out" here, same action as the header's account menu):
+  // this phone forgot the customer — blank details for whoever orders next.
+  useEffect(
+    () =>
+      onLoggedOut(() => {
+        setName("");
+        setPhone("");
+        setAddress("");
+        setFieldErr(null);
+        setSubmitError(null);
+        setContactOpen(true);
+      }),
+    [],
+  );
 
-  function locateMe() {
-    if (!("geolocation" in navigator)) {
-      setLocStatus("failed");
-      return;
-    }
-    setLocStatus("locating");
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setLocation({
-          lat: pos.coords.latitude,
-          lng: pos.coords.longitude,
-          accuracyM: Math.round(pos.coords.accuracy),
-        });
-        setLocFromLastOrder(false);
-        setLocStatus("idle");
-      },
-      (err) => setLocStatus(err.code === err.PERMISSION_DENIED ? "denied" : "failed"),
-      { enableHighAccuracy: true, timeout: 10_000, maximumAge: 60_000 },
-    );
+  /**
+   * Open the name + number fields and focus one once it is on screen (the card
+   * may still be showing: the field renders first, then the focus).
+   */
+  const focusWanted = useRef<{ field: Field; scroll: boolean } | null>(null);
+  const [focusTick, setFocusTick] = useState(0);
+  function openContactAndFocus(field: Field, scroll: boolean) {
+    focusWanted.current = { field, scroll };
+    setContactOpen(true);
+    setFocusTick((n) => n + 1);
   }
+  useEffect(() => {
+    const want = focusWanted.current;
+    if (!want) return;
+    focusWanted.current = null;
+    const el = fieldRefs.current[want.field];
+    el?.focus();
+    if (want.scroll) el?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, [focusTick]);
 
   function fieldOf(err: WebOrderCustomerError): Field | null {
     if (err === "name" || err === "phone" || err === "address") return err;
@@ -341,6 +396,11 @@ export default function CheckoutSheet({
   function showFieldError(err: WebOrderCustomerError) {
     setFieldErr(err);
     const f = fieldOf(err);
+    // Name / number behind the "Ordering as" card: open it first, then focus the field.
+    if ((f === "name" || f === "phone") && contactCollapsed) {
+      openContactAndFocus(f, true);
+      return;
+    }
     const el = f ? fieldRefs.current[f] : null;
     el?.focus();
     el?.scrollIntoView({ block: "center", behavior: "smooth" });
@@ -350,6 +410,13 @@ export default function CheckoutSheet({
     e?.preventDefault();
     if (busy || !priced.items.length) return;
     setSubmitError(null);
+    // A deal still to pick (the menu changed while on this step): back to the basket to pick it.
+    const unpicked = linePendingChoice();
+    if (unpicked) {
+      goTo("basket");
+      openRepick(unpicked);
+      return;
+    }
     // The clock now: a Place order pressed at closing still goes in the grace
     // minutes (the server allows them too); after that, closed.
     if (!windowNow().placeable) {
@@ -360,7 +427,7 @@ export default function CheckoutSheet({
     const v = validateWebOrderCustomer({ name, phone, orderType, address, note });
     if (!v.ok) {
       showFieldError(v.field);
-      setSubmitError({ message: t(FIELD_ERROR[v.field]), whatsapp: false });
+      setSubmitError({ message: t(FIELD_ERROR[v.field]), whatsapp: false, field: v.field });
       return;
     }
     // Deal choices print on the kitchen slip too (the printer has no Urdu).
@@ -374,14 +441,12 @@ export default function CheckoutSheet({
     askPushOnPlace();
     setAsksAlerts(false);
     const c = v.value;
-    const loc = c.orderType === "delivery" && location ? location : undefined;
     const base = {
       branchId,
       orderType: c.orderType,
       name: c.name,
       phone: c.phone,
       ...(c.orderType === "delivery" ? { address: c.address } : {}),
-      ...(loc ? { location: loc } : {}),
       ...(c.note ? { note: c.note } : {}),
       lines: priced.items,
       expectedTotal: priced.total,
@@ -417,13 +482,18 @@ export default function CheckoutSheet({
     }
 
     if (res.ok && data?.ok) {
-      rememberOrder({ id: data.id, secret: attempt.secret, createdAt: new Date().toISOString(), total: data.total });
+      rememberOrder({
+        id: data.id,
+        secret: attempt.secret,
+        createdAt: new Date().toISOString(),
+        total: data.total,
+        orderType: c.orderType,
+      });
       saveCustomer({
         name: c.name,
         phone: c.phone,
         orderType: c.orderType,
         address: c.orderType === "delivery" ? c.address : address.trim(),
-        ...(location ? { location } : {}),
       });
       clearAttempt();
       clearCart();
@@ -451,8 +521,16 @@ export default function CheckoutSheet({
       case "unavailable": {
         const pid = data.productId ?? "";
         const gone = productById.get(pid)?.name || priced.lines.find((l) => l.productId === pid)?.productName;
-        if (pid) removeCartProduct(pid);
         invalidate();
+        // A deal sent with picks: most likely a picked drink (…) went off the menu. The
+        // deal stays; its picks go and the basket asks for them again (fresh menu).
+        if (pid && data.choice && priced.items.some((i) => i.productId === pid && i.picks?.length)) {
+          clearCartPicks(pid);
+          // Shown here; the next Place order opens the choose sheet for it (linePendingChoice).
+          setSubmitError({ message: t("woErrChoiceGone").replace("{name}", gone || t("woErrUnavailableItem")), whatsapp: false });
+          break;
+        }
+        if (pid) removeCartProduct(pid);
         setSubmitError({
           message: t("woErrUnavailable").replace("{name}", gone || t("woErrUnavailableItem")),
           whatsapp: false,
@@ -464,7 +542,7 @@ export default function CheckoutSheet({
         const f = data.code === "urdu" ? "urdu" : data.field;
         if (f === "name" || f === "phone" || f === "address" || f === "urdu" || f === "type") {
           showFieldError(f);
-          setSubmitError({ message: t(FIELD_ERROR[f]), whatsapp: false });
+          setSubmitError({ message: t(FIELD_ERROR[f]), whatsapp: false, field: f });
         } else {
           setSubmitError({ message: t("woErrLines"), whatsapp: true });
         }
@@ -491,6 +569,11 @@ export default function CheckoutSheet({
     }
   }
 
+  /** A different (valid) number than the saved one: it becomes this phone's number after the order. */
+  const typedKey = phoneKey(phone);
+  const newNumber =
+    customer != null && customer.phone !== "" && isMobileKey(typedKey) && typedKey !== phoneKey(customer.phone);
+
   const errFor = (f: Field): string | null => {
     const value = f === "name" ? name : f === "phone" ? phone : f === "address" ? address : note;
     if (f !== "phone" && urduIn(value)) return t("woErrUrdu");
@@ -503,27 +586,9 @@ export default function CheckoutSheet({
     setSubmitError(null);
   };
 
-  const deliveryHint = (() => {
-    if (distance.distanceKm != null) {
-      return {
-        text: t("woDistance").replace("{km}", String(distance.distanceKm)).replace("{branch}", branchName),
-        sub: distance.free ? t("woFreeDelivery") : t("woDeliveryConfirmed"),
-        free: distance.free,
-      };
-    }
-    return {
-      text:
-        location && locStatus === "idle"
-          ? t("woLocationRough")
-          : t("woFreeWithin").replace("{km}", String(freeKm)).replace("{branch}", branchName),
-      sub: location && locStatus === "idle" ? t("woDeliveryConfirmed") : "",
-      free: false,
-    };
-  })();
-
   const itemsLabel = priced.count === 1 ? t("woItemsOne") : t("woItems").replace("{n}", String(priced.count));
 
-  /** The bill: Subtotal only when something sits between it and Total; Delivery once the type is Delivery and (on step 1) the distance is known. */
+  /** The bill: Subtotal only when something sits between it and Total; a Delivery row (charge confirmed by the restaurant) on the details step. */
   function bill(withDelivery: boolean) {
     const taxRow = priced.taxAmount > 0;
     if (!taxRow && !withDelivery && !onDetails) {
@@ -551,7 +616,7 @@ export default function CheckoutSheet({
         {withDelivery ? (
           <div>
             <dt>{t("woDeliveryRow")}</dt>
-            <dd className={freeDelivery ? "wo-free" : "wo-muted"}>{freeDelivery ? t("woFree") : t("woByRestaurant")}</dd>
+            <dd className="wo-muted">{t("woByRestaurant")}</dd>
           </div>
         ) : null}
         <div className="wo-total-row">
@@ -775,11 +840,19 @@ export default function CheckoutSheet({
         {priced.lines.map((l) => {
           const product = productById.get(l.productId);
           const isDeal = product?.type === "bundle";
-          const raw = items.find((i) => i.productId === l.productId && (i.variationId ?? "") === (l.variationId ?? ""));
+          // The stored line behind it (qty / note / picks change that one).
+          const raw = priced.refOf.get(l.key);
+          const rawPicks = raw?.picks;
+          const rawQty = raw?.qty ?? l.qty;
+          const choices = lineChoices(l, product, menuByIdMap);
+          // What is in the deal as sold: the picks in place of their choice ("Fizzup 350ml").
           const contents =
             isDeal && product
-              ? product.dealItems.map((d) => (d.qty > 1 ? `${d.qty}× ${d.label}` : d.label)).join(" · ")
+              ? l.parts?.length
+                ? l.parts.map((p) => (p.qty > 1 ? `${p.qty}× ${p.label}` : p.label)).join(" · ")
+                : product.dealItems.map((d) => (d.qty > 1 && !d.pieces ? `${d.qty}× ${d.label}` : d.label)).join(" · ")
               : "";
+          const picked = (l.parts ?? []).filter((p) => p.choiceOf && p.qty > 0);
           const sub = [l.variationLabel, contents].filter(Boolean).join(" · ");
           const photo = product
             ? resolveProductImage(product.imageUrl, product.name, categoryName.get(product.categoryId))
@@ -829,7 +902,7 @@ export default function CheckoutSheet({
                       <button
                         type="button"
                         className="wo-pill-btn is-remove"
-                        onClick={() => setCartQty(l.productId, l.variationId, 0)}
+                        onClick={() => setCartQty(l.productId, l.variationId, 0, rawPicks)}
                         aria-label={t("woRemoveItem").replace("{name}", lineName)}
                         title={t("woRemove")}
                       >
@@ -839,7 +912,7 @@ export default function CheckoutSheet({
                       <button
                         type="button"
                         className="wo-pill-btn"
-                        onClick={() => setCartQty(l.productId, l.variationId, l.qty - 1)}
+                        onClick={() => setCartQty(l.productId, l.variationId, rawQty - 1, rawPicks)}
                         aria-label={t("woOneLess")}
                       >
                         <MinusIcon size={14} />
@@ -852,7 +925,7 @@ export default function CheckoutSheet({
                       type="button"
                       className="wo-pill-btn"
                       onClick={(e) => {
-                        if (windowNow().open) setCartQty(l.productId, l.variationId, l.qty + 1);
+                        if (windowNow().open) setCartQty(l.productId, l.variationId, rawQty + 1, rawPicks);
                         else nudgeClosed(e.currentTarget);
                       }}
                       disabled={atMax}
@@ -862,6 +935,44 @@ export default function CheckoutSheet({
                     </button>
                   </div>
                 </div>
+                {choices && (picked.length > 0 || choices.missing.length > 0) ? (
+                  // The deal's picks (its drink…) with Change; a choice still to pick asks for it.
+                  <div className="wo-line-picks">
+                    {picked.map((p, i) => (
+                      <span key={`${p.productId}:${p.variationId ?? ""}:${i}`} className="wo-line-pick">
+                        {p.qty > 1 ? (
+                          <span className="wo-line-pick-qty" dir="ltr">
+                            {p.qty}×
+                          </span>
+                        ) : null}
+                        <bdi>{p.label}</bdi>
+                      </span>
+                    ))}
+                    {choices.missing.map((g) => (
+                      <button
+                        key={g.part}
+                        type="button"
+                        className="wo-line-pick is-needed"
+                        onClick={() => openRepick(l)}
+                        data-testid="wo-choose-needed"
+                      >
+                        <PlusIcon size={12} />
+                        {t("woChooseNeeded").replace("{label}", g.label)}
+                      </button>
+                    ))}
+                    {choices.changeable && choices.missing.length === 0 ? (
+                      <button
+                        type="button"
+                        className="wo-line-pick-change"
+                        onClick={() => openRepick(l)}
+                        aria-label={`${t("woChooseChange")}: ${l.productName}`}
+                        data-testid="wo-choose-change"
+                      >
+                        {t("woChooseChange")}
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
                 {isDeal ? (
                   showChoices ? (
                     <label className="wo-choices">
@@ -882,7 +993,7 @@ export default function CheckoutSheet({
                           if (e.key === "Enter") e.currentTarget.blur();
                         }}
                         onChange={(e) => {
-                          setCartNote(l.productId, l.variationId, e.target.value);
+                          setCartNote(l.productId, l.variationId, e.target.value, rawPicks);
                           setSubmitError(null);
                         }}
                         aria-invalid={urduIn(noteValue) ? true : undefined}
@@ -910,7 +1021,7 @@ export default function CheckoutSheet({
         })}
       </ul>
 
-      <div className="wo-bill">{bill(isDelivery && distance.distanceKm != null)}</div>
+      <div className="wo-bill">{bill(false)}</div>
     </>
   );
 
@@ -980,20 +1091,22 @@ export default function CheckoutSheet({
         ) : (
           <>
             <label className="wo-field">
-              <span className="wo-label">{t("woAddress")}</span>
+              <span id="wo-address-label" className="wo-label">
+                {t("woAddress")}
+              </span>
               <textarea
                 ref={(el) => {
                   fieldRefs.current.address = el;
                 }}
+                // A <textarea>'s text counts toward its <label>'s name (so does the error line): name it
+                // by the label text only, as Name and Mobile are.
+                aria-labelledby="wo-address-label"
+                aria-describedby={errFor("address") ? "wo-address-error" : undefined}
                 className="wo-input wo-textarea"
                 value={address}
                 onChange={(e) => {
                   setAddress(e.target.value);
                   clearErr("address");
-                  if (locFromLastOrder) {
-                    setLocation(null);
-                    setLocFromLastOrder(false);
-                  }
                 }}
                 placeholder={t("woAddressHint")}
                 maxLength={WEB_ORDER_LIMITS.addressMax}
@@ -1003,27 +1116,15 @@ export default function CheckoutSheet({
                 aria-invalid={errFor("address") ? true : undefined}
                 dir="auto"
               />
-              {errFor("address") ? <span className="wo-field-error">{errFor("address")}</span> : null}
+              {errFor("address") ? (
+                <span id="wo-address-error" className="wo-field-error">
+                  {errFor("address")}
+                </span>
+              ) : null}
             </label>
-            <div className="wo-location">
-              <button type="button" className="wo-locate-btn" onClick={locateMe} disabled={locStatus === "locating"}>
-                <LocateIcon />
-                {locStatus === "locating" ? t("woLocating") : t("woUseLocation")}
-              </button>
-              <p className={`wo-location-text${deliveryHint.free ? " wo-free" : ""}`} aria-live="polite">
-                {locStatus === "denied"
-                  ? t("woLocationDenied")
-                  : locStatus === "failed"
-                    ? t("woLocationFailed")
-                    : deliveryHint.text}
-                {deliveryHint.sub && locStatus !== "denied" && locStatus !== "failed" ? (
-                  <>
-                    {" · "}
-                    <strong>{deliveryHint.sub}</strong>
-                  </>
-                ) : null}
-              </p>
-            </div>
+            <p className="wo-location-text" data-testid="wo-free-within">
+              {t("woFreeWithin").replaceAll("{km}", String(freeKm))}
+            </p>
           </>
         )}
       </fieldset>
@@ -1032,76 +1133,135 @@ export default function CheckoutSheet({
         <legend className="wo-legend wo-legend-row">
           <span>{t("woCkContact")}</span>
         </legend>
+        {contactCollapsed ? (
+          <div className="wo-contact-card" data-testid="wo-contact-card">
+            <span className="wo-account-avatar wo-contact-avatar" aria-hidden>
+              <PersonIcon size={20} />
+            </span>
+            <span className="wo-contact-text">
+              <span className="wo-contact-kicker">{t("woOrderingAs")}</span>
+              <span className="wo-contact-name" data-testid="wo-contact-name" dir="auto">
+                {name}
+              </span>
+              <span className="wo-contact-phone" dir="ltr" data-testid="wo-contact-phone">
+                {displayPhone(phone)}
+              </span>
+            </span>
+            <button
+              type="button"
+              className="wo-contact-change"
+              onClick={() => openContactAndFocus("name", false)}
+              aria-label={t("woContactChangeLabel")}
+              aria-expanded={false}
+              data-testid="wo-contact-change"
+            >
+              {t("woContactChange")}
+            </button>
+          </div>
+        ) : (
+          <>
+            <label className="wo-field">
+              <span id="wo-name-label" className="wo-label">
+                {t("woName")}
+              </span>
+              <input
+                ref={(el) => {
+                  fieldRefs.current.name = el;
+                }}
+                // The helper / error line sits inside this <label>: name the field by its label only
+                // (the helper stays its description).
+                aria-labelledby="wo-name-label"
+                type="text"
+                className="wo-input"
+                value={name}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  clearErr("name");
+                }}
+                maxLength={WEB_ORDER_LIMITS.nameMax}
+                autoComplete="name"
+                autoCapitalize="words"
+                enterKeyHint="next"
+                required
+                aria-invalid={errFor("name") ? true : undefined}
+                aria-describedby="wo-english-hint"
+                dir="auto"
+              />
+              {errFor("name") ? (
+                <span className="wo-field-error">{errFor("name")}</span>
+              ) : (
+                <span id="wo-english-hint" className="wo-field-help">
+                  {t("woEnglishHint")}
+                </span>
+              )}
+            </label>
+            <label className="wo-field">
+              <span id="wo-phone-label" className="wo-label">
+                {t("woPhone")}
+              </span>
+              <input
+                ref={(el) => {
+                  fieldRefs.current.phone = el;
+                }}
+                // Like Name: the error / new-number line sits inside the <label>, so name the field by
+                // its label only and let that line describe it.
+                aria-labelledby="wo-phone-label"
+                aria-describedby={errFor("phone") ? "wo-phone-error" : newNumber ? "wo-new-number" : undefined}
+                type="tel"
+                inputMode="tel"
+                className="wo-input wo-input-ltr"
+                value={phone}
+                onChange={(e) => {
+                  setPhone(e.target.value);
+                  clearErr("phone");
+                }}
+                placeholder="03XXXXXXXXX"
+                maxLength={20}
+                autoComplete="tel"
+                enterKeyHint="next"
+                required
+                aria-invalid={errFor("phone") ? true : undefined}
+                dir="ltr"
+              />
+              {errFor("phone") ? (
+                <span id="wo-phone-error" className="wo-field-error">
+                  {errFor("phone")}
+                </span>
+              ) : newNumber ? (
+                <span id="wo-new-number" className="wo-field-help wo-new-number" data-testid="wo-new-number">
+                  {t("woNewNumberHint")}
+                </span>
+              ) : null}
+            </label>
+          </>
+        )}
         {customer ? (
-          <button type="button" className="wo-text-btn wo-not-you" onClick={clearDetails} data-testid="wo-not-you">
-            {t("woNotYou")}
-          </button>
+          <div className="wo-not-you-row">
+            <LogOutBox
+              testId="wo-not-you"
+              triggerClassName="wo-text-btn wo-not-you"
+              trigger={
+                <>
+                  {t("woNotYou")} <strong>{t("woLogout")}</strong>
+                </>
+              }
+              onDone={() => openContactAndFocus("name", false)}
+            />
+          </div>
         ) : null}
         <label className="wo-field">
-          <span id="wo-name-label" className="wo-label">
-            {t("woName")}
+          <span id="wo-note-label" className="wo-label">
+            {t("woNote")}
           </span>
-          <input
-            ref={(el) => {
-              fieldRefs.current.name = el;
-            }}
-            // The helper / error line sits inside this <label>: name the field by its label only
-            // (the helper stays its description).
-            aria-labelledby="wo-name-label"
-            type="text"
-            className="wo-input"
-            value={name}
-            onChange={(e) => {
-              setName(e.target.value);
-              clearErr("name");
-            }}
-            maxLength={WEB_ORDER_LIMITS.nameMax}
-            autoComplete="name"
-            autoCapitalize="words"
-            enterKeyHint="next"
-            required
-            aria-invalid={errFor("name") ? true : undefined}
-            aria-describedby="wo-english-hint"
-            dir="auto"
-          />
-          {errFor("name") ? (
-            <span className="wo-field-error">{errFor("name")}</span>
-          ) : (
-            <span id="wo-english-hint" className="wo-field-help">
-              {t("woEnglishHint")}
-            </span>
-          )}
-        </label>
-        <label className="wo-field">
-          <span className="wo-label">{t("woPhone")}</span>
-          <input
-            ref={(el) => {
-              fieldRefs.current.phone = el;
-            }}
-            type="tel"
-            inputMode="tel"
-            className="wo-input wo-input-ltr"
-            value={phone}
-            onChange={(e) => {
-              setPhone(e.target.value);
-              clearErr("phone");
-            }}
-            placeholder="03XXXXXXXXX"
-            maxLength={20}
-            autoComplete="tel"
-            enterKeyHint="next"
-            required
-            aria-invalid={errFor("phone") ? true : undefined}
-            dir="ltr"
-          />
-          {errFor("phone") ? <span className="wo-field-error">{errFor("phone")}</span> : null}
-        </label>
-        <label className="wo-field">
-          <span className="wo-label">{t("woNote")}</span>
           <input
             ref={(el) => {
               fieldRefs.current.note = el;
             }}
+            // Like Name / Mobile: the error line sits inside the <label>, so name the field by its
+            // label only and let the error describe it.
+            aria-labelledby="wo-note-label"
+            aria-describedby={errFor("note") ? "wo-note-error" : undefined}
+            aria-invalid={errFor("note") ? true : undefined}
             type="text"
             className="wo-input"
             value={note}
@@ -1114,7 +1274,11 @@ export default function CheckoutSheet({
             enterKeyHint="done"
             dir="auto"
           />
-          {errFor("note") ? <span className="wo-field-error">{errFor("note")}</span> : null}
+          {errFor("note") ? (
+            <span id="wo-note-error" className="wo-field-error">
+              {errFor("note")}
+            </span>
+          ) : null}
         </label>
         {/* Honeypot: people never see or fill it; form-filling bots do. */}
         <input ref={honeypotRef} type="text" tabIndex={-1} autoComplete="off" className="wo-hp" aria-hidden defaultValue="" />
@@ -1125,45 +1289,62 @@ export default function CheckoutSheet({
   );
 
   return (
-    <BottomSheet
-      title={title}
-      headStart={backButton}
-      subhead={closedLine}
-      bodyRef={bodyRef}
-      label={t("woCartTitle")}
-      closeLabel={t("woClose")}
-      onClose={onClose}
-      className={`wo-checkout${onDetails ? " is-details" : ""}`}
-      footer={footer}
-    >
-      {empty ? (
-        <>
-          {errorBox}
-          <div className="wo-empty" data-testid="wo-basket-empty">
-            <span className="wo-empty-art" aria-hidden>
-              <BucketArt className="wo-empty-bucket" />
-              <span className="wo-empty-logo">
-                <BrandLogo size="sm" />
+    <>
+      <BottomSheet
+        title={title}
+        headStart={backButton}
+        subhead={closedLine}
+        bodyRef={bodyRef}
+        label={t("woCartTitle")}
+        closeLabel={t("woClose")}
+        onClose={onClose}
+        className={`wo-checkout${onDetails ? " is-details" : ""}`}
+        footer={footer}
+      >
+        {empty ? (
+          <>
+            {errorBox}
+            <div className="wo-empty" data-testid="wo-basket-empty">
+              <span className="wo-empty-art" aria-hidden>
+                <BucketArt className="wo-empty-bucket" />
+                <span className="wo-empty-logo">
+                  <BrandLogo size="sm" />
+                </span>
               </span>
-            </span>
-            <p className="wo-empty-title">{t("woCartEmpty")}</p>
-            <p className="wo-empty-hint">{t("woCartEmptyHint")}</p>
-            <button
-              ref={seeMenuRef}
-              type="button"
-              className="wo-primary wo-primary-inline"
-              onClick={onBrowseMenu ?? onClose}
-            >
-              {t("woSeeMenu")}
-              <ArrowIcon />
-            </button>
+              <p className="wo-empty-title">{t("woCartEmpty")}</p>
+              <p className="wo-empty-hint">{t("woCartEmptyHint")}</p>
+              <button
+                ref={seeMenuRef}
+                type="button"
+                className="wo-primary wo-primary-inline"
+                onClick={onBrowseMenu ?? onClose}
+              >
+                {t("woSeeMenu")}
+                <ArrowIcon />
+              </button>
+            </div>
+          </>
+        ) : (
+          <div key={onDetails ? "details" : "basket"} className="wo-step" data-dir={stepDir ?? undefined}>
+            {onDetails ? detailsStep : basketStep}
           </div>
-        </>
-      ) : (
-        <div key={onDetails ? "details" : "basket"} className="wo-step" data-dir={stepDir ?? undefined}>
-          {onDetails ? detailsStep : basketStep}
-        </div>
-      )}
-    </BottomSheet>
+        )}
+      </BottomSheet>
+      {repick ? (
+        <DealChoiceSheet
+          product={repick.product}
+          byId={menuByIdMap}
+          categoryName={(id) => categoryName.get(id)}
+          current={repick.picks}
+          mode="change"
+          onConfirm={(picks) => {
+            repickCartLine(repick.ref, picks);
+            setRepick(null);
+            setSubmitError(null);
+          }}
+          onClose={() => setRepick(null)}
+        />
+      ) : null}
+    </>
   );
 }

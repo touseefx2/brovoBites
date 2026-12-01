@@ -6,10 +6,10 @@
  *
  * Pure helpers shared by the website, the API route and the POS.
  */
-import { addToCart, cartLineKey } from "./cart";
+import { addToCart, checkDealPicks, dealLineKey } from "./cart";
 import { isMobileKey, phoneKey } from "./customers";
 import { computeOrderTotals } from "./totals";
-import type { CartLine, Order, Product } from "./types";
+import type { CartLine, DealPick, Order, Product } from "./types";
 import { CUSTOM_DEAL_ID } from "./types";
 
 export type WebOrderStatus = "new" | "confirmed" | "cancelled";
@@ -54,8 +54,13 @@ export function readyInParts(min: number): { hours: number; minutes: number } {
 }
 
 export const WEB_ORDER_LIMITS = {
-  maxLines: 30,
-  maxQty: 20,
+  /**
+   * No business limit — the customer orders as much as they like. Only what
+   * the system can hold: a sale keeps at most 300 lines (firestore.rules,
+   * orders), so a web order can't have more or Confirm could never save it.
+   */
+  maxLines: 300,
+  maxQty: 9999,
   nameMax: 60,
   addressMax: 200,
   noteMax: 200,
@@ -105,6 +110,8 @@ export interface WebOrderLineInput {
   qty: number;
   /** "Your choices" for a deal (e.g. "Salad: Russian, Dip: garlic"). */
   note?: string;
+  /** A deal's picked items ("Chilled Drink" → Fizzup 350ml), see DealPick. */
+  picks?: DealPick[];
 }
 
 /** The web order doc (dates as ISO strings once parsed). */
@@ -266,7 +273,9 @@ export type WebOrderPriceError =
   | { code: "too_many_lines" }
   | { code: "bad_qty"; productId: string }
   | { code: "unavailable"; productId: string }
-  | { code: "bad_size"; productId: string };
+  | { code: "bad_size"; productId: string }
+  /** A deal pick that isn't one of the deal's options (or too many / too few of a part). */
+  | { code: "bad_choice"; productId: string };
 
 export interface WebOrderPriced {
   lines: CartLine[];
@@ -286,10 +295,24 @@ export function priceWebOrder(
   input: readonly WebOrderLineInput[],
   products: ReadonlyMap<string, Product> | readonly Product[],
   taxPercent: number,
+  /**
+   * Items a deal's pick may be (default: `products`). The server passes every
+   * active item it read, whatever its category: a drink inside a deal is on
+   * sale while the item is, even if its own category is hidden online.
+   */
+  pickProducts?: ReadonlyMap<string, Product>,
 ): { ok: true; value: WebOrderPriced } | { ok: false; error: WebOrderPriceError } {
   const byId: ReadonlyMap<string, Product> = Array.isArray(products)
     ? new Map((products as readonly Product[]).map((p) => [p.id, p]))
     : (products as ReadonlyMap<string, Product>);
+  const pickById = pickProducts ?? byId;
+  /** The picked item is still sold, in that size (a sized item only by a size it has). */
+  const pickOnSale = (x: DealPick) => {
+    const item = pickById.get(x.productId);
+    if (!item || !item.isActive) return false;
+    if (x.variationId) return item.variations.some((v) => v.id === x.variationId);
+    return item.type !== "sized";
+  };
   if (input.length === 0) return { ok: false, error: { code: "empty" } };
   if (input.length > WEB_ORDER_LIMITS.maxLines) return { ok: false, error: { code: "too_many_lines" } };
 
@@ -312,8 +335,20 @@ export function priceWebOrder(
       return { ok: false, error: { code: "bad_size", productId: l.productId } };
     }
     const variationId = p.type === "sized" ? l.variationId : undefined;
-    lines = addToCart(lines, p, qty, variationId);
-    const key = cartLineKey(p.id, variationId);
+    // Picks must be the deal's own options, each still on the menu. A part
+    // left unpicked (an older page) is allowed: it sells as its name, and the
+    // counter picks it at Confirm.
+    let picks: DealPick[] = [];
+    if (l.picks?.length) {
+      const checked = checkDealPicks(p, l.picks, { allowMissing: true });
+      if (!checked.ok) return { ok: false, error: { code: "bad_choice", productId: l.productId } };
+      if (!checked.picks.every(pickOnSale)) {
+        return { ok: false, error: { code: "bad_choice", productId: l.productId } };
+      }
+      picks = checked.picks;
+    }
+    lines = addToCart(lines, p, qty, variationId, picks);
+    const key = dealLineKey(p.id, variationId, picks);
     const note = cleanWebText(l.note, WEB_ORDER_LIMITS.lineNoteMax);
     if (note) notes.set(key, [...(notes.get(key) ?? []), note]);
   }

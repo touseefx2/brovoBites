@@ -808,7 +808,7 @@ export function MenuShowcase({ manage = false }: MenuShowcaseProps) {
                                 <p className="landing-item-deal">
                                   {product.dealItems
                                     .map((d) =>
-                                      d.qty > 1
+                                      d.qty > 1 && !d.pieces
                                         ? `${d.qty}× ${d.label}`
                                         : d.label,
                                     )

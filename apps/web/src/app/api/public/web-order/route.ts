@@ -1,5 +1,5 @@
 import { getAdminDb } from "@/lib/firebase/admin";
-import { parsePlaceWebOrderBody } from "@/lib/server/web-order-body";
+import { parsePlaceWebOrderBody, WEB_ORDER_PLACE_MAX_BODY_BYTES } from "@/lib/server/web-order-body";
 import { clientIp, ipRateKey, noStoreJson, readWebOrderRequest, webOrderIpBucket } from "@/lib/server/web-order-http";
 import { placeWebOrder } from "@/lib/server/web-order-place";
 import type { PlaceWebOrderResponse } from "@/lib/web-orders/api-types";
@@ -15,7 +15,8 @@ export const dynamic = "force-dynamic";
 export async function POST(req: Request) {
   const res = (body: PlaceWebOrderResponse, status: number) => noStoreJson(body, status);
   try {
-    const read = await readWebOrderRequest(req);
+    // A whole order: the biggest the limits allow (the small routes keep 16 KB).
+    const read = await readWebOrderRequest(req, WEB_ORDER_PLACE_MAX_BODY_BYTES);
     if (!read.ok) return read.response;
 
     const parsed = parsePlaceWebOrderBody(read.value);

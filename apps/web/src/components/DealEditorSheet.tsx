@@ -1,9 +1,20 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import type { CartLine, Category, OrderItemPart, Product } from "@bravobites/domain";
-import { CUSTOM_DEAL_ID, dealParts, formatPkr, money, packOfSize, splitPack } from "@bravobites/domain";
+import type { CartLine, Category, DealChoiceOption, OrderItemPart, Product } from "@bravobites/domain";
+import {
+  CUSTOM_DEAL_ID,
+  dealChoiceGroups,
+  dealParts,
+  dealPartsWithPicks,
+  formatPkr,
+  money,
+  packOfSize,
+  picksFromParts,
+  splitPack,
+} from "@bravobites/domain";
 import { useLocale } from "@/i18n/locale-context";
+import { choiceAvailable } from "@/components/DealChoiceSheet";
 
 /** What the editor hands back: the line's new deal fields. */
 export type DealEditResult = {
@@ -45,6 +56,8 @@ type Row = {
   sizeLabel?: string;
   /** Part of the deal: how many the deal comes with (put back to it; staff can't go above). */
   baseQty?: number;
+  /** The pick for the deal's choice part of this name ("Chilled Drink") — switchable, kept on the part. */
+  choiceOf?: string;
 };
 
 /** Name as it shows / prints: pack rows say how many pieces, sized rows their size. */
@@ -156,6 +169,7 @@ function partToRow(part: OrderItemPart, menu: Product[]): Row {
     noStock: part.noStock,
     priceText: part.price == null ? null : String(part.price),
     menuPrice,
+    ...(part.choiceOf ? { choiceOf: part.choiceOf } : {}),
   };
   // A price still at the menu's keeps following qty / size; a typed one stays.
   const auto = autoPriceOf(row, row.qty);
@@ -319,7 +333,12 @@ export function DealEditorSheet({
   const [baseline] = useState(() => {
     if (!isDeal) return { parts: [] as OrderItemPart[], price: 0, rows: [] as Row[] };
     const snapshot = line && !line.changed && line.parts?.length ? line : undefined;
-    const parts = snapshot ? snapshot.parts! : (dealParts(product!) ?? []);
+    // A changed line goes back to the menu deal with the picks it has (its drink stays chosen).
+    const parts = snapshot
+      ? snapshot.parts!
+      : ((line?.parts?.length
+          ? dealPartsWithPicks(product!, picksFromParts(product!, line.parts))
+          : dealParts(product!)) ?? []);
     const price = snapshot ? money(snapshot.unitPrice) : money(product!.basePrice);
     return { parts, price, rows: parts.map((p) => partToRow(p, menu)) };
   });
@@ -347,6 +366,41 @@ export function DealEditorSheet({
   );
   const [catId, setCatId] = useState("all");
   const [query, setQuery] = useState("");
+
+  // The deal's choice parts ("Chilled Drink": Cola / Fizzup / Water). A row is
+  // one when it is a pick (choiceOf) or the part still unpicked (its name, no item).
+  const choiceGroups = useMemo(() => (isDeal ? dealChoiceGroups(product!) : []), [isDeal, product]);
+  const choiceOk = useMemo(() => choiceAvailable(menu), [menu]);
+  const groupOfRow = (r: Row) =>
+    r.priceText !== null
+      ? undefined
+      : choiceGroups.find((g) =>
+          r.choiceOf ? norm(g.label) === norm(r.choiceOf) : !r.productId && norm(g.label) === norm(r.label),
+        );
+  const isRowOption = (r: Row, o: DealChoiceOption) =>
+    r.productId === o.productId && (r.variationId ?? "") === (o.variationId ?? "");
+
+  /** Switch a choice row to another of the deal's options (the drink) — same slot, same qty. */
+  function switchChoice(id: string, label: string, o: DealChoiceOption) {
+    const p = menu.find((m) => m.id === o.productId);
+    setRows((rs) =>
+      rs.map((r) => {
+        if (r.id !== id) return r;
+        const qty = r.pack ? Math.max(1, Math.round(r.qty / r.pack)) : r.qty;
+        return {
+          id: r.id,
+          productId: o.productId,
+          ...(o.variationId ? { variationId: o.variationId } : {}),
+          label: o.label,
+          qty,
+          priceText: null,
+          ...(p ? { menuPrice: menuPriceOf(p, o.variationId) } : {}),
+          ...(r.baseQty != null ? { baseQty: r.pack ? qty : r.baseQty } : {}),
+          choiceOf: label,
+        };
+      }),
+    );
+  }
 
   const dealRows = rows.filter((r) => r.priceText === null);
   const extraRows = rows.filter((r) => r.priceText !== null);
@@ -462,6 +516,7 @@ export function DealEditorSheet({
       ...(r.productId ? { productId: r.productId } : {}),
       ...(variationId ? { variationId } : {}),
       ...(r.noStock ? { noStock: true } : {}),
+      ...(r.choiceOf && r.priceText === null ? { choiceOf: r.choiceOf } : {}),
     };
   }
 
@@ -478,10 +533,17 @@ export function DealEditorSheet({
         kept.length === baseline.rows.length &&
         kept.every((r, i) => {
           const b = baseline.rows[i]!;
-          return r.priceText === null && r.qty === b.qty && r.label === b.label;
+          if (r.priceText !== null || r.qty !== b.qty) return false;
+          // Another pick for the same choice part (Fizzup → Cola) is still the menu deal.
+          const gb = groupOfRow(b);
+          const gr = groupOfRow(r);
+          if (gb || gr) return gb === gr;
+          return r.label === b.label;
         });
       if (unchanged) {
-        onSave({ productId: p.id, productName: p.name, unitPrice: baseline.price, parts: baseline.parts, changed: false });
+        // Same deal; only the picks may differ — the caller re-keys the line by them.
+        const partsNow = baseline.parts.map((bp, i) => (groupOfRow(kept[i]!) ? toPart(kept[i]!) : bp));
+        onSave({ productId: p.id, productName: p.name, unitPrice: baseline.price, parts: partsNow, changed: false });
         return;
       }
       onSave({ productId: p.id, productName: p.name, unitPrice, parts, changed: true });
@@ -661,6 +723,32 @@ export function DealEditorSheet({
                           />
                         ) : null}
                       </div>
+                      {(() => {
+                        // Choice part: its other options as quick chips (switch the drink in place).
+                        const g = r.qty > 0 ? groupOfRow(r) : undefined;
+                        if (!g) return null;
+                        const opts = g.options.filter((o) => choiceOk(o) || isRowOption(r, o));
+                        if (opts.length === 0 || (opts.length === 1 && isRowOption(r, opts[0]!))) return null;
+                        return (
+                          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                            <span className="pos-deal-section me-1">{g.label}</span>
+                            {opts.map((o) => {
+                              const on = isRowOption(r, o);
+                              return (
+                                <button
+                                  key={`${o.productId}|${o.variationId ?? ""}`}
+                                  type="button"
+                                  className={`pos-deal-pcs is-size ${on ? "is-active" : ""}`}
+                                  aria-pressed={on}
+                                  onClick={() => switchChoice(r.id, g.label, o)}
+                                >
+                                  {o.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        );
+                      })()}
                       {r.pack && r.qty > 0 ? (
                         <>
                           <PiecesChips

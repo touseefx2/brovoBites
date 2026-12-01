@@ -7,8 +7,9 @@
  * business day before — for a customer who calls the next day). Styled like
  * Recent orders. Tapping a card opens WebOrderConfirmDialog (Confirm / Cancel,
  * or read-only once handled). A handled order moves Ready / On the way →
- * Picked up / Delivered; "Cancel order" on a confirmed one opens its sale
- * (OrderDetailSheet, with its permissions) through `onOpenSale`.
+ * Picked up / Delivered; "Cancel order" on a confirmed, not-yet-done one opens
+ * its sale (OrderDetailSheet, with its permissions) through `onOpenSale`. A done
+ * order (Picked up / Delivered) shows no Cancel — Recent orders still can.
  */
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -332,7 +333,9 @@ export function WebOrdersDialog(props: Props) {
               {t(woStepKey(s, isDelivery))}
             </button>
           ))}
-          {!saleCancelled && !needsFinish && props.onOpenSale ? (
+          {/* Picked up / Delivered = finished: no Cancel here (the owner can still
+              cancel / refund the sale from Recent orders). */}
+          {!saleCancelled && !needsFinish && f !== "done" && props.onOpenSale ? (
             <button
               type="button"
               className="btn btn-ghost btn-sm wo-sale-cancel-btn"

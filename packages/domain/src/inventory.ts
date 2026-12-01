@@ -1,3 +1,4 @@
+import { packOfSize, splitPack } from "./cart";
 import type { InventoryItem, StockMovement, StockUnit } from "./types";
 
 /**
@@ -25,6 +26,40 @@ export function labelNamesSize(label: string, sizeLabel: string): boolean {
   const text = label.trim().toLowerCase().replace(/\s+/g, " ");
   const escaped = size.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, "u").test(text);
+}
+
+/**
+ * Stock units one sold unit takes. A pack item ("Nuggets (6 pcs)", or a size
+ * named "12 pcs") whose stock row counts pieces (unit "pcs") takes its pieces —
+ * 120 pcs in stock, one "Nuggets (6 pcs)" sold → 114. Anything else takes 1:
+ * a bottle, a burger, or a pack counted in packs.
+ */
+export function stockUnitsPerSale(
+  inv: Pick<InventoryItem, "unit">,
+  sold: { name?: string; sizeLabel?: string; label?: string; pack?: number },
+): number {
+  if (inv.unit !== "pcs") return 1;
+  return (
+    packOfSize(sold.sizeLabel ?? "") ||
+    splitPack(sold.name ?? "").pack ||
+    splitPack(sold.label ?? "").pack ||
+    (sold.pack && sold.pack > 1 ? sold.pack : 0) ||
+    1
+  );
+}
+
+/**
+ * Stock units a deal part takes, per one deal: loose pieces ("Nuggets (2 pcs)")
+ * are exactly those pieces when the row counts pieces; else part qty × units per sale.
+ */
+export function stockUnitsOfPart(
+  inv: Pick<InventoryItem, "unit">,
+  part: { qty: number; pieces?: number; pack?: number; label?: string },
+  sold: { name?: string; sizeLabel?: string },
+): number {
+  const per = stockUnitsPerSale(inv, { ...sold, label: part.label, pack: part.pack });
+  if (part.pieces && per > 1) return part.pieces;
+  return part.qty * per;
 }
 
 export function inventoryItemName(item: Pick<InventoryItem, "productName" | "variationLabel">): string {

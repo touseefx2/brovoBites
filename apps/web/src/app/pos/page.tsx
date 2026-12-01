@@ -2,9 +2,12 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import type { Branch, CartLine, Category, DiscountType, OrderType, Product } from "@bravobites/domain";
+import type { Branch, CartLine, Category, DealPick, DiscountType, OrderType, Product } from "@bravobites/domain";
 import {
   addToCart,
+  dealNeedsChoice,
+  picksFromParts,
+  swapPicksInParts,
   businessDateKey,
   businessDayHoursFromSettings,
   canAddExpenses,
@@ -35,6 +38,8 @@ import { PosThemeToggle } from "@/components/PosThemeToggle";
 import { BrandLogo } from "@/components/Brand";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { DealEditorSheet, type DealEditResult } from "@/components/DealEditorSheet";
+import { autoPicks, DealChoiceSheet, missingChoices } from "@/components/DealChoiceSheet";
+import { useStockLookup } from "@/lib/use-stock-lookup";
 import { CustomerPicker } from "@/components/CustomerPicker";
 import { onCustomersSnapshot, saveCustomerNote } from "@/lib/customers";
 import { CUSTOMER_OUTBOX_EVENT, queuedCustomerKeys } from "@/lib/customer-outbox";
@@ -93,6 +98,7 @@ import {
   subscribeShopClock,
 } from "@/lib/shop-clock";
 import { resolveCategoryImage, resolveProductImage } from "@/lib/menu-images";
+import { cdnThumb } from "@/lib/image-cdn";
 import { useWebOrderAlert } from "@/lib/web-orders/alert";
 import { useWebOrderFeed, useWebOrderFinish } from "@/components/web-orders/useWebOrderFeed";
 import { WebOrdersBanner } from "@/components/web-orders/WebOrdersBanner";
@@ -125,6 +131,48 @@ function todayStartIso(settings: ShopSettings | null): string {
   return startOfBusinessDay(businessDateKey(shopNow(), hours), hours).toISOString();
 }
 
+/**
+ * A deal line with other picks (drink), keyed like addToCart (same deal + same
+ * picks = one line): merged into an identical plain line if there is one,
+ * else rebuilt in place as the plain menu deal — qty and kitchen note kept.
+ */
+function withLinePicks(lines: CartLine[], lineKey: string, product: Product, picks: readonly DealPick[]): CartLine[] {
+  const target = lines.find((l) => l.key === lineKey);
+  if (!target) return lines;
+  const fresh = addToCart([], product, target.qty, target.variationId, picks)[0];
+  if (!fresh) return lines;
+  // Only the picks change: the rest of a plain line stays as it was added / sold.
+  const built: CartLine =
+    !target.changed && target.parts?.length ? { ...fresh, parts: swapPicksInParts(product, target.parts, picks) } : fresh;
+  if (built.key === target.key && !target.changed) return lines;
+  const twin = lines.find((l) => l !== target && l.key === built.key && !l.changed);
+  if (twin) {
+    const note =
+      twin.note && target.note && twin.note !== target.note ? `${twin.note}; ${target.note}` : twin.note || target.note;
+    return lines
+      .filter((l) => l !== target)
+      .map((l) => (l === twin ? { ...l, qty: l.qty + target.qty, ...(note ? { note } : {}) } : l));
+  }
+  return lines.map((l) => (l === target ? { ...built, ...(target.note ? { note: target.note } : {}) } : l));
+}
+
+/** What a cart deal line shows about its choice parts (see dealChoiceInfo in PosApp). */
+type LineChoiceInfo = {
+  /** The picks on the line ("1x Fizzup 350ml"). */
+  picks: string[];
+  /** Choice parts still to pick ("Chilled Drink"). */
+  needed: string[];
+};
+
+/** DealChoiceSheet with the branch's live stock (listener only while open). */
+function PosDealChoice({
+  branchId,
+  ...props
+}: { branchId: string } & Omit<Parameters<typeof DealChoiceSheet>[0], "stock">) {
+  const stock = useStockLookup(branchId);
+  return <DealChoiceSheet {...props} stock={stock} />;
+}
+
 function CartPanel({
   cart,
   subtotal,
@@ -144,6 +192,8 @@ function CartPanel({
   onNoteChange,
   canCustomize,
   onCustomize,
+  choiceInfo,
+  onChoose,
 }: {
   cart: CartLine[];
   subtotal: number;
@@ -163,6 +213,8 @@ function CartPanel({
   onNoteChange: (key: string, note: string) => void;
   canCustomize: (line: CartLine) => boolean;
   onCustomize: (key: string) => void;
+  choiceInfo: (line: CartLine) => LineChoiceInfo | null;
+  onChoose: (key: string) => void;
 }) {
   const { t } = useLocale();
   const hasCharges = taxAmount > 0 || dlvCharges > 0;
@@ -240,6 +292,36 @@ function CartPanel({
                       <p className="pos-cart-parts">{line.parts.map(partText).join(" · ")}</p>
                     </>
                   ) : null}
+                  {(() => {
+                    // Menu deal with a choice ("Chilled Drink"): what was picked + change, or choose it.
+                    const info = line.changed ? null : choiceInfo(line);
+                    if (!info) return null;
+                    return (
+                      <div className="pos-cart-picks">
+                        {info.picks.map((txt, i) => (
+                          <span key={i} className="pos-cart-pick">{txt}</span>
+                        ))}
+                        {info.needed.length > 0 ? (
+                          <button
+                            type="button"
+                            className="pos-cart-choose-btn"
+                            onClick={() => onChoose(line.key)}
+                          >
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M12 8v5M12 16.5v.01" /><circle cx="12" cy="12" r="9" /></svg>
+                            {t("dealChooseNeeded").replace("{label}", info.needed.join(", "))}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="pos-cart-choose-btn is-change"
+                            onClick={() => onChoose(line.key)}
+                          >
+                            {t("dealChooseChange")}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })()}
                   {canCustomize(line) ? (
                     <button
                       type="button"
@@ -523,6 +605,8 @@ function PosApp() {
   const [noteEditKey, setNoteEditKey] = useState<string | null>(null);
   /** Deal editor: change a cart deal line (lineKey) or make a new custom deal. */
   const [dealEditor, setDealEditor] = useState<{ mode: "deal" | "custom"; lineKey?: string } | null>(null);
+  /** Deal choice sheet ("which drink?"): a new deal to add, or a cart line (lineKey) to change. */
+  const [dealChoice, setDealChoice] = useState<{ productId: string; lineKey?: string } | null>(null);
   const checkoutLockRef = useRef(false);
   const [imgEpoch, setImgEpoch] = useState(0);
   const [queueSnap, setQueueSnap] = useState<QueueSnapshot>({
@@ -1277,6 +1361,14 @@ function PosApp() {
 
   function openCheckoutPreview() {
     if (isCartEmpty(cart) || busy) return;
+    // A deal still waiting for its drink: ask now (the sale can't print "Chilled Drink" by mistake).
+    const unpicked = lineMissingChoice(cart);
+    if (unpicked) {
+      setError(t("dealChooseFirst"));
+      setMobileCartOpen(false);
+      setDealChoice({ productId: unpicked.productId, lineKey: unpicked.key });
+      return;
+    }
     if (pcClockBlocksSales()) {
       setClockBlocked(true);
       setError(t("pcClockBlocked"));
@@ -1371,6 +1463,19 @@ function PosApp() {
       setPendingProduct(p);
       return;
     }
+    if (p.type === "bundle" && dealNeedsChoice(p)) {
+      const picks = autoPicks(p, products);
+      if (!picks) {
+        setDealChoice({ productId: p.id });
+        return;
+      }
+      try {
+        setCart((c) => addToCart(c, p, 1, undefined, picks));
+      } catch (e) {
+        setError(mapFirebaseError(e));
+      }
+      return;
+    }
     try {
       setCart((c) => addToCart(c, p, 1));
     } catch (e) {
@@ -1390,6 +1495,10 @@ function PosApp() {
 
   async function checkout() {
     if (!profile || isCartEmpty(cart)) return;
+    if (lineMissingChoice(cart)) {
+      setCheckoutModalError(t("dealChooseFirst"));
+      return;
+    }
     if (!queueSnap.counterReady) {
       setCheckoutModalError(
         queueSnap.notReadyReason === "need_net_once"
@@ -1496,20 +1605,28 @@ function PosApp() {
     setCart((c) => {
       const target = editing.lineKey ? c.find((l) => l.key === editing.lineKey) : undefined;
       if (!target) return editing.mode === "custom" ? [...c, changedLine({})] : c;
-      // Back to exactly the menu deal.
+      // Back to exactly the menu deal (the drink may have been switched in the editor).
       if (!result.changed) {
-        // Already the plain deal (opened, nothing changed): leave the line as it is.
-        if (!target.changed) return c;
-        // A changed deal undone: one plain line (merges with any plain one), keeping its kitchen note.
         const product = products.find((p) => p.id === result.productId);
         if (!product) return c;
-        const merged = addToCart(c.filter((l) => l.key !== target.key), product, target.qty);
-        if (!target.note) return merged;
-        return merged.map((l) =>
-          l.productId === product.id && !l.changed
-            ? { ...l, note: l.note && l.note !== target.note ? `${l.note}; ${target.note}` : target.note }
-            : l,
-        );
+        // Plain line or a changed deal undone: one plain line with these picks (merges with an
+        // identical plain one, else in place), keeping its kitchen note. Unchanged → as it is.
+        try {
+          const picks = picksFromParts(product, result.parts ?? target.parts);
+          // Plain deal ×3, drink switched: like any change in the editor, it is for one of them.
+          if (!target.changed && target.qty > 1) {
+            const one = addToCart([], product, 1, target.variationId, picks)[0];
+            if (!one || one.key === target.key) return c;
+            const reduced = c.map((l) => (l === target ? { ...l, qty: l.qty - 1 } : l));
+            const twin = reduced.find((l) => l.key === one.key && !l.changed);
+            if (twin) return reduced.map((l) => (l === twin ? { ...l, qty: l.qty + 1 } : l));
+            reduced.splice(c.indexOf(target) + 1, 0, { ...one, ...(target.note ? { note: target.note } : {}) });
+            return reduced;
+          }
+          return withLinePicks(c, target.key, product, picks);
+        } catch {
+          return c;
+        }
       }
       // Plain deal ×3 → the change is for one of them: split it off (with the line's note).
       if (!target.changed && target.qty > 1) {
@@ -1526,8 +1643,50 @@ function PosApp() {
     });
   }
 
+  /** A deal line's picks / still-to-pick choice parts (menu deals with a choice only). */
+  function dealChoiceInfo(line: CartLine): LineChoiceInfo | null {
+    if (line.changed) return null;
+    const p = products.find((x) => x.id === line.productId);
+    if (!p || p.type !== "bundle" || !dealNeedsChoice(p)) return null;
+    return {
+      picks: (line.parts ?? []).filter((x) => x.choiceOf && x.qty > 0).map(partText),
+      needed: missingChoices(p, line.parts, products).map((g) => g.label),
+    };
+  }
+
+  /** First (not changed) deal line still missing a pick — the sale waits for it. */
+  function lineMissingChoice(lines: CartLine[]): CartLine | undefined {
+    return lines.find((l) => {
+      if (l.changed || l.qty <= 0) return false;
+      const p = products.find((x) => x.id === l.productId);
+      return p?.type === "bundle" && dealNeedsChoice(p) && missingChoices(p, l.parts, products).length > 0;
+    });
+  }
+
+  function applyDealChoice(picks: DealPick[]) {
+    const open = dealChoice;
+    setDealChoice(null);
+    if (!open) return;
+    const product = products.find((p) => p.id === open.productId);
+    if (!product) return;
+    setError(null);
+    // Picks come checked from the sheet; a menu change in between leaves the cart as it is.
+    setCart((c) => {
+      try {
+        return open.lineKey ? withLinePicks(c, open.lineKey, product, picks) : addToCart(c, product, 1, undefined, picks);
+      } catch {
+        return c;
+      }
+    });
+  }
+
   const cartHandlers = {
     canCustomize: canCustomizeLine,
+    choiceInfo: dealChoiceInfo,
+    onChoose: (key: string) => {
+      const line = cart.find((l) => l.key === key);
+      if (line) setDealChoice({ productId: line.productId, lineKey: key });
+    },
     onCustomize: (key: string) => {
       const line = cart.find((l) => l.key === key);
       if (!line) return;
@@ -1986,7 +2145,7 @@ function PosApp() {
                           <p className="pos-product-name">{p.name}</p>
                           {p.type === "bundle" && p.dealItems.length > 0 ? (
                             <p className="pos-product-deal">
-                              {p.dealItems.map((d) => `${d.qty}× ${d.label}`).join(", ")}
+                              {p.dealItems.map((d) => (d.pieces ? d.label : `${d.qty}× ${d.label}`)).join(", ")}
                             </p>
                           ) : null}
                           <div className="pos-product-foot">
@@ -2210,6 +2369,29 @@ function PosApp() {
             }}
             onSave={applyDealEdit}
             onClose={() => setDealEditor(null)}
+          />
+        );
+      })() : null}
+
+      {dealChoice ? (() => {
+        const product = products.find((p) => p.id === dealChoice.productId);
+        if (!product || product.type !== "bundle") return null;
+        const line = dealChoice.lineKey ? cart.find((l) => l.key === dealChoice.lineKey) : undefined;
+        if (dealChoice.lineKey && !line) return null;
+        return (
+          <PosDealChoice
+            key={dealChoice.lineKey ?? `new:${product.id}`}
+            branchId={branchId}
+            product={product}
+            menu={products}
+            imageOf={(productId, name) => {
+              const p = products.find((x) => x.id === productId);
+              const cat = p ? categoryMap.get(p.categoryId) : undefined;
+              return cdnThumb(resolveProductImage(p?.imageUrl, p?.name ?? name, cat?.name));
+            }}
+            {...(line ? { initialPicks: picksFromParts(product, line.parts), confirmLabel: t("dealChooseSave") } : {})}
+            onConfirm={applyDealChoice}
+            onClose={() => setDealChoice(null)}
           />
         );
       })() : null}

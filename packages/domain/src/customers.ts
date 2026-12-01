@@ -30,8 +30,16 @@ export interface Customer {
   lastBranchId?: string;
   /** Who last wrote the note. */
   noteUpdatedByName?: string;
-  /** Owner set the name by hand: the orders' names don't replace it. */
+  /**
+   * The owner's hand-set name is the main name right now. Owner rule: it stays
+   * main until a newer order comes — that order's name then leads and the
+   * owner's name stays in otherNames (history).
+   */
   nameLocked?: boolean;
+  /** Names the owner set by hand, newest first (kept as history). */
+  ownerNames?: string[];
+  /** When the owner last set the name (ISO) — an order after it takes over. */
+  nameSetAt?: string;
   /** Other numbers merged into this customer by the owner. */
   altPhones?: string[];
   /** This number was merged into another customer (that key). */
@@ -161,8 +169,13 @@ export interface CustomerVisit {
 }
 
 /**
- * A customer after one more order. The name on the newest order becomes the
- * name; the old one moves to otherNames. Pure — the caller decides once-only.
+ * A customer after one more order. The name and delivery address on the newest
+ * order become the main ones; the old name moves to otherNames and the old
+ * addresses stay after it (history the owner can still see). Also over a name
+ * the owner set by hand (nameLocked): a newer order's name leads, the owner's
+ * name joins otherNames — the same rule the server's rebuild keeps
+ * (lib/server/customers.ts statsDoc).
+ * Pure — the caller decides once-only.
  */
 export function applyVisit(prev: Customer | null, v: CustomerVisit): Customer {
   const name = norm(v.name);
@@ -202,6 +215,8 @@ export function applyVisit(prev: Customer | null, v: CustomerVisit): Customer {
   return {
     ...base,
     name: displayName,
+    // A newer order's name took over from the owner's: no longer "set by the owner".
+    ...(base.nameLocked && displayName !== base.name ? { nameLocked: false } : {}),
     otherNames,
     addresses,
     orderCount: base.orderCount + 1,
@@ -212,6 +227,11 @@ export function applyVisit(prev: Customer | null, v: CustomerVisit): Customer {
   };
 }
 
+/** otherNames for a main name: the rest of `pool` (order and owner names), no repeats, capped. */
+export function otherNamesFor(main: string, pool: readonly string[]): string[] {
+  return dedupe(pool.map(norm).filter((n) => n && lower(n) !== lower(main))).slice(0, CUSTOMER_MAX_OTHER_NAMES);
+}
+
 /** What a customer's stats are built from: their orders. */
 export interface CustomerOrderLike {
   id: string;
@@ -220,7 +240,7 @@ export interface CustomerOrderLike {
   total: number;
   refundAmount?: number;
   customerName?: string;
-  /** Web order: the name typed on the site when the saved name was kept — counts as another name. */
+  /** Web order: the customer's previously saved name when the order came with another one — kept as another name. */
   altCustomerName?: string;
   deliveryAddress?: string;
   branchId?: string;
@@ -237,34 +257,44 @@ export interface CustomerStats {
   lastOrderAt: string;
   lastOrderId: string;
   lastBranchId: string;
+  /** The newest order's time, cancelled ones too (it gave the name): an owner's name set later still leads. */
+  newestAt: string;
 }
 
 /**
  * A customer's stats rebuilt from all their orders — so cancels, refunds,
  * edits, a phone changed later or a sale uploaded twice can never leave the
  * numbers wrong. Cancelled orders don't count; refunds come off the spend.
- * Names and addresses newest first. null when no order counts.
+ * Names and addresses newest first: the latest order's name and delivery
+ * address are the main ones, older ones follow as history. Owner rule: a
+ * sale cancelled later still gave its name and address (the order was
+ * confirmed with the customer, e.g. a web order on a call) — cancelling it
+ * changes the counts, not the name — and a customer whose orders were all
+ * cancelled stays in the list (0 orders). null when there is no order.
  */
 export function statsFromOrders(orders: readonly CustomerOrderLike[]): CustomerStats | null {
-  const counted = orders
-    .filter((o) => o.status !== "cancelled")
+  const newestFirst = orders
     .slice()
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
-  if (counted.length === 0) return null;
-  const names = dedupe(counted.flatMap((o) => [norm(o.customerName ?? ""), norm(o.altCustomerName ?? "")]));
-  const addresses = dedupe(counted.map((o) => norm(o.deliveryAddress ?? ""))).slice(0, CUSTOMER_MAX_ADDRESSES);
+  if (newestFirst.length === 0) return null;
+  const counted = newestFirst.filter((o) => o.status !== "cancelled");
+  // Dates and "last order" from the orders that count; all cancelled: from those.
+  const dated = counted.length ? counted : newestFirst;
+  const names = dedupe(newestFirst.flatMap((o) => [norm(o.customerName ?? ""), norm(o.altCustomerName ?? "")]));
+  const addresses = dedupe(newestFirst.map((o) => norm(o.deliveryAddress ?? ""))).slice(0, CUSTOMER_MAX_ADDRESSES);
   const spent = counted.reduce((s, o) => s + Math.max(0, (Number(o.total) || 0) - (Number(o.refundAmount) || 0)), 0);
-  const newest = counted[0]!;
+  const newest = dated[0]!;
   return {
     name: names[0] ?? "",
     otherNames: names.slice(1, 1 + CUSTOMER_MAX_OTHER_NAMES),
     addresses,
     orderCount: counted.length,
     totalSpent: Math.round(spent * 100) / 100,
-    firstOrderAt: counted[counted.length - 1]!.createdAt,
+    firstOrderAt: dated[dated.length - 1]!.createdAt,
     lastOrderAt: newest.createdAt,
     lastOrderId: newest.id,
     lastBranchId: newest.branchId ?? "",
+    newestAt: newestFirst[0]!.createdAt,
   };
 }
 

@@ -10,6 +10,7 @@ import {
   isValidReadyInMin,
   isWebSale,
   priceWebOrder,
+  WEB_ORDER_LIMITS,
   readyInParts,
   validateWebOrderCustomer,
   webOrderClientId,
@@ -107,9 +108,9 @@ describe("priceWebOrder", () => {
     expect(priceWebOrder([{ productId: "burger", variationId: "r", qty: 1 }], menu, 0)).toMatchObject({ ok: false, error: { code: "bad_size" } });
     expect(priceWebOrder([{ productId: "burger", qty: 0 }], menu, 0)).toMatchObject({ ok: false, error: { code: "bad_qty" } });
     expect(priceWebOrder([{ productId: "burger", qty: 1.5 }], menu, 0)).toMatchObject({ ok: false, error: { code: "bad_qty" } });
-    expect(priceWebOrder([{ productId: "burger", qty: 21 }], menu, 0)).toMatchObject({ ok: false, error: { code: "bad_qty" } });
+    expect(priceWebOrder([{ productId: "burger", qty: WEB_ORDER_LIMITS.maxQty + 1 }], menu, 0)).toMatchObject({ ok: false, error: { code: "bad_qty" } });
     expect(
-      priceWebOrder([{ productId: "burger", qty: 15 }, { productId: "burger", qty: 15 }], menu, 0),
+      priceWebOrder([{ productId: "burger", qty: WEB_ORDER_LIMITS.maxQty }, { productId: "burger", qty: 1 }], menu, 0),
     ).toMatchObject({ ok: false, error: { code: "bad_qty" } });
     expect(priceWebOrder([], menu, 0)).toMatchObject({ ok: false, error: { code: "empty" } });
   });

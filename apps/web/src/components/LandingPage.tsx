@@ -19,7 +19,10 @@ import {
   branchMapsUrl,
   DEFAULT_SETTINGS,
   defaultLandingPath,
+  dealNeedsChoice,
   formatPkr,
+  isChoicePart,
+  type DealPick,
   type Product,
   type UserRole,
 } from "@bravobites/domain";
@@ -42,12 +45,23 @@ import { LANDING_BOOT_SEEN_ATTR, LANDING_BOOT_SEEN_KEY } from "@/lib/landing-boo
 import { MenuMediaImage } from "@/components/MenuMediaImage";
 import { cdnCrossOrigin, cdnImageLoader } from "@/lib/image-cdn";
 import { loadBranches, peekBranches, type PublicBranch } from "@/lib/branches-data";
-import { cartProductQty, cartQty, priceCart, setCartQty, useWebCart } from "@/lib/web-orders/cart";
+import {
+  addCartLine,
+  cartLinesOf,
+  cartProductQty,
+  cartQty,
+  priceCart,
+  setCartQty,
+  useWebCart,
+} from "@/lib/web-orders/cart";
+import { dealChoicePlan, dealItemOptionsText, dealItemText, menuById } from "@/lib/web-orders/deal-choices";
+import { DealChoiceSheet } from "@/components/web-order/DealChoiceSheet";
 import { buildWhatsAppUrl, formatTime12h, telHref } from "@/components/web-order/links";
 import { useOrderWindow } from "@/components/web-order/useOrderWindow";
 import { FloatingBasket } from "@/components/web-order/FloatingBasket";
 import { CLOSED_STRIP_ID, useClosedAddGate } from "@/components/web-order/ClosedNotice";
 import { OrderWatcher } from "@/components/web-order/OrderWatcher";
+import { WebAccount } from "@/components/web-order/WebAccount";
 import {
   AddControl,
   ClosedBanner,
@@ -353,12 +367,19 @@ function DealCard({
             <li key={`${d.label}-${i}`}>
               <CheckIcon />
               <span>
-                {d.qty > 1 ? (
+                {d.qty > 1 && !d.pieces ? (
                   <span className="landing-deal-qty" dir="ltr">
                     {d.qty}×
                   </span>
                 ) : null}
                 <bdi>{d.label}</bdi>
+                {isChoicePart(d) ? (
+                  // A choice part: what the customer picks from, short ("Cola Next / Fizzup / Water").
+                  <span className="landing-deal-options">
+                    {" "}
+                    (<bdi>{dealItemOptionsText(d)}</bdi>)
+                  </span>
+                ) : null}
               </span>
             </li>
           ))}
@@ -396,6 +417,7 @@ function matchesMenuQuery(product: Product, q: string, categoryName = "") {
     product.type === "bundle" ? "deal deals ڈیل ڈیلز" : "",
     ...product.variations.map((v) => v.label),
     ...product.dealItems.map((d) => d.label),
+    ...product.dealItems.flatMap((d) => (isChoicePart(d) ? (d.choices ?? []).map((o) => o.label) : [])),
   ]
     .join(" ")
     .toLowerCase();
@@ -806,8 +828,9 @@ function tileName(name: string): string {
 export function LandingPage() {
   const { t, locale } = useLocale();
   const envCustomerMode = process.env.NEXT_PUBLIC_CUSTOMER_MODE === "true";
-  const [customerHost, setCustomerHost] = useState(false);
-  const hideStaffLinks = envCustomerMode || customerHost;
+  // null until the host is known (after hydration): a customer host never flashes the staff Login.
+  const [customerHost, setCustomerHost] = useState<boolean | null>(null);
+  const hideStaffLinks = envCustomerMode || customerHost !== false;
   // No AuthProvider (Firebase Auth) on the public website; staff who opened
   // the landing from the app still get their live session.
   const auth = useAuthOptional();
@@ -866,13 +889,61 @@ export function LandingPage() {
   );
   const cartCount = pricedCart?.count ?? 0;
   const [sizeFor, setSizeFor] = useState<Product | null>(null);
+  /** A deal with choices (drink…) being added: the "Choose for your deal" sheet. */
+  const [chooseFor, setChooseFor] = useState<Product | null>(null);
   const [cartOpen, setCartOpen] = useState(false);
   const openCart = useCallback(() => setCartOpen(true), []);
   const closeCart = useCallback(() => setCartOpen(false), []);
   const closeSizes = useCallback(() => setSizeFor(null), []);
+  const closeChoices = useCallback(() => setChooseFor(null), []);
+  const menuByIdMap = useMemo(() => menuById(products), [products]);
+  const categoryNameOf = useMemo(() => {
+    const names = new Map(categories.map((c) => [c.id, c.name]));
+    return (id: string) => names.get(id);
+  }, [categories]);
+  /**
+   * Add one of a deal with choice parts: groups the menu leaves with one option
+   * are picked for the customer; if nothing is left to ask it goes straight in,
+   * else the choose sheet opens. (A deal without choices never comes here.)
+   */
+  const addDeal = useCallback(
+    (product: Product) => {
+      const plan = dealChoicePlan(product, menuByIdMap);
+      if (plan.ask.length === 0) addCartLine({ productId: product.id, picks: plan.auto });
+      else setChooseFor(product);
+    },
+    [menuByIdMap],
+  );
+  /**
+   * A choice deal's card stepper shows all its lines together. "+": one line →
+   * one more of it; else pick (the sheet). "−": one line → one less; several →
+   * the basket, where the customer sees which one.
+   */
+  const changeDealQty = useCallback(
+    (product: Product, q: number) => {
+      const lines = cartLinesOf(cartItems, product.id);
+      const now = lines.reduce((n, l) => n + l.qty, 0);
+      if (q > now) {
+        if (lines.length === 1) setCartQty(product.id, lines[0].variationId, lines[0].qty + 1, lines[0].picks);
+        else addDeal(product);
+      } else if (q < now) {
+        if (lines.length === 1) setCartQty(product.id, lines[0].variationId, lines[0].qty - 1, lines[0].picks);
+        else if (lines.length > 1) setCartOpen(true);
+      }
+    },
+    [cartItems, addDeal],
+  );
+  const confirmChoices = useCallback(
+    (picks: DealPick[]) => {
+      if (chooseFor) addCartLine({ productId: chooseFor.id, picks });
+      setChooseFor(null);
+    },
+    [chooseFor],
+  );
   // The basket sits above the size sheet: tapping it there swaps to the cart.
   const openBasket = useCallback(() => {
     setSizeFor(null);
+    setChooseFor(null);
     setCartOpen(true);
   }, []);
   const preloadCheckout = useCallback(() => void loadCheckoutSheet(), []);
@@ -923,7 +994,7 @@ export function LandingPage() {
     opensIn: orderWindow.opensIn,
     phone: closedPhone,
     waUrl: closedWaUrl,
-    held: Boolean(sizeFor) || cartOpen,
+    held: Boolean(sizeFor) || Boolean(chooseFor) || cartOpen,
     reveal: revealClosedStrip,
   });
   const addGuard = closedGate.guard;
@@ -1411,20 +1482,17 @@ export function LandingPage() {
           </nav>
 
           <div className="landing-nav-actions">
-            {hasMyOrders ? (
-              <Link href="/orders" className="wo-nav-orders" aria-label={t("woMyOrders")}>
-                <ReceiptIcon />
-                <span className="wo-nav-orders-text">{t("woMyOrders")}</span>
-              </Link>
-            ) : null}
+            {/* The customer's account (saved details + My orders + Log out); nothing on a phone that remembers nothing. */}
+            <WebAccount />
             <LanguageToggle />
+            {/* Staff Login / Dashboard: the staff build only — customer hosts redirect /login to "/". */}
             {!hideStaffLinks && (
               authPending ? (
                 <span className="landing-login is-pending" aria-hidden>
                   …
                 </span>
               ) : (
-                <Link href={authHref} className="landing-login">
+                <Link href={authHref} className="landing-login" data-testid="landing-staff-login">
                   {authLabel}
                 </Link>
               )
@@ -1658,14 +1726,25 @@ export function LandingPage() {
                             revealDelayMs={Math.min(idx % 3, 2) * 70}
                             addSlot={
                               webOn ? (
-                                <AddControl
-                                  product={product}
-                                  qty={cartQty(cartItems, product.id)}
-                                  canAdd={canAdd}
-                                  guard={addGuard}
-                                  onChange={(q) => setCartQty(product.id, undefined, q)}
-                                  wide
-                                />
+                                dealNeedsChoice(product) ? (
+                                  <AddControl
+                                    product={product}
+                                    qty={cartProductQty(cartItems, product.id)}
+                                    canAdd={canAdd}
+                                    guard={addGuard}
+                                    onChange={(q) => changeDealQty(product, q)}
+                                    wide
+                                  />
+                                ) : (
+                                  <AddControl
+                                    product={product}
+                                    qty={cartQty(cartItems, product.id)}
+                                    canAdd={canAdd}
+                                    guard={addGuard}
+                                    onChange={(q) => setCartQty(product.id, undefined, q)}
+                                    wide
+                                  />
+                                )
                               ) : undefined
                             }
                           />
@@ -1708,11 +1787,7 @@ export function LandingPage() {
                               <h4 className="landing-item-name">{product.name}</h4>
                               {product.type === "bundle" && product.dealItems.length ? (
                                 <p className="landing-item-deal">
-                                  {product.dealItems
-                                    .map((d) =>
-                                      d.qty > 1 ? `${d.qty}× ${d.label}` : d.label,
-                                    )
-                                    .join(" · ")}
+                                  {product.dealItems.map(dealItemText).join(" · ")}
                                 </p>
                               ) : null}
                               {product.type === "sized" && product.variations.length ? (
@@ -1735,6 +1810,14 @@ export function LandingPage() {
                                     canAdd={canAdd}
                                     guard={addGuard}
                                     onChoose={setSizeFor}
+                                  />
+                                ) : dealNeedsChoice(product) ? (
+                                  <AddControl
+                                    product={product}
+                                    qty={cartProductQty(cartItems, product.id)}
+                                    canAdd={canAdd}
+                                    guard={addGuard}
+                                    onChange={(q) => changeDealQty(product, q)}
                                   />
                                 ) : (
                                   <AddControl
@@ -2004,6 +2087,17 @@ export function LandingPage() {
           guard={addGuard}
           onChange={(variationId, q) => setCartQty(sizeFor.id, variationId, q)}
           onClose={closeSizes}
+        />
+      ) : null}
+      {webOn && chooseFor ? (
+        <DealChoiceSheet
+          product={chooseFor}
+          byId={menuByIdMap}
+          categoryName={categoryNameOf}
+          mode="add"
+          guard={addGuard}
+          onConfirm={confirmChoices}
+          onClose={closeChoices}
         />
       ) : null}
       {webOn && cartOpen ? (

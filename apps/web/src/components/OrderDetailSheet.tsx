@@ -5,6 +5,7 @@ import type {
   AppUser,
   Category,
   Customer,
+  DealPick,
   DiscountType,
   Order,
   OrderItem,
@@ -25,8 +26,12 @@ import {
   canRefundOrder,
   canRestoreOrder,
   canUndoRefund,
+  checkDealPicks,
   CUSTOM_DEAL_ID,
+  dealNeedsChoice,
   dealParts,
+  dealPartsWithPicks,
+  swapPicksInParts,
   DEFAULT_SETTINGS,
   formatOrderDateTime,
   formatOrderNumber,
@@ -37,11 +42,14 @@ import {
   isWebSale,
   lineTotal,
   money,
+  orderItemKey,
   orderRefundableAmount,
   orderRefundedAmount,
   partsSignature,
   partText,
   phoneKey,
+  picksFromParts,
+  picksSignature,
 } from "@bravobites/domain";
 import { CustomerPicker } from "@/components/CustomerPicker";
 import { onCustomersSnapshot } from "@/lib/customers";
@@ -72,6 +80,9 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { DealEditorSheet, type DealEditResult } from "@/components/DealEditorSheet";
 import { resolveProductImage } from "@/lib/menu-images";
 import { OrderMenuPicker } from "@/components/OrderMenuPicker";
+import { autoPicks, DealChoiceSheet, missingChoices } from "@/components/DealChoiceSheet";
+import { useStockLookup } from "@/lib/use-stock-lookup";
+import { cdnImageLoader, isServedByImageKit } from "@/lib/image-cdn";
 
 /** Same breakpoint as Tailwind's lg: the menu sits beside the bill. */
 const WIDE_QUERY = "(min-width: 1024px)";
@@ -93,6 +104,35 @@ function itemsEqual(a: OrderItem[], b: OrderItem[]): boolean {
       item.unitPrice === o.unitPrice
     );
   });
+}
+
+/**
+ * A plain deal line put back with other parts (another drink picked): merged
+ * into an identical plain line at the same price (qty added, notes joined),
+ * else changed in place.
+ */
+function placePlainLine(list: OrderItem[], index: number, next: OrderItem): OrderItem[] {
+  const twinAt = list.findIndex(
+    (l, i) =>
+      i !== index &&
+      !l.changed &&
+      l.productId === next.productId &&
+      (l.variationId ?? "") === (next.variationId ?? "") &&
+      l.unitPrice === next.unitPrice &&
+      partsSignature(l.parts) === partsSignature(next.parts),
+  );
+  if (twinAt < 0) return list.map((l, i) => (i === index ? next : l));
+  const twin = list[twinAt]!;
+  const note =
+    twin.note && next.note && twin.note !== next.note ? `${twin.note}; ${next.note}` : twin.note || next.note;
+  const qty = twin.qty + next.qty;
+  const merged: OrderItem = { ...twin, qty, lineTotal: lineTotal(twin.unitPrice, qty), ...(note ? { note } : {}) };
+  return list.flatMap((l, i) => (i === index ? [] : i === twinAt ? [merged] : [l]));
+}
+
+/** Small photo for a picker row: ImageKit resizes it; anything else loads unchanged (never Vercel's optimizer). */
+function pickerThumb(src: string): string {
+  return isServedByImageKit(src) ? cdnImageLoader({ src, width: 128, quality: 75 }) : src;
 }
 
 function norm(s: string | undefined): string {
@@ -118,6 +158,15 @@ function discountDraftFromOrder(order: Order): {
     return { type: "fixed", value: money(order.discountAmount!) };
   }
   return { type: "percent", value: 0 };
+}
+
+/** DealChoiceSheet with the order branch's stock (listener only while open). */
+function OrderDealChoice({
+  branchId,
+  ...props
+}: { branchId: string } & Omit<Parameters<typeof DealChoiceSheet>[0], "stock">) {
+  const stock = useStockLookup(branchId);
+  return <DealChoiceSheet {...props} stock={stock} />;
 }
 
 export function OrderDetailSheet({
@@ -452,21 +501,43 @@ export function OrderDetailSheet({
     void loadProducts();
   }
 
-  function addProduct(product: Product, variationId?: string, variationLabel?: string, price?: number) {
+  function addProduct(
+    product: Product,
+    variationId?: string,
+    variationLabel?: string,
+    price?: number,
+    picked?: readonly DealPick[],
+  ) {
+    // A deal with a choice ("Chilled Drink"): ask which one, unless only one can be sold.
+    const choosing = product.type === "bundle" && dealNeedsChoice(product);
+    let picks: DealPick[] = [];
+    if (choosing) {
+      const raw = picked ?? autoPicks(product, products);
+      if (!raw) {
+        setDealChoice({ productId: product.id });
+        return;
+      }
+      const checked = checkDealPicks(product, raw, { allowMissing: true });
+      if (!checked.ok) return;
+      picks = checked.picks;
+    }
+    const sig = picksSignature(picks);
     const unitPrice = price ?? product.basePrice;
     // A deal changed at the counter is its own line — a plain one is never merged into it.
+    // The same deal with another drink is its own line too (receipt, kitchen, stock).
     const existing = draft.findIndex(
       (d) =>
         d.productId === product.id &&
         (d.variationId ?? "") === (variationId ?? "") &&
-        !d.changed,
+        !d.changed &&
+        (!choosing || picksSignature(picksFromParts(product, d.parts)) === sig),
     );
     // Show the cashier which bill line it went to.
     setFlash((f) => ({ index: existing >= 0 ? existing : draft.length, n: (f?.n ?? 0) + 1 }));
     if (existing >= 0) {
       setQty(existing, draft[existing].qty + 1);
     } else {
-      const parts = dealParts(product);
+      const parts = choosing ? dealPartsWithPicks(product, picks) : dealParts(product);
       setDraft((prev) => [
         ...prev,
         {
@@ -547,8 +618,30 @@ export function OrderDetailSheet({
         changed: result.changed,
         ...(target.note ? { note: target.note } : {}),
       });
-      // Opened and saved with nothing changed: keep the line as it was.
-      if (!result.changed && !target.changed) return list;
+      // Back to the menu deal (or still it): only the drink may have been switched in the editor.
+      if (!result.changed) {
+        // A plain deal keeps the price it sold at; an undone changed deal takes the deal's price.
+        const unitPrice = target.changed ? result.unitPrice : target.unitPrice;
+        if (!target.changed && partsSignature(result.parts) === partsSignature(target.parts)) return list;
+        const size = target.variationId ? { variationId: target.variationId, variationLabel: target.variationLabel } : {};
+        // Plain deal ×3, drink switched: like any change in the editor, it is for one of them.
+        if (!target.changed && target.qty > 1) {
+          const one: OrderItem = { ...fields(1), ...size, unitPrice, lineTotal: lineTotal(unitPrice, 1), changed: false };
+          const next = list.map((l, i) =>
+            i === index ? { ...l, qty: l.qty - 1, lineTotal: lineTotal(l.unitPrice, l.qty - 1) } : l,
+          );
+          next.splice(index + 1, 0, one);
+          return placePlainLine(next, index + 1, one);
+        }
+        const whole: OrderItem = {
+          ...fields(target.qty),
+          ...size,
+          unitPrice,
+          lineTotal: lineTotal(unitPrice, target.qty),
+          changed: false,
+        };
+        return placePlainLine(list, index, whole);
+      }
       // Plain deal ×3 → the change is for one of them: split it off.
       if (result.changed && !target.changed && target.qty > 1) {
         const next = list.map((l, i) =>
@@ -558,6 +651,68 @@ export function OrderDetailSheet({
         return next;
       }
       return list.map((l, i) => (i === index ? fields(target.qty) : l));
+    });
+  }
+
+  /* ── Deal choices ("Chilled Drink": Cola / Fizzup / Water) ── */
+  /** The "which drink?" sheet: for a deal being added (no index) or a bill line (index). */
+  const [dealChoice, setDealChoice] = useState<{ productId: string; index?: number } | null>(null);
+
+  /** A plain menu deal line with a choice: what it still has to pick (empty = all picked). */
+  function lineChoiceNeeded(item: OrderItem): string[] | null {
+    if (item.changed || item.productId === CUSTOM_DEAL_ID) return null;
+    const p = productById.get(item.productId);
+    if (!p || p.type !== "bundle" || !dealNeedsChoice(p)) return null;
+    return missingChoices(p, item.parts, products).map((g) => g.label);
+  }
+
+  // Units on the order as it was saved: a line sold before choices existed is not blocked.
+  const savedQtyByKey = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const i of order.items) m.set(orderItemKey(i), (m.get(orderItemKey(i)) ?? 0) + i.qty);
+    return m;
+  }, [order.items]);
+
+  /** First bill line that adds deals still missing their pick — Save waits for it. */
+  function lineMissingChoice(list: OrderItem[]): number {
+    return list.findIndex(
+      (item) =>
+        (lineChoiceNeeded(item)?.length ?? 0) > 0 && item.qty > (savedQtyByKey.get(orderItemKey(item)) ?? 0),
+    );
+  }
+
+  function openSave() {
+    const missing = lineMissingChoice(draft);
+    if (missing >= 0) {
+      setError(t("dealChooseFirst"));
+      setDealChoice({ productId: draft[missing]!.productId, index: missing });
+      return;
+    }
+    setConfirmSave(true);
+  }
+
+  function applyDealChoice(picks: DealPick[]) {
+    const open = dealChoice;
+    setDealChoice(null);
+    if (!open) return;
+    const product = productById.get(open.productId);
+    if (!product) return;
+    setError(null);
+    if (open.index == null) {
+      addProduct(product, undefined, undefined, undefined, picks);
+      return;
+    }
+    const index = open.index;
+    setFlash(null);
+    // Another drink for the whole line (as on the POS cart); a twin line takes it in.
+    setDraft((list) => {
+      const target = list[index];
+      if (!target || target.productId !== product.id || target.changed) return list;
+      // Only the drink (…) changes: the rest of the line stays as it was sold,
+      // even if the menu deal changed since — stock moves just the swap.
+      const parts = target.parts?.length ? swapPicksInParts(product, target.parts, picks) : dealPartsWithPicks(product, picks);
+      if (!parts || partsSignature(parts) === partsSignature(target.parts)) return list;
+      return placePlainLine(list, index, { ...target, parts, changed: false });
     });
   }
 
@@ -596,6 +751,11 @@ export function OrderDetailSheet({
     // The day may have ended while the confirm dialog was open.
     if (!mayEditNow()) {
       setError(t("editWindowExpired"));
+      setConfirmSave(false);
+      return;
+    }
+    if (lineMissingChoice(draft) >= 0) {
+      setError(t("dealChooseFirst"));
       setConfirmSave(false);
       return;
     }
@@ -1302,7 +1462,28 @@ export function OrderDetailSheet({
                           </p>
                         ) : null}
                           {allowEdit ? (
-                            <div className="mt-1.5 empty:hidden">
+                            <div className="mt-1.5 flex flex-wrap items-center gap-1.5 empty:hidden">
+                              {(() => {
+                                // Menu deal with a choice ("Chilled Drink"): pick it, or switch the pick.
+                                const needed = isCancelled ? null : lineChoiceNeeded(item);
+                                if (!needed) return null;
+                                return (
+                                  <button
+                                    type="button"
+                                    className={`pos-cart-choose-btn${needed.length ? "" : " is-change"}`}
+                                    disabled={busy}
+                                    data-testid="order-line-choose"
+                                    onClick={() => setDealChoice({ productId: item.productId, index })}
+                                  >
+                                    {needed.length ? (
+                                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M12 8v5M12 16.5v.01" /><circle cx="12" cy="12" r="9" /></svg>
+                                    ) : null}
+                                    {needed.length
+                                      ? t("dealChooseNeeded").replace("{label}", needed.join(", "))
+                                      : t("dealChooseChange")}
+                                  </button>
+                                );
+                              })()}
                               {!isCancelled && canCustomizeItem(item) ? (
                                 <button
                                   type="button"
@@ -1736,7 +1917,7 @@ export function OrderDetailSheet({
                     className="btn btn-sm flex-[1.6] gap-2"
                     style={{ minHeight: 40 }}
                     disabled={busy || !dirty || draft.length === 0 || !discountAllowed}
-                    onClick={() => setConfirmSave(true)}
+                    onClick={openSave}
                   >
                     <svg className="size-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
                       <path d="M19 21H5a2 2 0 01-2-2V5a2 2 0 012-2h11l5 5v11a2 2 0 01-2 2z" strokeLinecap="round" strokeLinejoin="round" />
@@ -2210,6 +2391,29 @@ export function OrderDetailSheet({
           </div>
         </div>
       )}
+
+      {dealChoice ? (() => {
+        const product = productById.get(dealChoice.productId);
+        if (!product || product.type !== "bundle") return null;
+        const line = dealChoice.index != null ? draft[dealChoice.index] : undefined;
+        if (dealChoice.index != null && (!line || line.productId !== product.id)) return null;
+        const catName = new Map(menuCategories.map((c) => [c.id, c.name]));
+        return (
+          <OrderDealChoice
+            key={dealChoice.index != null ? `line:${dealChoice.index}` : `new:${product.id}`}
+            branchId={order.branchId}
+            product={product}
+            menu={products}
+            imageOf={(productId, name) => {
+              const p = productById.get(productId);
+              return pickerThumb(resolveProductImage(p?.imageUrl, p?.name ?? name, p ? catName.get(p.categoryId) : undefined));
+            }}
+            {...(line ? { initialPicks: picksFromParts(product, line.parts), confirmLabel: t("dealChooseSave") } : {})}
+            onConfirm={applyDealChoice}
+            onClose={() => setDealChoice(null)}
+          />
+        );
+      })() : null}
 
       {dealEditIndex != null && draft[dealEditIndex] ? (() => {
         const item = draft[dealEditIndex]!;

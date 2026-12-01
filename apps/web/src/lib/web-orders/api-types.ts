@@ -56,6 +56,8 @@ export type PlaceWebOrderResponse =
       field?: string;
       /** For "unavailable": the product id. */
       productId?: string;
+      /** For "unavailable": the deal is on sale, a picked item (drink…) of it is not. */
+      choice?: boolean;
       /** For "closed": the hours, HH:mm. */
       openFrom?: string;
       openTo?: string;

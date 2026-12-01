@@ -8,10 +8,13 @@
  */
 import { useSyncExternalStore } from "react";
 import {
+  checkDealPicks,
   CUSTOM_DEAL_ID,
+  dealLineKey,
   priceWebOrder,
   WEB_ORDER_LIMITS,
   type CartLine,
+  type DealPick,
   type Product,
   type WebOrderLineInput,
   type WebOrderLocation,
@@ -26,7 +29,14 @@ const ORDERS_KEY = "bravobites.web-orders.v1";
 const SEEN_KEY = "bravobites.web-order-seen.v1";
 /** Orders this device already subscribed to Web Push (ids). */
 const PUSH_KEY = "bravobites.web-order-push.v1";
-const MAX_MY_ORDERS = 20;
+/**
+ * "My orders" keeps every order placed on this phone — waiting, confirmed,
+ * done or cancelled (by the customer or the restaurant) — newest first, up to
+ * 30 and for 90 days. Only Log out empties it.
+ */
+export const MAX_MY_ORDERS = 30;
+export const MY_ORDERS_DAYS = 90;
+const MY_ORDERS_KEEP_MS = MY_ORDERS_DAYS * 86_400_000;
 
 export type WebCartItem = WebOrderLineInput;
 
@@ -43,6 +53,8 @@ export interface MyWebOrder {
   secret: string;
   createdAt: string;
   total: number;
+  /** As placed (the status page shows the restaurant's current one). Older entries have none. */
+  orderType?: WebOrderType;
 }
 
 /** One Place-order attempt: the same id + secret are reused only for a retry of the SAME order. */
@@ -75,7 +87,52 @@ function writeJson(key: string, value: unknown) {
 
 const str = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : "");
 
-function cleanItems(raw: unknown): WebCartItem[] {
+/** Picks one basket line may carry (a deal has a few choice parts). */
+export const MAX_LINE_PICKS = 20;
+
+/**
+ * Picks in one fixed order, the same option merged (qty summed), bad entries
+ * dropped — so the same picks always make the same line, whatever order they
+ * were tapped in. Checking them against the deal is priceCart's job.
+ */
+export function normPicks(raw: readonly DealPick[] | undefined): DealPick[] {
+  const out: DealPick[] = [];
+  for (const p of raw ?? []) {
+    if (!p || !Number.isInteger(p.part) || p.part < 0 || !Number.isInteger(p.qty) || p.qty < 1) continue;
+    if (typeof p.productId !== "string" || !p.productId) continue;
+    const variationId = typeof p.variationId === "string" && p.variationId ? p.variationId : undefined;
+    const prev = out.find((x) => x.part === p.part && x.productId === p.productId && x.variationId === variationId);
+    if (prev) prev.qty += p.qty;
+    else out.push({ part: p.part, productId: p.productId, ...(variationId ? { variationId } : {}), qty: p.qty });
+  }
+  const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+  return out.sort(
+    (a, b) => a.part - b.part || cmp(a.productId, b.productId) || cmp(a.variationId ?? "", b.variationId ?? ""),
+  );
+}
+
+/** A stored line's picks, strictly shaped (anything odd → no picks: the line sells unpicked). */
+function cleanPicks(raw: unknown): DealPick[] {
+  if (!Array.isArray(raw) || raw.length === 0 || raw.length > MAX_LINE_PICKS) return [];
+  const picks: DealPick[] = [];
+  for (const r of raw) {
+    if (!r || typeof r !== "object") return [];
+    const o = r as Record<string, unknown>;
+    const part = o.part;
+    const qty = o.qty;
+    const productId = str(o.productId, 65);
+    const variationId = o.variationId == null ? "" : str(o.variationId, 65);
+    if (typeof part !== "number" || !Number.isInteger(part) || part < 0 || part > 999) return [];
+    if (typeof qty !== "number" || !Number.isInteger(qty) || qty < 1 || qty > WEB_ORDER_LIMITS.maxQty) return [];
+    if (!productId || productId.length > 64 || variationId.length > 64) return [];
+    if (o.variationId != null && !variationId) return [];
+    picks.push({ part, productId, ...(variationId ? { variationId } : {}), qty });
+  }
+  return normPicks(picks);
+}
+
+/** A stored cart → clean lines (exported for tests). */
+export function cleanItems(raw: unknown): WebCartItem[] {
   if (!Array.isArray(raw)) return [];
   const out: WebCartItem[] = [];
   for (const r of raw) {
@@ -89,28 +146,61 @@ function cleanItems(raw: unknown): WebCartItem[] {
     if (variationId) item.variationId = variationId;
     const note = str(o.note, WEB_ORDER_LIMITS.lineNoteMax);
     if (note) item.note = note;
+    const picks = cleanPicks(o.picks);
+    if (picks.length) item.picks = picks;
+    // The same line twice (another tab, an old build): one line, qty added up.
+    const same = out.find((x) => lineKey(x) === lineKey(item));
+    if (same) {
+      same.qty = Math.min(WEB_ORDER_LIMITS.maxQty, same.qty + item.qty);
+      if (!same.note && item.note) same.note = item.note;
+      continue;
+    }
     out.push(item);
   }
   return out.slice(0, WEB_ORDER_LIMITS.maxLines);
 }
 
+/**
+ * Newest first, at most MAX_MY_ORDERS, none older than MY_ORDERS_DAYS. The
+ * status never matters: a completed or cancelled order stays in the list.
+ */
+export function pruneMyOrders(list: readonly MyWebOrder[], now: number = Date.now()): MyWebOrder[] {
+  const seen = new Set<string>();
+  const kept: { o: MyWebOrder; at: number; i: number }[] = [];
+  list.forEach((o, i) => {
+    if (seen.has(o.id)) return;
+    seen.add(o.id);
+    const at = Date.parse(o.createdAt);
+    // No / bad date (very old entries): kept, after the dated ones.
+    if (Number.isFinite(at) && now - at > MY_ORDERS_KEEP_MS) return;
+    kept.push({ o, at: Number.isFinite(at) ? at : -Infinity, i });
+  });
+  kept.sort((a, b) => b.at - a.at || a.i - b.i);
+  return kept.slice(0, MAX_MY_ORDERS).map((k) => k.o);
+}
+
 function cleanMyOrders(raw: unknown): MyWebOrder[] {
   if (!Array.isArray(raw)) return [];
-  return raw
-    .filter(
-      (o): o is MyWebOrder =>
-        !!o &&
-        typeof o === "object" &&
-        typeof (o as MyWebOrder).id === "string" &&
-        typeof (o as MyWebOrder).secret === "string",
-    )
-    .map((o) => ({
-      id: o.id,
-      secret: o.secret,
-      createdAt: typeof o.createdAt === "string" ? o.createdAt : "",
-      total: Number(o.total) || 0,
-    }))
-    .slice(0, MAX_MY_ORDERS);
+  return pruneMyOrders(
+    raw
+      .filter(
+        (o): o is MyWebOrder =>
+          !!o &&
+          typeof o === "object" &&
+          typeof (o as MyWebOrder).id === "string" &&
+          typeof (o as MyWebOrder).secret === "string",
+      )
+      .map((o) => {
+        const out: MyWebOrder = {
+          id: o.id,
+          secret: o.secret,
+          createdAt: typeof o.createdAt === "string" ? o.createdAt : "",
+          total: Number(o.total) || 0,
+        };
+        if (o.orderType === "pickup" || o.orderType === "delivery") out.orderType = o.orderType;
+        return out;
+      }),
+  );
 }
 
 function cleanCustomer(raw: unknown): WebCustomerPrefill | null {
@@ -185,37 +275,114 @@ export function useWebCart(): State {
 
 /* ── cart actions ────────────────────────────────────────────────────── */
 
-const sameLine = (a: WebCartItem, productId: string, variationId?: string) =>
-  a.productId === productId && (a.variationId ?? "") === (variationId ?? "");
-
-export function cartQty(items: readonly WebCartItem[], productId: string, variationId?: string): number {
-  return items.find((i) => sameLine(i, productId, variationId))?.qty ?? 0;
+/** Which basket line: product + size + (deal) picks. */
+export interface WebLineRef {
+  productId: string;
+  variationId?: string;
+  picks?: readonly DealPick[];
 }
 
-/** All sizes of one product. */
+/** A line's identity: the same deal with other picks (Cola vs Fizzup) is another line. */
+export function lineKey(r: WebLineRef): string {
+  return dealLineKey(r.productId, r.variationId || undefined, normPicks(r.picks));
+}
+
+const sameLine = (a: WebCartItem, r: WebLineRef) => lineKey(a) === lineKey(r);
+
+/** One exact line's quantity (a deal without `picks` = its line with no picks). */
+export function cartQty(
+  items: readonly WebCartItem[],
+  productId: string,
+  variationId?: string,
+  picks?: readonly DealPick[],
+): number {
+  const key = lineKey({ productId, variationId, picks });
+  return items.find((i) => lineKey(i) === key)?.qty ?? 0;
+}
+
+/** All lines of one product: every size, every set of deal picks. */
 export function cartProductQty(items: readonly WebCartItem[], productId: string): number {
   return items.reduce((n, i) => (i.productId === productId ? n + i.qty : n), 0);
 }
 
-/** Set a line's quantity (0 removes it). Capped like the server (max qty, max lines). */
-export function setCartQty(productId: string, variationId: string | undefined, qty: number) {
+/** The basket lines of one product (sizes / deal picks), in basket order. */
+export function cartLinesOf(items: readonly WebCartItem[], productId: string): WebCartItem[] {
+  return items.filter((i) => i.productId === productId);
+}
+
+/**
+ * Set a line's quantity (0 removes it). Capped like the server (max qty, max
+ * lines). A new line keeps the picks it was added with.
+ */
+export function setCartQty(productId: string, variationId: string | undefined, qty: number, picks?: readonly DealPick[]) {
   const items = load().items;
+  const ref: WebLineRef = { productId, variationId, picks };
   const q = Math.max(0, Math.min(WEB_ORDER_LIMITS.maxQty, Math.floor(qty)));
-  const exists = items.some((i) => sameLine(i, productId, variationId));
+  const exists = items.some((i) => sameLine(i, ref));
   if (q === 0) {
-    set({ items: items.filter((i) => !sameLine(i, productId, variationId)) });
+    set({ items: items.filter((i) => !sameLine(i, ref)) });
   } else if (exists) {
-    set({ items: items.map((i) => (sameLine(i, productId, variationId) ? { ...i, qty: q } : i)) });
+    set({ items: items.map((i) => (sameLine(i, ref) ? { ...i, qty: q } : i)) });
   } else if (items.length < WEB_ORDER_LIMITS.maxLines) {
-    set({ items: [...items, { productId, ...(variationId ? { variationId } : {}), qty: q }] });
+    const p = normPicks(picks);
+    set({ items: [...items, { productId, ...(variationId ? { variationId } : {}), qty: q, ...(p.length ? { picks: p } : {}) }] });
   }
 }
 
-export function setCartNote(productId: string, variationId: string | undefined, note: string) {
+/** One more of a line (a new line when there is none yet), e.g. a deal just picked in the sheet. */
+export function addCartLine(ref: WebLineRef, n = 1) {
+  const items = load().items;
+  const cur = items.find((i) => sameLine(i, ref))?.qty ?? 0;
+  setCartQty(ref.productId, ref.variationId, Math.min(WEB_ORDER_LIMITS.maxQty, cur + n), ref.picks);
+}
+
+/**
+ * Re-pick a deal line ("Change"): the line takes the new picks in its place.
+ * When another line already has them, the two become one (qty added, capped).
+ */
+export function repickCartLine(ref: WebLineRef, picks: readonly DealPick[]) {
+  const items = load().items;
+  const at = items.findIndex((i) => sameLine(i, ref));
+  if (at < 0) return;
+  const line = items[at];
+  const p = normPicks(picks);
+  const moved: WebCartItem = { ...line };
+  if (p.length) moved.picks = p;
+  else delete moved.picks;
+  const key = lineKey(moved);
+  if (key === lineKey(line)) return;
+  const other = items.findIndex((i, n) => n !== at && lineKey(i) === key);
+  if (other < 0) {
+    set({ items: items.map((i, n) => (n === at ? moved : i)) });
+    return;
+  }
+  const into = items[other];
+  const merged: WebCartItem = { ...into, qty: Math.min(WEB_ORDER_LIMITS.maxQty, into.qty + line.qty) };
+  if (!merged.note && line.note) merged.note = line.note;
+  set({ items: items.flatMap((i, n) => (n === at ? [] : n === other ? [merged] : [i])) });
+}
+
+/** Drop the picks of a product's lines (a picked item went off the menu): the customer picks again. */
+export function clearCartPicks(productId: string) {
+  const items = load().items;
+  let next: WebCartItem[] = [];
+  for (const i of items) {
+    const bare: WebCartItem = { ...i };
+    if (i.productId === productId) delete bare.picks;
+    const same = next.find((x) => lineKey(x) === lineKey(bare));
+    if (same) {
+      next = next.map((x) => (x === same ? { ...x, qty: Math.min(WEB_ORDER_LIMITS.maxQty, x.qty + bare.qty) } : x));
+    } else next.push(bare);
+  }
+  set({ items: next });
+}
+
+export function setCartNote(productId: string, variationId: string | undefined, note: string, picks?: readonly DealPick[]) {
   const n = note.slice(0, WEB_ORDER_LIMITS.lineNoteMax);
+  const ref: WebLineRef = { productId, variationId, picks };
   set({
     items: load().items.map((i) => {
-      if (!sameLine(i, productId, variationId)) return i;
+      if (!sameLine(i, ref)) return i;
       const next = { ...i };
       if (n.trim()) next.note = n;
       else delete next.note;
@@ -224,6 +391,7 @@ export function setCartNote(productId: string, variationId: string | undefined, 
   });
 }
 
+/** Every line of a product (all sizes / picks) — e.g. it went off the menu. */
 export function removeCartProduct(productId: string) {
   set({ items: load().items.filter((i) => i.productId !== productId) });
 }
@@ -235,9 +403,11 @@ export function clearCart() {
 /* ── pricing from the CURRENT menu ───────────────────────────────────── */
 
 export interface PricedCart {
-  /** Cart items still on the menu (what is sent). */
+  /** Cart items still on the menu (what is sent), deal picks checked against the menu. */
   items: WebCartItem[];
   lines: CartLine[];
+  /** Priced line key → the stored basket line it shows (to change its qty / note / picks). */
+  refOf: ReadonlyMap<string, WebCartItem>;
   count: number;
   subtotal: number;
   taxPercent: number;
@@ -249,7 +419,9 @@ export interface PricedCart {
 /**
  * Lines rebuilt from the menu on every render (same `priceWebOrder` as the
  * server), so the cart always shows today's prices; items no longer on the
- * menu (or a size that was removed) are simply left out.
+ * menu (or a size that was removed) are simply left out. Deal picks that no
+ * longer fit the deal (an option removed, an item off the menu) are dropped
+ * from what is sent: the line shows its choice as still to pick.
  */
 export function priceCart(
   items: readonly WebCartItem[],
@@ -257,15 +429,39 @@ export function priceCart(
   taxPercent: number,
 ): PricedCart {
   const byId = new Map(products.filter((p) => p.isActive && p.id !== CUSTOM_DEAL_ID).map((p) => [p.id, p]));
-  const valid = items.filter((i) => {
+  const valid: WebCartItem[] = [];
+  const refOf = new Map<string, WebCartItem>();
+  for (const i of items) {
     const p = byId.get(i.productId);
-    if (!p) return false;
-    if (p.type === "sized") return !!i.variationId && p.variations.some((v) => v.id === i.variationId);
-    return !i.variationId;
-  });
+    if (!p) continue;
+    if (p.type === "sized" ? !i.variationId || !p.variations.some((v) => v.id === i.variationId) : i.variationId) {
+      continue;
+    }
+    let sent: WebCartItem = i;
+    if (i.picks?.length) {
+      const checked = checkDealPicks(p, i.picks, { allowMissing: true });
+      if (checked.ok && checked.picks.every((x) => byId.has(x.productId))) {
+        sent = { ...i, picks: checked.picks };
+      } else {
+        sent = { ...i };
+        delete sent.picks;
+      }
+    }
+    const key = dealLineKey(sent.productId, sent.variationId, sent.picks);
+    const same = refOf.has(key) ? valid.findIndex((v) => dealLineKey(v.productId, v.variationId, v.picks) === key) : -1;
+    if (same >= 0) {
+      // Two stored lines became one (stale picks dropped): one line, capped like the server.
+      const into = valid[same];
+      valid[same] = { ...into, qty: Math.min(WEB_ORDER_LIMITS.maxQty, into.qty + sent.qty), ...(into.note || !sent.note ? {} : { note: sent.note }) };
+      continue;
+    }
+    valid.push(sent);
+    refOf.set(key, i);
+  }
   const empty: PricedCart = {
     items: [],
     lines: [],
+    refOf: new Map(),
     count: 0,
     subtotal: 0,
     taxPercent: 0,
@@ -278,6 +474,7 @@ export function priceCart(
   return {
     items: valid,
     ...res.value,
+    refOf,
     count: valid.reduce((n, i) => n + i.qty, 0),
   };
 }
@@ -323,22 +520,21 @@ export function clearAttempt() {
 
 export function rememberOrder(order: MyWebOrder) {
   const rest = load().myOrders.filter((o) => o.id !== order.id);
-  set({ myOrders: [order, ...rest].slice(0, MAX_MY_ORDERS) });
+  set({ myOrders: pruneMyOrders([order, ...rest]) });
 }
 
+/** After each order: these details (a changed number too) become this phone's saved ones. */
 export function saveCustomer(c: WebCustomerPrefill) {
   set({ customer: c });
 }
 
-/** "Not you?": drop the saved name / number / address (the next order starts blank). */
-export function forgetCustomer() {
-  set({ customer: null });
-}
-
 /**
- * "Forget me on this phone": the saved details AND this phone's My orders list
- * (and any half-done Place-order attempt). Orders already placed stay on the
- * server; this phone just can't open them any more. The cart is kept.
+ * "Log out" (there is no account: the phone only remembers): the saved details
+ * AND this phone's My orders list (and any half-done Place-order attempt, the
+ * last-seen statuses and the push list). Orders already placed stay with the
+ * restaurant; this phone just can't open them any more. The cart is kept.
+ * Use `logOutThisPhone` (components/web-order/account.ts), which also stops
+ * this browser's push subscription.
  */
 export function forgetThisPhone() {
   clearAttempt();

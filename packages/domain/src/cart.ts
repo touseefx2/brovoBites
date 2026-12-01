@@ -1,4 +1,4 @@
-import type { CartLine, OrderItem, OrderItemPart, Product, ProductVariation } from "./types";
+import type { CartLine, DealChoiceOption, DealLineItem, DealPick, OrderItem, OrderItemPart, Product, ProductVariation } from "./types";
 import { CUSTOM_DEAL_ID } from "./types";
 import { money } from "./money";
 
@@ -83,21 +83,251 @@ export function cleanParts(parts: unknown[]): OrderItemPart[] {
     }
     const price = Number(p.price);
     if (p.price != null && Number.isFinite(price) && price >= 0) part.price = money(price);
+    const choiceOf = typeof p.choiceOf === "string" ? p.choiceOf.trim().slice(0, 80) : "";
+    if (choiceOf) part.choiceOf = choiceOf;
     return part;
   });
 }
 
-/** A menu deal's contents as order-line parts (snapshot when the deal is sold). */
-export function dealParts(product: Product): OrderItemPart[] | undefined {
+/* ── Deal choices ("Chilled Drink": Cola / Fizzup / Water) ─────────────── */
+
+/** A deal part the cashier / customer picks: two or more options. */
+export function isChoicePart(d: Pick<DealLineItem, "choices">): boolean {
+  return (d.choices?.length ?? 0) >= 2;
+}
+
+export interface DealChoiceGroup {
+  /** Index in the deal's dealItems. */
+  part: number;
+  /** The choice's name ("Chilled Drink"). */
+  label: string;
+  /** How many to pick (a "2x Chilled Drink" part can be 1 Cola + 1 Fizzup). */
+  qty: number;
+  options: DealChoiceOption[];
+}
+
+const sameOption = (a: { productId: string; variationId?: string }, b: { productId: string; variationId?: string }) =>
+  a.productId === b.productId && (a.variationId ?? "") === (b.variationId ?? "");
+
+/**
+ * The choice parts of a deal, in menu order. `isAvailable` drops options no
+ * longer sold (hidden / deleted menu items) — a group can then have one option
+ * (pick it without asking) or none (sold as its name, no stock).
+ */
+export function dealChoiceGroups(
+  product: Pick<Product, "type" | "dealItems">,
+  isAvailable?: (o: DealChoiceOption) => boolean,
+): DealChoiceGroup[] {
+  if (product.type !== "bundle") return [];
+  const out: DealChoiceGroup[] = [];
+  product.dealItems.forEach((d, part) => {
+    if (!isChoicePart(d) || !(d.qty > 0)) return;
+    const options = (d.choices ?? []).filter((o) => !isAvailable || isAvailable(o));
+    out.push({ part, label: d.label, qty: d.qty, options });
+  });
+  return out;
+}
+
+/** True when adding this deal has to ask which item (drink…) to put in it. */
+export function dealNeedsChoice(product: Pick<Product, "type" | "dealItems">): boolean {
+  return dealChoiceGroups(product).length > 0;
+}
+
+export type DealPickError = "bad_pick" | "missing_pick";
+
+/**
+ * Picks checked against the deal and put in one order (same picks → same
+ * cart line): each is for a choice part, is one of its options, a whole qty
+ * ≥ 1, and no part gets more than its qty. `allowMissing` = a part may be
+ * left unpicked (it then sells as its name, without stock); otherwise every
+ * part must be picked in full.
+ */
+export function checkDealPicks(
+  product: Pick<Product, "type" | "dealItems">,
+  picks: readonly DealPick[],
+  opts: { allowMissing?: boolean } = {},
+): { ok: true; picks: DealPick[] } | { ok: false; error: DealPickError } {
+  const groups = dealChoiceGroups(product);
+  const byPart = new Map(groups.map((g) => [g.part, g]));
+  const merged: DealPick[] = [];
+  for (const raw of picks) {
+    const g = byPart.get(raw.part);
+    if (!g || !Number.isInteger(raw.qty) || raw.qty < 1) return { ok: false, error: "bad_pick" };
+    const option = g.options.find((o) => sameOption(o, raw));
+    if (!option) return { ok: false, error: "bad_pick" };
+    const prev = merged.find((m) => m.part === raw.part && sameOption(m, option));
+    if (prev) prev.qty += raw.qty;
+    else merged.push({ part: raw.part, productId: option.productId, ...(option.variationId ? { variationId: option.variationId } : {}), qty: raw.qty });
+  }
+  for (const g of groups) {
+    const total = merged.filter((m) => m.part === g.part).reduce((s, m) => s + m.qty, 0);
+    if (total > g.qty) return { ok: false, error: "bad_pick" };
+    if (total > 0 && total < g.qty) return { ok: false, error: "missing_pick" };
+    if (total === 0 && !opts.allowMissing) return { ok: false, error: "missing_pick" };
+  }
+  const order = (p: DealPick) => {
+    const g = byPart.get(p.part)!;
+    return g.part * 1000 + g.options.findIndex((o) => sameOption(o, p));
+  };
+  return { ok: true, picks: merged.sort((a, b) => order(a) - order(b)) };
+}
+
+/** "" for no picks; else the same text for the same (checked) picks. */
+export function picksSignature(picks: readonly DealPick[] | undefined): string {
+  if (!picks?.length) return "";
+  return picks.map((p) => `${p.part}:${p.productId}:${p.variationId ?? ""}:${p.qty}`).join(",");
+}
+
+/**
+ * A menu deal's contents as order-line parts with the picks in place of their
+ * choice parts ("Chilled Drink" → "1x Fizzup 350ml", linked for stock). A
+ * choice part with no pick stays as its name, unlinked: it never takes a
+ * guessed bottle off stock. Picks should come from checkDealPicks.
+ */
+export function dealPartsWithPicks(product: Product, picks: readonly DealPick[]): OrderItemPart[] | undefined {
   if (product.type !== "bundle" || product.dealItems.length === 0) return undefined;
-  return cleanParts(
-    product.dealItems.map((d) => ({
+  const raw: Record<string, unknown>[] = [];
+  product.dealItems.forEach((d, part) => {
+    if (isChoicePart(d) && d.qty > 0) {
+      const mine = picks.filter((p) => p.part === part);
+      if (mine.length) {
+        for (const p of mine) {
+          const option = d.choices!.find((o) => sameOption(o, p));
+          raw.push({
+            label: option?.label || d.label,
+            qty: p.qty,
+            productId: p.productId,
+            ...(p.variationId ? { variationId: p.variationId } : {}),
+            choiceOf: d.label,
+          });
+        }
+        return;
+      }
+      raw.push({ label: d.label, qty: d.qty });
+      return;
+    }
+    raw.push({
       label: d.label,
       qty: d.qty,
       ...(d.productId ? { productId: d.productId } : {}),
       ...(d.noStock ? { noStock: true } : {}),
-    })),
+      ...(d.productId && d.pieces ? { pieces: d.pieces, ...(d.pack ? { pack: d.pack } : {}) } : {}),
+    });
+  });
+  return cleanParts(raw);
+}
+
+/** A menu deal's contents as order-line parts (snapshot when the deal is sold). Choice parts unpicked. */
+export function dealParts(product: Product): OrderItemPart[] | undefined {
+  return dealPartsWithPicks(product, []);
+}
+
+/**
+ * The picks a deal line's parts hold (parts marked `choiceOf`), matched to the
+ * deal's choice parts by name and option. Two choice parts with the same name
+ * fill in menu order. A part is kept only when fully picked: one whose option
+ * left the deal since (or was renamed) is asked again whole, the others stay.
+ */
+export function picksFromParts(product: Pick<Product, "type" | "dealItems">, parts: readonly OrderItemPart[] | undefined): DealPick[] {
+  const groups = dealChoiceGroups(product);
+  const room = new Map(groups.map((g) => [g.part, g.qty]));
+  const found: DealPick[] = [];
+  for (const p of parts ?? []) {
+    if (!p.choiceOf || !p.productId || !(p.qty > 0)) continue;
+    const option = { productId: p.productId, variationId: p.variationId };
+    const name = sameName(p.choiceOf);
+    const g = groups.find(
+      (x) => sameName(x.label) === name && (room.get(x.part) ?? 0) >= p.qty && x.options.some((o) => sameOption(o, option)),
+    );
+    if (!g) continue;
+    room.set(g.part, (room.get(g.part) ?? 0) - p.qty);
+    found.push({ part: g.part, productId: p.productId, ...(p.variationId ? { variationId: p.variationId } : {}), qty: p.qty });
+  }
+  const full = new Set(groups.filter((g) => room.get(g.part) === 0).map((g) => g.part));
+  const checked = checkDealPicks(product, found.filter((p) => full.has(p.part)), { allowMissing: true });
+  return checked.ok ? checked.picks : [];
+}
+
+const sameName = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ");
+
+/**
+ * A sold deal line's parts with only its choice parts replaced by `picks` —
+ * everything else stays as sold (the menu deal may have changed since). A
+ * choice part is a pick (`choiceOf`) or the unpicked part of that name.
+ * Picks should come from checkDealPicks.
+ */
+export function swapPicksInParts(
+  product: Product,
+  parts: readonly OrderItemPart[],
+  picks: readonly DealPick[],
+): OrderItemPart[] {
+  const groups = dealChoiceGroups(product);
+  const names = new Set(groups.map((g) => sameName(g.label)));
+  const fresh = dealPartsWithPicks(product, picks) ?? [];
+  /** The new parts for every choice part of this name (picks, or the unpicked name). */
+  const freshFor = (name: string) => {
+    const mine = groups.filter((g) => sameName(g.label) === name);
+    return fresh.filter((f) =>
+      f.choiceOf ? sameName(f.choiceOf) === name : !f.productId && mine.some((g) => sameName(g.label) === sameName(f.label)),
+    );
+  };
+  const isChoice = (p: OrderItemPart) =>
+    p.choiceOf ? names.has(sameName(p.choiceOf)) : !p.productId && p.price == null && names.has(sameName(p.label));
+  const out: OrderItemPart[] = [];
+  const done = new Set<string>();
+  for (const p of parts) {
+    if (!isChoice(p)) {
+      out.push(p);
+      continue;
+    }
+    const name = sameName(p.choiceOf ?? p.label);
+    if (done.has(name)) continue;
+    done.add(name);
+    out.push(...freshFor(name));
+  }
+  // A choice the sold line had no place for: what was picked goes at the end.
+  for (const name of names) if (!done.has(name)) out.push(...freshFor(name).filter((f) => f.choiceOf));
+  return cleanParts(out);
+}
+
+/**
+ * Choice parts a (not changed) deal line still has to pick: the line's parts
+ * hold fewer picks for them than the deal asks. Empty for other lines.
+ */
+export function unpickedChoices(
+  product: Pick<Product, "type" | "dealItems">,
+  parts: readonly OrderItemPart[] | undefined,
+): DealChoiceGroup[] {
+  const picks = picksFromParts(product, parts);
+  return dealChoiceGroups(product).filter(
+    (g) => picks.filter((p) => p.part === g.part).reduce((s, p) => s + p.qty, 0) < g.qty,
   );
+}
+
+/**
+ * Pieces in one of a menu item when it is a pack: "Wings (6 pcs)" → 6, or a
+ * sized item whose every size is pieces ("6 pcs" / "12 pcs") → its smallest.
+ * 0 = not a pack item.
+ */
+export function packOfProduct(p: Pick<Product, "name" | "type" | "variations">): number {
+  const named = splitPack(p.name).pack;
+  if (named) return named;
+  if (p.type === "sized" && p.variations.length > 0) {
+    const sizes = p.variations.map((v) => packOfSize(v.label));
+    if (sizes.every((n) => n > 1)) return Math.min(...sizes);
+  }
+  return 0;
+}
+
+/**
+ * A deal line of a pack item given in pieces → its stored fields: `pieces`,
+ * `pack` and `qty` in packs (rounded, at least 1). A whole number of packs
+ * stays plain packs (2 × "Wings (6 pcs)" = 12 pcs → qty 2, no pieces).
+ */
+export function dealLinePieces(pieces: number, pack: number): { qty: number; pieces?: number; pack?: number } {
+  const n = Math.max(1, Math.floor(pieces) || 1);
+  if (!(pack > 1) || n % pack === 0) return { qty: pack > 1 ? n / pack : n };
+  return { qty: Math.max(1, Math.round(n / pack)), pieces: n, pack };
 }
 
 /** "Nuggets (6 pcs)" / "Wings 6 Pc" → the bare name and pieces in the pack (0 = not a pack). */
@@ -146,11 +376,26 @@ export function partText(p: OrderItemPart): string {
   return p.pieces ? p.label : `${p.qty}x ${p.label}`;
 }
 
+/**
+ * Cart line key of a deal with picks: the same deal with other picks (Cola vs
+ * Fizzup) is its own line, so receipts, the kitchen and stock keep them apart.
+ */
+export function dealLineKey(productId: string, variationId: string | undefined, picks: readonly DealPick[] | undefined): string {
+  const sig = picksSignature(picks);
+  return sig ? `${cartLineKey(productId, variationId)}__pick:${sig}` : cartLineKey(productId, variationId);
+}
+
+/**
+ * Add one or more of a product. A deal with choice parts takes `picks` (see
+ * checkDealPicks); a part left unpicked sells as its name, without stock.
+ * Throws on a pick that isn't one of the deal's options.
+ */
 export function addToCart(
   lines: CartLine[],
   product: Product,
   qty: number,
   variationId?: string,
+  picks?: readonly DealPick[],
 ): CartLine[] {
   if (qty <= 0) return lines;
 
@@ -158,18 +403,26 @@ export function addToCart(
     throw new Error("Please select a size");
   }
 
+  let cleanPicks: DealPick[] = [];
+  if (picks?.length) {
+    const checked = checkDealPicks(product, picks, { allowMissing: true });
+    if (!checked.ok) throw new Error("Please choose from this deal's options");
+    cleanPicks = checked.picks;
+  }
+
   const unitPrice = resolveUnitPrice(product, variationId);
   const variation = getVariation(product, variationId);
-  const key = cartLineKey(product.id, variationId);
-  const existing = lines.find((l) => l.key === key);
+  const key = dealLineKey(product.id, variationId, cleanPicks);
+  // A changed deal never takes a plain one (its key differs anyway; belt and braces).
+  const existing = lines.find((l) => l.key === key && !l.changed);
 
   if (existing) {
     return lines.map((l) =>
-      l.key === key ? { ...l, qty: l.qty + qty } : l,
+      l === existing ? { ...l, qty: l.qty + qty } : l,
     );
   }
 
-  const parts = dealParts(product);
+  const parts = dealPartsWithPicks(product, cleanPicks);
   const next: CartLine = {
     key,
     productId: product.id,

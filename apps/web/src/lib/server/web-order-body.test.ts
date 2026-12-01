@@ -8,6 +8,8 @@ import { WEB_ORDER_LIMITS } from "@bravobites/domain";
 import {
   WEB_ORDER_LOOKUP_MAX,
   WEB_ORDER_MAX_BODY_BYTES,
+  WEB_ORDER_MAX_LINE_PICKS,
+  WEB_ORDER_PLACE_MAX_BODY_BYTES,
   parseLookupWebOrdersBody,
   parsePlaceWebOrderBody,
 } from "./web-order-body";
@@ -74,7 +76,7 @@ describe("parsePlaceWebOrderBody", () => {
     assert.equal(lines([]), "lines");
     assert.equal(lines("p1"), "lines");
     assert.equal(lines([{ productId: "p1", qty: 0 }]), "lines");
-    assert.equal(lines([{ productId: "p1", qty: 21 }]), "lines");
+    assert.equal(lines([{ productId: "p1", qty: WEB_ORDER_LIMITS.maxQty + 1 }]), "lines");
     assert.equal(lines([{ productId: "p1", qty: 1.5 }]), "lines");
     assert.equal(lines([{ productId: "p1", qty: "2" }]), "lines");
     assert.equal(lines([{ productId: "p/1", qty: 1 }]), "lines");
@@ -83,6 +85,36 @@ describe("parsePlaceWebOrderBody", () => {
     const many = Array.from({ length: WEB_ORDER_LIMITS.maxLines + 1 }, () => ({ productId: "p1", qty: 1 }));
     assert.equal(lines(many), "lines");
     assert.equal(lines(many.slice(1)), "ok");
+  });
+
+  it("reads deal picks and refuses malformed ones", () => {
+    const one = (picks: unknown) => parsePlaceWebOrderBody(body({ lines: [{ productId: "deal", qty: 1, picks }] }));
+    const ok = one([{ part: 1, productId: "fizz", qty: 1 }, { part: 2, productId: "soft", variationId: "1l", qty: 2 }]);
+    assert.ok(ok.ok);
+    if (ok.ok) {
+      assert.deepEqual(ok.value.lines[0].picks, [
+        { part: 1, productId: "fizz", qty: 1 },
+        { part: 2, productId: "soft", variationId: "1l", qty: 2 },
+      ]);
+    }
+    // None / null / empty: an older page — no picks.
+    for (const none of [undefined, null, []]) {
+      const r = one(none);
+      assert.ok(r.ok);
+      if (r.ok) assert.equal("picks" in r.value.lines[0], false);
+    }
+    const bad = (picks: unknown) => fieldOf(one(picks));
+    assert.equal(bad("fizz"), "lines");
+    assert.equal(bad([null]), "lines");
+    assert.equal(bad([{ part: -1, productId: "fizz", qty: 1 }]), "lines");
+    assert.equal(bad([{ part: 1.5, productId: "fizz", qty: 1 }]), "lines");
+    assert.equal(bad([{ part: "1", productId: "fizz", qty: 1 }]), "lines");
+    assert.equal(bad([{ part: 1, productId: "fi/zz", qty: 1 }]), "lines");
+    assert.equal(bad([{ part: 1, productId: "x".repeat(65), qty: 1 }]), "lines");
+    assert.equal(bad([{ part: 1, productId: "fizz", variationId: 3, qty: 1 }]), "lines");
+    assert.equal(bad([{ part: 1, productId: "fizz", qty: 0 }]), "lines");
+    assert.equal(bad([{ part: 1, productId: "fizz", qty: WEB_ORDER_LIMITS.maxQty + 1 }]), "lines");
+    assert.equal(bad(Array.from({ length: WEB_ORDER_MAX_LINE_PICKS + 1 }, () => ({ part: 1, productId: "fizz", qty: 1 }))), "lines");
   });
 
   it("caps raw strings and checks numbers", () => {
@@ -214,6 +246,37 @@ describe("readJsonBody", () => {
 
   it("parses JSON within the limit", async () => {
     assert.deepEqual(await readJsonBody(req('{"a":1}', "application/json; charset=utf-8")), { ok: true, value: { a: 1 } });
+  });
+
+  it("the biggest order the limits allow fits the Place-order size limit (and parses)", async () => {
+    const ref = "x".repeat(64);
+    // Note text that JSON writes at 6 bytes a character.
+    const note = "\u0001".repeat(WEB_ORDER_LIMITS.lineNoteMax * 2);
+    const line = {
+      productId: ref,
+      variationId: ref,
+      qty: WEB_ORDER_LIMITS.maxQty,
+      note,
+      picks: Array.from({ length: WEB_ORDER_MAX_LINE_PICKS }, () => ({ part: 999, productId: ref, variationId: ref, qty: WEB_ORDER_LIMITS.maxQty })),
+    };
+    const text = JSON.stringify(
+      body({
+        name: "\u0001".repeat(WEB_ORDER_LIMITS.nameMax * 2),
+        address: "\u0001".repeat(WEB_ORDER_LIMITS.addressMax * 2),
+        note: "\u0001".repeat(WEB_ORDER_LIMITS.noteMax * 2),
+        lines: Array.from({ length: WEB_ORDER_LIMITS.maxLines }, () => line),
+      }),
+    );
+    assert.ok(new TextEncoder().encode(text).length <= WEB_ORDER_PLACE_MAX_BODY_BYTES);
+    const read = await readJsonBody(req(text), WEB_ORDER_PLACE_MAX_BODY_BYTES);
+    assert.ok(read.ok);
+    assert.equal(parsePlaceWebOrderBody(read.ok ? read.value : null).ok, true);
+    // An ordinary full basket is past the small routes' 16 KB — the old single limit refused it.
+    const plain = JSON.stringify(body({ lines: Array.from({ length: WEB_ORDER_LIMITS.maxLines }, (_, i) => ({ productId: `p${i}abcdefghijklmnopq`, qty: 2, note: "Dip: garlic, extra" })) }));
+    assert.ok(plain.length > WEB_ORDER_MAX_BODY_BYTES);
+    assert.ok((await readJsonBody(req(plain), WEB_ORDER_PLACE_MAX_BODY_BYTES)).ok);
+    // Still a limit: one byte more is refused.
+    assert.deepEqual(await readJsonBody(req(" ".repeat(WEB_ORDER_PLACE_MAX_BODY_BYTES + 1)), WEB_ORDER_PLACE_MAX_BODY_BYTES), { ok: false, status: 413 });
   });
 
   it("refuses other content types, broken JSON and big bodies", async () => {

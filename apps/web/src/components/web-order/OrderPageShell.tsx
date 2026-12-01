@@ -8,8 +8,9 @@ import type { MessageKey } from "@/i18n/dictionaries";
 import { BrandLogo } from "@/components/Brand";
 import { LanguageToggle } from "@/components/LanguageToggle";
 import { OrderWatcher } from "./OrderWatcher";
+import { WebAccount } from "./WebAccount";
 
-/** Same dark look as the landing: header with the logo, back to the menu, language. */
+/** Same dark look as the landing: header with the logo, back to the menu, the account button, language. */
 export function OrderPageShell({ title, children }: { title: string; children: ReactNode }) {
   const { t } = useLocale();
   return (
@@ -26,6 +27,7 @@ export function OrderPageShell({ title, children }: { title: string; children: R
             {t("woBackToMenu")}
           </Link>
           <div className="landing-nav-actions">
+            <WebAccount />
             <LanguageToggle />
           </div>
         </div>

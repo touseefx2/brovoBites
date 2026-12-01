@@ -148,6 +148,15 @@ describe("applyVisit", () => {
     c = applyVisit(c, { key, name: "Ali", address: "Old St", total: 100, at: "2026-11-20T10:00:00Z" });
     expect(c).toMatchObject({ name: "Ali Khan", otherNames: ["Ali"], addresses: ["New St", "Old St"], firstOrderAt: "2026-11-20T10:00:00Z", lastOrderAt: "2026-11-25T10:00:00Z" });
   });
+  it("a name the owner set by hand leads until a newer order: that order's name takes over, the owner's stays as history", () => {
+    const locked = C(key, "Ali Khan", { nameLocked: true, addresses: ["Old St"], lastOrderAt: "2026-11-20T10:00:00Z" });
+    // Owner rule: a newer order's name takes over; the owner's name stays as history.
+    const c = applyVisit(locked, { key, name: "Abbu", address: "New St", total: 100, at: "2026-11-25T10:00:00Z" });
+    expect(c).toMatchObject({ name: "Abbu", otherNames: ["Ali Khan"], addresses: ["New St", "Old St"], nameLocked: false });
+    // An older order (uploaded late) doesn't take over.
+    const old = applyVisit(locked, { key, name: "Abbu", total: 100, at: "2026-11-19T10:00:00Z" });
+    expect(old).toMatchObject({ name: "Ali Khan", otherNames: ["Abbu"], nameLocked: true });
+  });
   it("a customer with only a note gets their first order date from the first visit", () => {
     const noteOnly = C(key, "", { orderCount: 0, firstOrderAt: "", lastOrderAt: "", note: "gate 2" });
     const c = applyVisit(noteOnly, { key, name: "Ali", total: 200, at: "2026-11-25T10:00:00Z" });
@@ -170,26 +179,48 @@ describe("statsFromOrders", () => {
     expect(s).toEqual({
       name: "Ali Khan",
       otherNames: ["ali"],
-      addresses: ["House 2", "House 1"],
+      // The cancelled sale's spelling ("house 1", newer than "House 1") still counts for the address.
+      addresses: ["House 2", "house 1"],
       orderCount: 3,
       totalSpent: 800,
       firstOrderAt: "2026-11-21T10:00:00Z",
       lastOrderAt: "2026-11-23T10:00:00Z",
       lastOrderId: "b",
       lastBranchId: "b2",
+      newestAt: "2026-11-23T10:00:00Z",
     });
   });
-  it("nothing counted → null", () => {
-    expect(statsFromOrders([o("x", "2026-11-21T10:00:00Z", { status: "cancelled" })])).toBeNull();
+  it("a sale cancelled after Confirm keeps its name and address as the latest (counts and spend drop it)", () => {
+    const s = statsFromOrders([
+      o("a", "2026-11-21T10:00:00Z", { customerName: "Ali Khan", deliveryAddress: "House 1", total: 500 }),
+      o("web_y", "2026-11-24T10:00:00Z", { customerName: "Ali Raza", deliveryAddress: "Flat 9", status: "cancelled", total: 700 }),
+    ]);
+    expect(s?.name).toBe("Ali Raza");
+    expect(s?.otherNames).toEqual(["Ali Khan"]);
+    expect(s?.addresses).toEqual(["Flat 9", "House 1"]);
+    expect(s?.orderCount).toBe(1);
+    expect(s?.totalSpent).toBe(500);
+    expect(s?.lastOrderId).toBe("a");
+  });
+  it("all orders cancelled: the customer stays (0 orders, their name and address); no orders → null", () => {
+    expect(
+      statsFromOrders([o("x", "2026-11-21T10:00:00Z", { status: "cancelled", customerName: "Sana", deliveryAddress: "House 4" })]),
+    ).toMatchObject({ name: "Sana", addresses: ["House 4"], orderCount: 0, totalSpent: 0, lastOrderId: "x", newestAt: "2026-11-21T10:00:00Z" });
     expect(statsFromOrders([])).toBeNull();
   });
-  it("a web order's typed name (saved name kept) becomes another name", () => {
+  it("same phone: the latest order's name and address lead, the earlier ones stay as history", () => {
     const s = statsFromOrders([
-      o("a", "2026-11-21T10:00:00Z", { customerName: "Ali Khan" }),
-      o("web_x", "2026-11-23T10:00:00Z", { customerName: "Ali Khan", altCustomerName: "Ali" }),
+      o("a", "2026-11-21T10:00:00Z", { customerName: "Ali Khan", deliveryAddress: "House 1" }),
+      // A web order: the name given on it is the sale's name, the saved one rides along.
+      o("web_x", "2026-11-23T10:00:00Z", { customerName: "Ali", altCustomerName: "Ali Khan", deliveryAddress: "Flat 9" }),
     ]);
-    expect(s?.name).toBe("Ali Khan");
-    expect(s?.otherNames).toEqual(["Ali"]);
+    expect(s?.name).toBe("Ali");
+    expect(s?.otherNames).toEqual(["Ali Khan"]);
+    expect(s?.addresses).toEqual(["Flat 9", "House 1"]);
+  });
+  it("an older saved name only in altCustomerName (e.g. one the owner had set) is kept as another name", () => {
+    const s = statsFromOrders([o("web_y", "2026-11-23T10:00:00Z", { customerName: "Ali", altCustomerName: "Mr Ali" })]);
+    expect(s).toMatchObject({ name: "Ali", otherNames: ["Mr Ali"] });
   });
 });
 

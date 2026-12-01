@@ -153,6 +153,11 @@ export function CustomerDetailSheet({
               <a href={`tel:${customer.id}`} className="mt-0.5 inline-block text-sm font-semibold tabular-nums text-[#f0b028]" dir="ltr">
                 {formatPhone(customer.id)}
               </a>
+              {customer.nameLocked ? (
+                <p className="text-xs text-[#d9bfa6]" data-testid="customer-name-locked">
+                  {t("customerNameLocked")}
+                </p>
+              ) : null}
               {customer.altPhones?.length ? (
                 <p className="text-xs text-[#d9bfa6]" dir="ltr">
                   + {customer.altPhones.map(formatPhone).join(", ")}
@@ -214,10 +219,23 @@ export function CustomerDetailSheet({
             {customer.addresses.length > 0 ? (
               <section>
                 <p className="mb-1 text-sm font-bold text-stone-800">{t("customerAddresses")}</p>
-                <ul className="space-y-1 text-sm text-stone-700">
-                  {customer.addresses.map((a) => (
-                    <li key={a} className="rounded-lg bg-white px-3 py-2 ring-1 ring-stone-200">
-                      <bdi>{a}</bdi>
+                <ul className="space-y-1 text-sm text-stone-700" data-testid="customer-addresses">
+                  {/* Newest first: the latest order's delivery address leads, older ones are history. */}
+                  {customer.addresses.map((a, i) => (
+                    <li
+                      key={a}
+                      className="flex items-start justify-between gap-2 rounded-lg bg-white px-3 py-2 ring-1 ring-stone-200"
+                      data-testid="customer-address"
+                    >
+                      <bdi className="min-w-0">{a}</bdi>
+                      {i === 0 && customer.addresses.length > 1 ? (
+                        <span
+                          className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800"
+                          data-testid="customer-address-latest"
+                        >
+                          {t("customerLatest")}
+                        </span>
+                      ) : null}
                     </li>
                   ))}
                 </ul>
@@ -227,7 +245,8 @@ export function CustomerDetailSheet({
             {customer.otherNames.length > 0 ? (
               <p className="text-sm text-stone-700">
                 <span className="font-bold text-stone-800">{t("customerOtherNames")}: </span>
-                <bdi>{customer.otherNames.join(", ")}</bdi>
+                <bdi data-testid="customer-other-names">{customer.otherNames.join(", ")}</bdi>
+                <span className="block text-xs text-stone-500">{t("customerOtherNamesHint")}</span>
               </p>
             ) : null}
 
@@ -257,7 +276,7 @@ export function CustomerDetailSheet({
                   </div>
                   {customer.nameLocked ? (
                     <p className="mt-1 text-xs text-stone-500">
-                      {t("customerNameLocked")} ·{" "}
+                      {t("customerNameLockedHint")}{" "}
                       <button
                         type="button"
                         className="font-semibold text-[var(--gold-deep)] underline"
@@ -267,7 +286,9 @@ export function CustomerDetailSheet({
                         {t("customerUseOrderName")}
                       </button>
                     </p>
-                  ) : null}
+                  ) : (
+                    <p className="mt-1 text-xs text-stone-500">{t("customerNameFromLatest")}</p>
+                  )}
                 </div>
                 <div>
                   <p className="text-sm font-bold text-stone-800">{t("customerMerge")}</p>

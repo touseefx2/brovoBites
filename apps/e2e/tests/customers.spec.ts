@@ -165,7 +165,7 @@ test.describe("customers", () => {
     await expect.poll(async () => (await customer(phone.key))?.note, { timeout: 30_000 }).toBe("Calls ahead twice");
     await sc.close();
 
-    // Owner: renames (kept over the orders' name) and sees the KPIs.
+    // Owner: renames (it leads until a newer order) and sees the KPIs.
     const { context: oc, page: op } = await newSession(browser, "owner");
     await op.goto("/admin/customers");
     await op.getByPlaceholder("Search name or phone…").fill(name);
@@ -182,6 +182,21 @@ test.describe("customers", () => {
     await op.getByRole("button", { name: "Yes", exact: true }).click();
     await expect(op.getByText(/^Recounted: \d+ customers$/)).toBeVisible({ timeout: 120_000 });
     expect((await customer(phone.key))!).toMatchObject({ name: `${name} Khan`, orderCount: 1, note: "Calls ahead twice" });
+
+    // A newer order on the same number: its name leads; the owner's name and the first one stay as history.
+    await op.route("http://127.0.0.1:17800/**", (r) => r.abort());
+    const opos = new Pos(op);
+    await opos.goto();
+    await opos.waitCounterReady();
+    await opos.addProduct(ITEM);
+    const odlg = await openCheckout(op);
+    await odlg.locator("#checkout-customer-phone").fill(phone.key);
+    await odlg.locator("#checkout-customer-name").fill(`${name} New`);
+    await finishCheckout(op, odlg);
+    await expect.poll(async () => (await customer(phone.key))?.name, { timeout: 60_000 }).toBe(`${name} New`);
+    const after = (await customer(phone.key))!;
+    expect(after).toMatchObject({ orderCount: 2, nameLocked: false });
+    expect(after.otherNames).toEqual(expect.arrayContaining([`${name} Khan`, name]));
     await oc.close();
   });
 
@@ -266,12 +281,14 @@ test.describe("customers", () => {
       await ap.close();
     }
 
-    // Cancel B's only sale: B had no note, so B goes; A untouched.
+    // Cancel B's only sale: B stays in the list (owner rule) with 0 orders, the name and
+    // number kept; A untouched.
     const sheet = await pos.openOrder(`${n2} Khan`);
     await sheet.getByRole("button", { name: "Cancel order" }).click();
     await confirmAlert(page, "Cancel this order?");
     await acknowledgeSuccess(page, "Order cancelled");
-    await expect.poll(async () => await customer(B.key), { timeout: 60_000 }).toBeNull();
+    await expect.poll(async () => (await customer(B.key))?.orderCount, { timeout: 60_000 }).toBe(0);
+    expect((await customer(B.key))!).toMatchObject({ name: `${n2} Khan`, totalSpent: 0 });
     expect((await customer(A.key))!.orderCount).toBe(1);
     await context.close();
   });

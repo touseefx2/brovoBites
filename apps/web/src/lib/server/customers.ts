@@ -1,6 +1,7 @@
 import { FieldValue, Timestamp, type DocumentData, type Firestore } from "firebase-admin/firestore";
 import {
   CUSTOMER_MAX_OTHER_NAMES,
+  otherNamesFor,
   phoneKey,
   statsFromOrders,
   type CustomerOrderLike,
@@ -43,15 +44,30 @@ function asOrderLike(id: string, d: DocumentData): CustomerOrderLike {
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
-/** The stats fields a customer doc gets from their orders (a hand-set name kept). */
+/** Names the owner set by hand, newest first (older docs: only `name` with nameLocked). */
+function ownerNamesOf(data: DocumentData | undefined): string[] {
+  const list = Array.isArray(data?.ownerNames) ? (data!.ownerNames as unknown[]).map(str).filter(Boolean) : [];
+  if (list.length) return list;
+  return data?.nameLocked && str(data?.name) ? [str(data.name)] : [];
+}
+
+/**
+ * The stats fields a customer doc gets from their orders. Owner rule: the latest order's
+ * name and delivery address are the main ones; older names / addresses stay as history
+ * (otherNames, addresses after the first). A name the owner set by hand leads only until
+ * a newer order: whichever came last — the owner's name or an order — is the main name,
+ * and every earlier name (the owner's too) stays in otherNames.
+ */
 function statsDoc(key: string, data: DocumentData | undefined, stats: CustomerStats) {
-  const locked = Boolean(data?.nameLocked) && str(data?.name);
-  const name = locked ? str(data!.name) : stats.name;
-  const otherNames = locked
-    ? [stats.name, ...stats.otherNames]
-        .filter((n) => n && n.toLowerCase() !== name.toLowerCase())
-        .slice(0, CUSTOMER_MAX_OTHER_NAMES)
-    : stats.otherNames;
+  const ownerNames = ownerNamesOf(data);
+  // When the owner set it; older docs have no time: the last order the doc knew of then.
+  const ownerAt = str(data?.nameSetAt) || (data?.nameLocked ? str(data?.lastOrderAt) : "");
+  const ownerLeads = ownerNames.length > 0 && Boolean(data?.nameLocked) && stats.newestAt <= ownerAt;
+  const name = ownerLeads ? ownerNames[0]! : stats.name;
+  const otherNames = otherNamesFor(
+    name,
+    ownerLeads ? [stats.name, ...stats.otherNames, ...ownerNames.slice(1)] : [...stats.otherNames, ...ownerNames],
+  );
   return {
     phone: key,
     name,
@@ -63,6 +79,7 @@ function statsDoc(key: string, data: DocumentData | undefined, stats: CustomerSt
     lastOrderAt: stats.lastOrderAt,
     lastOrderId: stats.lastOrderId,
     lastBranchId: stats.lastBranchId,
+    ...(ownerNames.length ? { ownerNames, nameSetAt: ownerAt, nameLocked: ownerLeads } : {}),
   };
 }
 
@@ -77,7 +94,7 @@ function plan(key: string, data: DocumentData | undefined, stats: CustomerStats 
     if (!data) return { op: "none" };
     // No order counts any more: keep a customer someone wrote a note for, named, or merged
     // numbers into (their stubs point here); drop the rest.
-    if (str(data.note) || data.nameLocked || ((data.altPhones as unknown[] | undefined)?.length ?? 0) > 0) {
+    if (str(data.note) || data.nameLocked || ownerNamesOf(data).length > 0 || ((data.altPhones as unknown[] | undefined)?.length ?? 0) > 0) {
       return data.orderCount === 0 && data.totalSpent === 0
         ? { op: "none" }
         : { op: "set", fields: { orderCount: 0, totalSpent: 0 } };
@@ -332,14 +349,25 @@ export async function mergeCustomers(db: Firestore, fromRaw: string, intoRaw: st
   return reconcileCustomer(db, into);
 }
 
-/** Owner: set a customer's name by hand (null: go back to the name on their newest order). */
+/**
+ * Owner: set a customer's name by hand. It is the main name until a newer order comes
+ * (that order's name then leads; this one stays in the history). null: back to the
+ * name on their newest order now (the owner's names stay in the history).
+ */
 export async function renameCustomer(db: Firestore, rawKey: string, name: string | null): Promise<ReconcileResult> {
   const key = phoneKey(rawKey);
   if (!key) throw new Error("Not a phone number");
   const clean = (name ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
-  await db
-    .collection(CUSTOMERS)
-    .doc(key)
-    .set(clean ? { phone: key, name: clean, nameLocked: true } : { phone: key, nameLocked: FieldValue.delete() }, { merge: true });
+  const ref = db.collection(CUSTOMERS).doc(key);
+  await db.runTransaction(async (tx) => {
+    const data = (await tx.get(ref)).data();
+    const before = ownerNamesOf(data);
+    if (!clean) {
+      tx.set(ref, { phone: key, ...(before.length ? { ownerNames: before } : {}), nameLocked: false }, { merge: true });
+      return;
+    }
+    const ownerNames = [clean, ...before.filter((n) => n.toLowerCase() !== clean.toLowerCase())].slice(0, CUSTOMER_MAX_OTHER_NAMES);
+    tx.set(ref, { phone: key, name: clean, nameLocked: true, ownerNames, nameSetAt: new Date().toISOString() }, { merge: true });
+  });
   return reconcileCustomer(db, key);
 }

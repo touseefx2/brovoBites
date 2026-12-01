@@ -8,6 +8,7 @@ import type {
   ActivityOrderSnapshot,
   CashDrawerSession,
   Category,
+  DealChoiceOption,
   DealLineItem,
   DiscountType,
   Expense,
@@ -58,6 +59,37 @@ export function asDealLineItem(raw: unknown): DealLineItem | null {
   };
   if (productId) item.productId = productId;
   if (d.noStock === true) item.noStock = true;
+  // Loose pieces of a pack item ("4 Wings" of "Wings (6 pcs)").
+  const pieces = Math.floor(Number(d.pieces) || 0);
+  const pack = Math.floor(Number(d.pack) || 0);
+  if (productId && pieces > 0) {
+    item.pieces = pieces;
+    if (pack > 1) item.pack = pack;
+  }
+  // A choice part ("Chilled Drink": Cola / Fizzup / Water): two or more distinct options.
+  if (Array.isArray(d.choices)) {
+    const seen = new Set<string>();
+    const choices: DealChoiceOption[] = [];
+    for (const c of d.choices) {
+      if (!c || typeof c !== "object") continue;
+      const o = c as Record<string, unknown>;
+      const id = o.productId ? String(o.productId).trim() : "";
+      if (!id) continue;
+      const variationId = o.variationId ? String(o.variationId).trim() : "";
+      const key = `${id}::${variationId}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      choices.push({ productId: id, ...(variationId ? { variationId } : {}), label: String(o.label ?? "").trim() || id });
+    }
+    if (choices.length >= 2) {
+      item.choices = choices;
+      // The pick is what is stocked — the part itself never is.
+      delete item.productId;
+      delete item.noStock;
+      delete item.pieces;
+      delete item.pack;
+    }
+  }
   return item;
 }
 

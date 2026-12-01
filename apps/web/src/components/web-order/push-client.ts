@@ -205,3 +205,19 @@ export async function autoSubscribe(orders: readonly { id: string; secret: strin
     if (r === "local" || r === "unsupported") return; // no worker here: nothing more to try
   }
 }
+
+/**
+ * Log out: this browser stops getting order pushes. Unsubscribing makes the
+ * server's next push for any of this phone's orders fail (gone), so the
+ * restaurant's updates no longer reach a phone that forgot its customer.
+ */
+export async function stopPushOnThisPhone(): Promise<void> {
+  if (pushSupport() !== "ok") return;
+  try {
+    const reg = await getSwRegistration(3000);
+    const sub = await reg?.pushManager.getSubscription();
+    await sub?.unsubscribe();
+  } catch {
+    // Nothing to stop / blocked: the order list is already gone from this phone.
+  }
+}

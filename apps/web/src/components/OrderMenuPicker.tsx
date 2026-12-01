@@ -1,11 +1,17 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import type { Category, Product } from "@bravobites/domain";
-import { formatPkr } from "@bravobites/domain";
+import type { Category, DealLineItem, Product } from "@bravobites/domain";
+import { formatPkr, isChoicePart } from "@bravobites/domain";
 import { useLocale } from "@/i18n/locale-context";
 import { MenuMediaImage } from "@/components/MenuMediaImage";
 import { resolveProductImage } from "@/lib/menu-images";
+
+/** "1× Burger" · a choice part: "1× Chilled Drink (Cola Next / Fizzup / Water)". */
+function dealItemText(d: DealLineItem): string {
+  const base = d.pieces ? d.label : `${d.qty}× ${d.label}`;
+  return isChoicePart(d) ? `${base} (${d.choices!.map((o) => o.label).join(" / ")})` : base;
+}
 
 /**
  * The menu inside "edit order" — same cards as the POS: search, category
@@ -75,7 +81,11 @@ export function OrderMenuPicker({
       if (!q) return true;
       if (p.name.toLowerCase().includes(q)) return true;
       if (p.variations.some((v) => v.label.toLowerCase().includes(q))) return true;
-      return p.dealItems.some((d) => d.label.toLowerCase().includes(q));
+      return p.dealItems.some(
+        (d) =>
+          d.label.toLowerCase().includes(q) ||
+          (isChoicePart(d) && d.choices!.some((o) => o.label.toLowerCase().includes(q))),
+      );
     });
   }, [ordered, query, categoryId]);
 
@@ -205,7 +215,7 @@ export function OrderMenuPicker({
                     <p className="pos-product-name">{p.name}</p>
                     {p.type === "bundle" && p.dealItems.length > 0 ? (
                       <p className="pos-product-deal">
-                        {p.dealItems.map((d) => `${d.qty}× ${d.label}`).join(", ")}
+                        {p.dealItems.map(dealItemText).join(", ")}
                       </p>
                     ) : null}
                     <div className="pos-product-foot">

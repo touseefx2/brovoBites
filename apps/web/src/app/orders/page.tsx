@@ -1,21 +1,25 @@
 "use client";
 
 /**
- * "My orders": the web orders placed on this device (ids + secrets in
- * localStorage), their status from one lookup call, each linking to its page.
- * "Forget me on this phone" clears the saved details and this list (there is no
- * login: the phone only remembers), so the next person on this phone sees nothing.
+ * "My orders": every web order placed on this device (ids + secrets in
+ * localStorage) — waiting, confirmed, done or cancelled — newest first, with
+ * their status from one lookup, each linking to its page. "Log out" (the same
+ * action as the header's account menu) clears the saved details and this list
+ * (there is no login: the phone only remembers), so the next person on this
+ * phone sees nothing.
  */
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { formatPkr } from "@bravobites/domain";
 import { useLocale } from "@/i18n/locale-context";
 import type { PublicWebOrderView } from "@/lib/web-orders/api-types";
-import { forgetThisPhone, useWebCart } from "@/lib/web-orders/cart";
+import { MY_ORDERS_DAYS, useWebCart } from "@/lib/web-orders/cart";
 import { lookupWebOrders } from "@/components/web-order/lookup";
 import { onOrderEvents, reportStatuses } from "@/components/web-order/order-alerts";
 import { OrderPageShell, StatusChip } from "@/components/web-order/OrderPageShell";
 import { shopDateTime } from "@/components/web-order/links";
+import { onLoggedOut } from "@/components/web-order/account";
+import { LogOutBox } from "@/components/web-order/WebAccount";
 
 export default function MyWebOrdersPage() {
   const { t } = useLocale();
@@ -24,8 +28,6 @@ export default function MyWebOrdersPage() {
   const [views, setViews] = useState<Map<string, PublicWebOrderView> | null>(null);
   const [failed, setFailed] = useState(false);
   const [retryKey, setRetryKey] = useState(0);
-  const [askForget, setAskForget] = useState(false);
-  const [forgotten, setForgotten] = useState(false);
   const tRef = useRef(t);
 
   useEffect(() => {
@@ -47,38 +49,22 @@ export default function MyWebOrdersPage() {
     [],
   );
 
-  function forget() {
-    forgetThisPhone();
-    setViews(null);
-    setFailed(false);
-    setAskForget(false);
-    setForgotten(true);
-  }
+  // Logged out (here or from the header): drop what the last lookup showed.
+  useEffect(
+    () =>
+      onLoggedOut(() => {
+        setViews(null);
+        setFailed(false);
+      }),
+    [],
+  );
 
-  const canForget = myOrders.length > 0 || customer != null;
-  const forgetBox =
-    mounted && canForget ? (
+  const canLogOut = myOrders.length > 0 || customer != null;
+  const logOutBox =
+    mounted && canLogOut ? (
       <div className="wo-forget">
-        {askForget ? (
-          <div className="wo-forget-ask" role="group" aria-labelledby="wo-forget-q">
-            <p id="wo-forget-q">{t("woForgetAsk")}</p>
-            <div className="wo-forget-actions">
-              <button type="button" className="wo-danger-btn" onClick={forget} data-testid="wo-forget-confirm">
-                {t("woForgetYes")}
-              </button>
-              <button type="button" className="wo-chip-link" onClick={() => setAskForget(false)} data-testid="wo-forget-cancel">
-                {t("woForgetNo")}
-              </button>
-            </div>
-          </div>
-        ) : (
-          <>
-            <p className="wo-forget-lead">{t("woForgetLead")}</p>
-            <button type="button" className="wo-chip-link" onClick={() => setAskForget(true)} data-testid="wo-forget-me">
-              {t("woForgetMe")}
-            </button>
-          </>
-        )}
+        <p className="wo-forget-lead">{t("woForgetLead")}</p>
+        <LogOutBox testId="wo-logout" />
       </div>
     ) : null;
 
@@ -109,21 +95,17 @@ export default function MyWebOrdersPage() {
         <p className="wo-page-note">{t("woLoading")}</p>
       ) : myOrders.length === 0 ? (
         <>
-          {forgotten ? (
-            <p className="wo-page-note wo-forgotten" role="status" data-testid="wo-forgotten">
-              {t("woForgotten")}
-            </p>
-          ) : null}
-          <div className="wo-card">
+          <div className="wo-card wo-orders-empty" data-testid="wo-orders-empty">
             <p>{t("woNoOrders")}</p>
-            <Link href="/" className="wo-primary wo-primary-inline">
-              {t("woBackToMenu")}
+            <Link href="/#menu" className="wo-primary wo-primary-inline">
+              {t("woBrowseMenu")}
             </Link>
           </div>
-          {forgetBox}
+          {logOutBox}
         </>
       ) : (
         <>
+          <p className="wo-page-note wo-orders-lead">{t("woMyOrdersLead").replace("{days}", String(MY_ORDERS_DAYS))}</p>
           {failed ? (
             <div className="wo-card wo-card-warn" role="alert">
               <p>{t("woLoadFailed")}</p>
@@ -137,9 +119,15 @@ export default function MyWebOrdersPage() {
               const v = views?.get(o.id);
               const total = v ? (v.confirmedTotal ?? v.total) : o.total;
               const count = v ? v.lines.reduce((n, l) => n + l.qty, 0) : 0;
+              const type = v?.orderType ?? o.orderType;
               return (
                 <li key={o.id}>
-                  <Link href={`/orders/${encodeURIComponent(o.id)}`} className="wo-order-row">
+                  <Link
+                    href={`/orders/${encodeURIComponent(o.id)}`}
+                    className="wo-order-row"
+                    data-testid="wo-order-row"
+                    data-status={v?.status}
+                  >
                     <span className="wo-order-row-main">
                       <span className="wo-order-row-when" dir="ltr">
                         {shopDateTime(v?.createdAt ?? o.createdAt)}
@@ -147,12 +135,14 @@ export default function MyWebOrdersPage() {
                       <span className="wo-order-row-sub">
                         {v ? (
                           <>
-                            {v.orderType === "delivery" ? t("woDelivery") : t("woPickup")}
+                            {type === "delivery" ? t("woDelivery") : t("woPickup")}
                             {count ? ` · ${count === 1 ? t("woItemsOne") : t("woItems").replace("{n}", String(count))}` : ""}
                             {v.orderNumber ? ` · ${t("woOrderNumber").replace("{n}", String(v.orderNumber))}` : ""}
                           </>
                         ) : views && !failed ? (
                           t("woNotFound")
+                        ) : type ? (
+                          `${type === "delivery" ? t("woDelivery") : t("woPickup")} · ${t("woViewOrder")}`
                         ) : (
                           t("woViewOrder")
                         )}
@@ -169,7 +159,7 @@ export default function MyWebOrdersPage() {
               );
             })}
           </ul>
-          {forgetBox}
+          {logOutBox}
         </>
       )}
     </OrderPageShell>

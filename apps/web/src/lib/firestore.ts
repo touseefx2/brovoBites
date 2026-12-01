@@ -81,6 +81,8 @@ import {
   orderTaxPercent,
   shiftBusinessDateKey,
   stockKey,
+  stockUnitsOfPart,
+  stockUnitsPerSale,
   toOrderItems,
 } from "@bravobites/domain";
 import { getClientAuth, getClientDb } from "@/lib/firebase/client";
@@ -3344,14 +3346,26 @@ function expandItemsForStock(
         if (!invHit) invHit = invBySizeText(d.label);
         if (!invHit) continue;
         const linked = d.productId ? byId.get(d.productId) : undefined;
-        out.push({ inv: invHit, name: linked?.name || invHit.productName, qty: d.qty * item.qty });
+        // A row counted in pieces ("Nuggets" in pcs) takes the pieces: loose ones exactly.
+        const stocked = linked ?? byId.get(invHit.productId);
+        const sizeLabel = d.variationId
+          ? stocked?.variations.find((v) => v.id === d.variationId)?.label
+          : invHit.variationLabel;
+        const units = stockUnitsOfPart(invHit, d, { name: stocked?.name ?? invHit.productName, sizeLabel });
+        out.push({ inv: invHit, name: linked?.name || invHit.productName, qty: units * item.qty });
         matched++;
       }
       const own = matched === 0 ? invFor(item.productId, item.variationId) : undefined;
-      if (own) out.push({ inv: own, name: item.productName, qty: item.qty });
+      if (own) {
+        const per = stockUnitsPerSale(own, { name: product?.name ?? item.productName, sizeLabel: item.variationLabel });
+        out.push({ inv: own, name: item.productName, qty: item.qty * per });
+      }
     } else {
       const inv = invFor(item.productId, item.variationId);
-      if (inv) out.push({ inv, name: item.productName, qty: item.qty });
+      if (inv) {
+        const per = stockUnitsPerSale(inv, { name: product?.name ?? item.productName, sizeLabel: item.variationLabel });
+        out.push({ inv, name: item.productName, qty: item.qty * per });
+      }
     }
   }
 

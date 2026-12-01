@@ -5,14 +5,17 @@
  * final), on the menu and the order pages: one lookup every 30 s while the
  * page is visible (at once when it comes back), every minute while hidden
  * only if a system notification can be shown. A change → a toast at the top
+ * (inside an open sheet, under its header, while one is open)
  * (plus chime / vibrate / notification, in order-alerts.ts). No active orders
  * → nothing runs, nothing is fetched. localStorage is read only after mount.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useLocale } from "@/i18n/locale-context";
 import { readMyOrders, readSeenStatuses, useWebCart } from "@/lib/web-orders/cart";
+import { useSheetToastSlot } from "./BottomSheet";
 import { lookupWebOrders } from "./lookup";
 import {
   activeOrders,
@@ -39,6 +42,7 @@ export function OrderWatcher() {
   const [seenTick, setSeenTick] = useState(0);
   const [alerts, setAlerts] = useState<OrderAlert[]>([]);
   const timers = useRef(new Map<number, number>());
+  const sheetSlot = useSheetToastSlot();
 
   useEffect(() => {
     tRef.current = t;
@@ -139,8 +143,13 @@ export function OrderWatcher() {
     setAlerts((list) => list.filter((x) => x.key !== key));
   };
 
-  return (
-    <div className="wo-toasts" role="status" aria-live="polite" data-testid="wo-toasts">
+  const toasts = (
+    <div
+      className={sheetSlot ? "wo-toasts wo-toasts-in-sheet" : "wo-toasts"}
+      role="status"
+      aria-live="polite"
+      data-testid="wo-toasts"
+    >
       {alerts.map((a) => {
         const href = `/orders/${encodeURIComponent(a.id)}`;
         const here = pathname === href;
@@ -167,6 +176,8 @@ export function OrderWatcher() {
       })}
     </div>
   );
+  // A sheet is open: show the toasts under its header, not over it.
+  return sheetSlot ? createPortal(toasts, sheetSlot) : toasts;
 }
 
 function ToastIcon({ status }: { status: OrderAlert["status"] }) {

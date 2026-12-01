@@ -1930,3 +1930,172 @@ html[data-pos-theme="dark"] .order-sheet-cust .pos-cust-trigger {
     animation: none;
   }
 }
+
+/* ── Deal choices ("Chilled Drink": Cola / Fizzup / Water) — DealChoiceSheet + cart ── */
+.pos-choice-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.6rem;
+}
+.pos-choice-group-title {
+  margin: 0;
+  font-size: 1.0625rem;
+  font-weight: 800;
+  color: var(--bb-ink);
+}
+.pos-choice-count {
+  flex-shrink: 0;
+  padding: 0.2rem 0.65rem;
+  border-radius: 999px;
+  background: var(--bb-red-500);
+  font-size: 0.8125rem;
+  font-weight: 800;
+  color: #fff;
+}
+.pos-choice-count.is-done {
+  background: #15803d;
+}
+.pos-choice-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.6rem;
+}
+@media (min-width: 640px) {
+  .pos-choice-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.pos-choice-opt {
+  position: relative;
+  display: flex;
+  min-height: 5.25rem;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  padding: 0.7rem 0.5rem;
+  border: 2px solid var(--bb-cream-300);
+  border-radius: 16px;
+  background: #fff;
+  color: var(--bb-ink);
+  text-align: center;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.1s ease;
+}
+.pos-choice-opt:not(.is-multi):active {
+  transform: scale(0.97);
+}
+.pos-choice-opt:focus-visible,
+.pos-choice-opt-tap:focus-visible {
+  outline: 3px solid var(--bb-red-700);
+  outline-offset: 2px;
+}
+.pos-choice-opt.is-active {
+  border-color: var(--bb-red-500);
+  box-shadow: 0 0 0 3px rgba(215, 54, 43, 0.18);
+}
+.pos-choice-opt.is-multi {
+  cursor: default;
+}
+.pos-choice-opt-tap {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.pos-choice-opt-tap:disabled {
+  cursor: default;
+}
+.pos-choice-media {
+  display: block;
+  width: 56px;
+  height: 56px;
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--bb-cream-200);
+}
+.pos-choice-media img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.pos-choice-label {
+  font-size: 1rem;
+  font-weight: 800;
+  line-height: 1.2;
+}
+.pos-choice-stock {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--bb-muted);
+}
+.pos-choice-stock.is-out {
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #92400e;
+}
+.pos-choice-check {
+  position: absolute;
+  top: 0.4rem;
+  inset-inline-end: 0.4rem;
+  display: flex;
+  width: 26px;
+  height: 26px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: var(--bb-red-500);
+  color: #fff;
+}
+/* Cart line: the picks ("Chilled Drink: Fizzup 350ml") + change / choose */
+.pos-cart-picks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+.pos-cart-pick {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 0.6rem;
+  border-radius: 999px;
+  background: var(--bb-cream-200);
+  font-size: 0.8125rem;
+  font-weight: 700;
+  color: var(--bb-brown-800);
+}
+.pos-cart-choose-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  min-height: 32px;
+  padding: 0 0.75rem;
+  border: 1px solid #f59e0b;
+  border-radius: 999px;
+  background: #fffbeb;
+  font-size: 0.8125rem;
+  font-weight: 800;
+  color: #92400e;
+  cursor: pointer;
+}
+.pos-cart-choose-btn.is-change {
+  border-color: rgba(215, 54, 43, 0.4);
+  background: #fff;
+  font-weight: 700;
+  color: var(--bb-red-700);
+}
+@media (pointer: coarse) {
+  .pos-cart-choose-btn {
+    min-height: 44px;
+  }
+}

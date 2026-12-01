@@ -95,10 +95,12 @@ const withPWA = withPWAInit({
         options: { cacheName: "clock-health" },
       },
       {
-        // Web orders, their status and push setup: always the live answer, never
-        // a stored copy (next-pwa's default "apis" cache would serve one offline).
+        // Web orders, their status, push setup and the checkout's address lookup:
+        // always the live answer, never a stored copy (next-pwa's default "apis"
+        // cache would serve one offline).
         urlPattern: ({ url, sameOrigin }) =>
-          sameOrigin && /^\/api\/(public\/web-order|public\/web-push|web-order)(\/|$)/.test(url.pathname),
+          sameOrigin &&
+          /^\/api\/(public\/web-order|public\/web-push|web-order)(\/|$)/.test(url.pathname),
         handler: "NetworkOnly",
         options: { cacheName: "web-orders" },
       },

@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { InventoryItem, StockMovement } from "./types";
-import { labelNamesSize, inventoryDocId, movementDelta, stockKey, suggestedStockUnits, summarizeStockDay } from "./inventory";
+import {
+  labelNamesSize,
+  inventoryDocId,
+  movementDelta,
+  stockKey,
+  stockUnitsOfPart,
+  stockUnitsPerSale,
+  suggestedStockUnits,
+  summarizeStockDay,
+} from "./inventory";
 
 describe("labelNamesSize", () => {
   it("finds a size named in deal text", () => {
@@ -102,5 +111,32 @@ describe("suggestedStockUnits", () => {
     expect(suggestedStockUnits({ name: "Classic Zinger", categoryName: "Burgers" })[0]).toBe("pcs");
     // The size says bottle, whatever the category is called.
     expect(suggestedStockUnits({ name: "Fizzup 350ml", categoryName: "Beverages" })[0]).toBe("bottle");
+  });
+});
+
+describe("stock counted in pieces", () => {
+  const pcs = { unit: "pcs" as const };
+  const packs = { unit: "pack" as const };
+
+  it("a pack item in a pcs row takes its pieces", () => {
+    expect(stockUnitsPerSale(pcs, { name: "Nuggets (6 pcs)" })).toBe(6);
+    expect(stockUnitsPerSale(pcs, { name: "Nuggets", sizeLabel: "12 pcs" })).toBe(12);
+    expect(stockUnitsPerSale(pcs, { name: "Wings 6 Pc" })).toBe(6);
+  });
+
+  it("anything else takes one", () => {
+    expect(stockUnitsPerSale(packs, { name: "Nuggets (6 pcs)" })).toBe(1);
+    expect(stockUnitsPerSale(pcs, { name: "Classic Zinger" })).toBe(1);
+    expect(stockUnitsPerSale(pcs, { name: "Fries", sizeLabel: "Large" })).toBe(1);
+    expect(stockUnitsPerSale({ unit: "bottle" }, { name: "Water Bottle (330 ml)" })).toBe(1);
+  });
+
+  it("deal parts: loose pieces exactly, whole packs as pieces", () => {
+    const sold = { name: "Nuggets (6 pcs)" };
+    expect(stockUnitsOfPart(pcs, { qty: 1, pieces: 2, pack: 6, label: "Nuggets (2 pcs)" }, sold)).toBe(2);
+    expect(stockUnitsOfPart(pcs, { qty: 2, label: "Nuggets (6 pcs)" }, sold)).toBe(12);
+    expect(stockUnitsOfPart(pcs, { qty: 1, label: "Nuggets" }, { name: "Nuggets", sizeLabel: "6 pcs" })).toBe(6);
+    // A row counted in packs keeps counting packs (2 loose pieces = 1 pack, as before).
+    expect(stockUnitsOfPart(packs, { qty: 1, pieces: 2, pack: 6, label: "Nuggets (2 pcs)" }, sold)).toBe(1);
   });
 });

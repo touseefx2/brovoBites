@@ -108,23 +108,24 @@ export class TokenBucket {
 export const webOrderIpBucket = new TokenBucket(300, 300 / 60_000);
 
 /**
- * JSON body, at most WEB_ORDER_MAX_BODY_BYTES. The text is read and measured
- * before parsing, so a huge body is never parsed.
+ * JSON body, at most `maxBytes` (default WEB_ORDER_MAX_BODY_BYTES). The text is
+ * read and measured before parsing, so a huge body is never parsed.
  */
 export async function readJsonBody(
   req: Request,
+  maxBytes: number = WEB_ORDER_MAX_BODY_BYTES,
 ): Promise<{ ok: true; value: unknown } | { ok: false; status: 400 | 413 | 415 }> {
   const type = (req.headers.get("content-type") ?? "").toLowerCase();
   if (!/^application\/json\s*(;|$)/.test(type)) return { ok: false, status: 415 };
   const declared = Number(req.headers.get("content-length"));
-  if (Number.isFinite(declared) && declared > WEB_ORDER_MAX_BODY_BYTES) return { ok: false, status: 413 };
+  if (Number.isFinite(declared) && declared > maxBytes) return { ok: false, status: 413 };
   let text: string;
   try {
     text = await req.text();
   } catch {
     return { ok: false, status: 400 };
   }
-  if (new TextEncoder().encode(text).length > WEB_ORDER_MAX_BODY_BYTES) return { ok: false, status: 413 };
+  if (new TextEncoder().encode(text).length > maxBytes) return { ok: false, status: 413 };
   try {
     return { ok: true, value: JSON.parse(text) as unknown };
   } catch {
@@ -143,8 +144,9 @@ export function noStoreJson(body: unknown, status = 200): Response {
  */
 export async function readWebOrderRequest(
   req: Request,
+  maxBytes?: number,
 ): Promise<{ ok: true; value: unknown } | { ok: false; response: Response }> {
-  const body = await readJsonBody(req);
+  const body = await readJsonBody(req, maxBytes);
   if (!body.ok) return { ok: false, response: noStoreJson({ ok: false, code: "invalid" }, body.status) };
   if (!isSameOrigin(req.headers)) return { ok: false, response: noStoreJson({ ok: false, code: "invalid" }, 403) };
   return body;

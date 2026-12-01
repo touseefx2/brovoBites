@@ -945,3 +945,49 @@ html[data-pos-theme="dark"] .pos-deal-blocked {
   background: rgba(239, 68, 68, 0.12);
   color: #fca5a5;
 }
+
+/* Deal choices (DealChoiceSheet + cart picks) */
+html[data-pos-theme="dark"] .pos-choice-group-title {
+  color: var(--ink);
+}
+html[data-pos-theme="dark"] .pos-choice-opt {
+  border-color: var(--pd-line-strong);
+  background: var(--pd-surface);
+  color: var(--ink);
+}
+html[data-pos-theme="dark"] .pos-choice-opt.is-active {
+  border-color: var(--bb-mustard-500);
+  background: var(--pd-raised);
+  box-shadow: 0 0 0 3px rgba(240, 176, 40, 0.2);
+}
+html[data-pos-theme="dark"] :is(.pos-choice-opt, .pos-choice-opt-tap):focus-visible {
+  outline-color: var(--bb-mustard-500);
+}
+html[data-pos-theme="dark"] .pos-choice-check {
+  background: var(--bb-mustard-500);
+  color: #1f100b;
+}
+html[data-pos-theme="dark"] .pos-choice-media {
+  background: var(--pd-raised);
+}
+html[data-pos-theme="dark"] .pos-choice-stock {
+  color: var(--muted);
+}
+html[data-pos-theme="dark"] .pos-choice-stock.is-out {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fcd34d;
+}
+html[data-pos-theme="dark"] .pos-cart-pick {
+  background: var(--pd-raised);
+  color: var(--bb-mustard-300);
+}
+html[data-pos-theme="dark"] .pos-cart-choose-btn {
+  border-color: rgba(245, 158, 11, 0.6);
+  background: rgba(245, 158, 11, 0.14);
+  color: #fcd34d;
+}
+html[data-pos-theme="dark"] .pos-cart-choose-btn.is-change {
+  border-color: rgba(240, 176, 40, 0.45);
+  background: var(--pd-surface);
+  color: var(--bb-mustard-500);
+}

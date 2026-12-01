@@ -50,11 +50,10 @@ const SIMPLE = "Mexican Sandwich"; // simple, Rs 400
 const DEAL = "1. Solo Zinger Deal"; // bundle, Rs 580
 const POS_ITEM = "Classic Zinger"; // Rs 380 (the returning customer's earlier counter sale)
 
-/** branches/main pin on DEV and LIVE; ~0.45 km from it is inside the free 2 km. */
+/** branches/main pin on DEV and LIVE. */
 const BRANCH_PIN = { latitude: 33.6514049, longitude: 72.9771488 };
 /** The status page's Call / WhatsApp help needs a number (the e2e seed has none). */
 const BRANCH_PHONE = "0300 1234567";
-const NEAR_PIN = { latitude: 33.6545, longitude: 72.98 };
 
 const SHOTS = process.env.E2E_SHOTS_DIR || join(__dirname, "..", "test-results", "web-orders-shots");
 mkdirSync(SHOTS, { recursive: true });
@@ -68,7 +67,6 @@ const closedShot = (name: string) => join(CLOSED_SHOTS, `${name}.png`);
 const EDIT_SHOTS = process.env.E2E_EDIT_SHOTS_DIR || join(SHOTS, "edit");
 mkdirSync(EDIT_SHOTS, { recursive: true });
 const editShot = (name: string) => join(EDIT_SHOTS, `${name}.png`);
-
 /* ───────────────────────── fixtures ───────────────────────── */
 
 const SETTINGS_KEYS = ["onlineOrderingEnabled", "onlineOrderFrom", "onlineOrderTo", "freeDeliveryKm"] as const;
@@ -152,7 +150,6 @@ async function customerContext(
   opts: {
     mobile?: boolean;
     width?: number;
-    geo?: { latitude: number; longitude: number };
     locale?: "en" | "ur";
     reducedMotion?: boolean;
   } = {},
@@ -160,7 +157,6 @@ async function customerContext(
   const context = await browser.newContext({
     ...(opts.mobile ? devices["Pixel 7"] : { viewport: { width: opts.width ?? 1280, height: 860 } }),
     baseURL: BASE_URL,
-    ...(opts.geo ? { geolocation: { ...opts.geo, accuracy: 20 }, permissions: ["geolocation"] } : {}),
     ...(opts.reducedMotion ? { reducedMotion: "reduce" as const } : {}),
   });
   if (opts.locale) {
@@ -311,6 +307,9 @@ async function fillDetails(sheet: Locator, d: Details) {
   await toDetails(sheet);
   await sheet.getByRole("radio", { name: d.type, exact: true }).click();
   await expect(sheet.getByRole("radio", { name: d.type, exact: true })).toHaveAttribute("aria-checked", "true");
+  // A returning customer sees "Ordering as" (name + number): Change opens the fields.
+  const change = sheet.getByTestId("wo-contact-change");
+  if (await change.isVisible()) await change.click();
   await sheet.getByLabel("Name", { exact: true }).fill(d.name);
   await sheet.getByLabel("Mobile number", { exact: true }).fill(d.phone);
   if (d.address) await sheet.getByLabel("Delivery address", { exact: true }).fill(d.address);
@@ -875,30 +874,30 @@ test.describe("web orders", () => {
   });
 
   /* 6 ─────────────────────────────────────────────────────────── */
-  test("delivery inside 2 km: Free delivery; rider collects → sale delivery 0", async ({ browser }) => {
+  test("delivery: the address is typed (no location), the free-delivery rule shows; rider collects → sale delivery 0", async ({ browser }) => {
     test.setTimeout(300_000);
-    // The branches "/" renders (with the pin) may be cached for up to ~2 min.
-    await waitForLandingHtml([`"latitude":${BRANCH_PIN.latitude}`]);
-
     const name = freshName("Web Dlv");
     const phone = freshPhone();
-    const { context: cust, page } = await customerContext(browser, { geo: NEAR_PIN });
+    const { context: cust, page } = await customerContext(browser);
     await openLanding(page);
     await addToCart(page, SIMPLE);
     const sheet = await openCart(page);
     await fillDetails(sheet, { type: "Delivery", name, phone, address: "House 12, Street 4, G-11" });
-    await sheet.getByRole("button", { name: "Use my location" }).click();
-    await expect(sheet.locator(".wo-location-text")).toContainText(/km from .*Free delivery/);
-    await expect(sheet.locator(".wo-totals")).toContainText("Free");
+    // No location button: the customer writes the address; the rule is one line under it.
+    await expect(sheet.getByRole("button", { name: /location/i })).toHaveCount(0);
+    await expect(sheet.getByTestId("wo-free-within")).toHaveText(
+      "Free delivery within 2 km of the restaurant. Further than 2 km, you pay the rider (Bykea) fare.",
+    );
+    await expect(sheet.locator(".wo-totals")).toContainText("Confirmed by the restaurant");
     const id = await placeOrder(page, sheet);
 
     const web = await getDoc(`webOrders/${id}`);
-    expect(web?.data).toMatchObject({ orderType: "delivery", freeDelivery: true, deliveryAddress: "House 12, Street 4, G-11" });
-    expect(Number(web?.data.distanceKm)).toBeLessThan(2);
+    expect(web?.data).toMatchObject({ orderType: "delivery", deliveryAddress: "House 12, Street 4, G-11" });
+    expect(web?.data.location).toBeUndefined();
+    expect(web?.data.distanceKm).toBeUndefined();
 
     const { page: posP } = await posPage(browser);
     const dlg = await openWebOrder(posP, name);
-    await expect(dlg).toContainText("Free delivery");
     // Ready in → Other: a long time, in hours (5 min – 12 hours).
     await dlg.getByRole("button", { name: "30 min", exact: true }).click();
     await expect(dlg.getByTestId("wo-ready-preview")).toContainText(/Ready around \d{1,2}:\d{2} [AP]M/);
@@ -1466,7 +1465,7 @@ test.describe("web orders", () => {
   });
 
   /* 8 ─────────────────────────────────────────────────────────── */
-  test("returning customer: the saved name stays, the web name becomes another name", async ({ browser }) => {
+  test("returning customer: the latest order's name becomes the main name, the saved one becomes another name", async ({ browser }) => {
     test.setTimeout(300_000);
     const phone = freshPhone();
     const savedName = freshName("Saved Khan");
@@ -1491,79 +1490,346 @@ test.describe("web orders", () => {
     const id = await quickOrder(page, { type: "Pickup", name: webName, phone });
 
     const dlg = await openWebOrder(posP, webName);
-    await expect(dlg).toContainText(/Returning customer · 1 orders/);
-    await expect(dlg.locator(".wo-cust-name")).toHaveText(savedName);
-    await expect(dlg).toContainText(`Saved: ${savedName} / Web: ${webName}`);
-    await expect(dlg.getByText("Use the web name")).toBeVisible();
+    await expect(dlg).toContainText(/Returning customer · 1 order · last /);
+    // The name given on this order is the one used; the old one is shown small.
+    await expect(dlg.locator(".wo-cust-name")).toHaveText(webName);
+    await expect(dlg.getByTestId("wo-saved-as")).toHaveText(`Saved as: ${savedName}`);
     await dlg.getByRole("button", { name: "15 min", exact: true }).click();
     await dlg.getByTestId("wo-confirm").click();
     await expect(dlg).toBeHidden({ timeout: 30_000 });
     await closeWebOrders(posP);
 
     const sale = await waitSale(id);
-    expect(sale.data).toMatchObject({ customerName: savedName, altCustomerName: webName, customerKey: phone });
+    expect(sale.data).toMatchObject({ customerName: webName, altCustomerName: savedName, customerKey: phone });
 
-    // The server rebuilds the customer from the orders: saved name kept, web name added.
+    // The server rebuilds the customer from the orders: the latest name leads, the old one is kept.
     await expect.poll(async () => (await getDoc(`customers/${phone}`))?.data.orderCount, { timeout: 60_000 }).toBe(2);
     const c = (await getDoc(`customers/${phone}`))!.data;
-    expect(c.name).toBe(savedName);
-    expect(c.otherNames).toEqual(expect.arrayContaining([webName]));
+    expect(c.name).toBe(webName);
+    expect(c.otherNames).toEqual([savedName]);
     await cust.close();
   });
 
-  /* 9 ─────────────────────────────────────────────────────────── */
-  test("Not you? clears the prefilled details; Forget me on this phone empties My orders", async ({ browser }) => {
-    test.setTimeout(180_000);
-    const name = freshName("Web Forget");
+  /* 8b ────────────────────────────────────────────────────────── */
+  test("same phone, two delivery orders (Ali Khan at A, then Ali at B): Admin → Customers shows Ali, other name Ali Khan, address B first then A", async ({
+    browser,
+  }) => {
+    test.setTimeout(300_000);
     const phone = freshPhone();
-    const { context, page } = await customerContext(browser, { width: 1440 });
-    const id = await quickOrder(page, { type: "Pickup", name, phone });
+    const shown = `${phone.slice(0, 4)} ${phone.slice(4)}`; // formatPhone: the POS card shows it
+    const addrA = `House 1, Street 2, F-10 (${phone.slice(-4)})`;
+    const addrB = `Flat 9, Block C, G-11 (${phone.slice(-4)})`;
+    const { context: cust, page } = await customerContext(browser);
+    const { page: posP } = await posPage(browser);
+    const owner = await newSession(browser, "owner");
     try {
+      const delivery = async (name: string, address: string) => {
+        await openLanding(page);
+        await addToCart(page, SIMPLE);
+        const sheet = await openCart(page);
+        await fillDetails(sheet, { type: "Delivery", name, phone, address });
+        return placeOrder(page, sheet);
+      };
+      const confirm = async (id: string) => {
+        const dlg = await openWebOrder(posP, shown);
+        await dlg.getByRole("button", { name: "30 min", exact: true }).click();
+        await dlg.getByTestId("wo-confirm").click();
+        await expect(dlg).toBeHidden({ timeout: 30_000 });
+        await closeWebOrders(posP);
+        return waitSale(id);
+      };
+
+      // 1st order: "Ali Khan", address A.
+      const id1 = await delivery("Ali Khan", addrA);
+      const sale1 = await confirm(id1);
+      expect(sale1.data).toMatchObject({ customerName: "Ali Khan", deliveryAddress: addrA, customerKey: phone });
+      await expect.poll(async () => (await getDoc(`customers/${phone}`))?.data.orderCount, { timeout: 60_000 }).toBe(1);
+
+      // 2nd order, same phone: "Ali", address B (the checkout opens on "Ordering as Ali Khan" → Change).
+      const id2 = await delivery("Ali", addrB);
+      const dlg = await openWebOrder(posP, shown);
+      await expect(dlg).toContainText(/Returning customer · 1 order · last /);
+      await expect(dlg.locator(".wo-cust-name")).toHaveText("Ali");
+      await expect(dlg.getByTestId("wo-saved-as")).toHaveText("Saved as: Ali Khan");
+      await dlg.getByRole("button", { name: "30 min", exact: true }).click();
+      await dlg.getByTestId("wo-confirm").click();
+      await expect(dlg).toBeHidden({ timeout: 30_000 });
+      await closeWebOrders(posP);
+      const sale2 = await waitSale(id2);
+      expect(sale2.data).toMatchObject({ customerName: "Ali", altCustomerName: "Ali Khan", deliveryAddress: addrB });
+
+      // The customer record: the latest order's name and address lead, the older ones are kept.
+      await expect.poll(async () => (await getDoc(`customers/${phone}`))?.data.orderCount, { timeout: 60_000 }).toBe(2);
+      const c = (await getDoc(`customers/${phone}`))!.data;
+      expect(c.name).toBe("Ali");
+      expect(c.otherNames).toEqual(["Ali Khan"]);
+      expect(c.addresses).toEqual([addrB, addrA]);
+
+      // Admin → Customers: the list and the sheet say the same.
+      const op = owner.page;
+      await op.goto("/admin/customers");
+      await op.getByPlaceholder("Search name or phone…").fill(phone.slice(-7));
+      const row = op.locator(`[data-customer="${phone}"]`);
+      await expect(row).toBeVisible({ timeout: 30_000 });
+      await expect(row).toContainText("Ali");
+      await row.click();
+      const sheet = op.getByRole("dialog", { name: "Ali", exact: true });
+      await expect(sheet).toBeVisible();
+      await expect(sheet.locator("#customer-sheet-title")).toHaveText("Ali");
+      await expect(sheet.getByTestId("customer-other-names")).toHaveText("Ali Khan");
+      await expect(sheet.getByTestId("customer-address")).toHaveText([/^Flat 9, Block C/, /^House 1, Street 2/]);
+      await expect(sheet.getByTestId("customer-address").first().getByTestId("customer-address-latest")).toHaveText("Latest");
+      await expect(sheet.getByTestId("customer-orders")).toContainText("Ali Khan");
+    } finally {
+      await owner.context.close().catch(() => {});
+      await cust.close().catch(() => {});
+    }
+  });
+
+  /* 9 ─────────────────────────────────────────────────────────── */
+  test("account button: after an order it shows the customer; My orders keeps a cancelled order too; Not you? keeps the orders; Log out forgets this phone and the button goes", async ({
+    browser,
+  }) => {
+    test.setTimeout(240_000);
+    const name = freshName("Web Forget");
+    const first = name.split(" ")[0]!;
+    const phone = freshPhone();
+    const ids: string[] = [];
+    const { context, page } = await customerContext(browser, { width: 1440 });
+    const account = page.getByTestId("wo-account");
+    try {
+      // A phone that remembers nothing: no account button.
+      await openLanding(page);
+      await expect(page.locator(".landing-nav .lang-toggle-btn").first()).toBeVisible();
+      await expect(account).toHaveCount(0);
+      // The staff Login is only in the staff build. `pnpm --filter web dev` (the e2e
+      // server) is the staff build on localhost; a customer build / customer host
+      // (NEXT_PUBLIC_CUSTOMER_MODE=true, brovobites.com, dev.brovobites.com — the
+      // same isCustomerMode() as the middleware) never shows it: set
+      // E2E_CUSTOMER_MODE=true when running against one.
+      if (process.env.E2E_CUSTOMER_MODE === "true") {
+        await expect(page.getByTestId("landing-staff-login")).toHaveCount(0);
+      } else {
+        await expect(page.getByTestId("landing-staff-login")).toBeVisible();
+      }
+
+      ids.push(await quickOrder(page, { type: "Pickup", name, phone }));
       await expect(page.getByTestId("wo-status-place")).toContainText("Pick up from");
       await expect(page.getByTestId("wo-status-place-maps")).toHaveAttribute("href", /google\.com\/maps/);
       await page.screenshot({ path: basketShot("desktop-8-status-pickup"), fullPage: true });
+      // The order page's header now has the account button with the first name.
+      await expect(account).toBeVisible();
+      await expect(account).toHaveText(first);
+      await expect(account).toHaveAttribute("aria-label", `My account: ${name}`);
+
+      // A second order, cancelled by the customer: it stays in My orders.
+      ids.push(await quickOrder(page, { type: "Pickup", name, phone }));
+      await page.getByTestId("wo-cancel-btn").click();
+      await page.getByTestId("wo-cancel-confirm").click();
+      await expect(statusChip(page)).toHaveText("Cancelled", { timeout: 20_000 });
+
+      // Account menu (menu page): saved name + number, My orders (2).
+      await openLanding(page);
+      await account.click();
+      const sheet = page.getByTestId("wo-account-sheet");
+      await expect(sheet).toBeVisible();
+      await expect(page.getByRole("dialog", { name: "My account" })).toBeVisible();
+      await expect(sheet.getByTestId("wo-account-name")).toHaveText(name);
+      await expect(sheet.getByTestId("wo-account-phone")).toHaveText(`${phone.slice(0, 4)} ${phone.slice(4)}`);
+      await expect(sheet.getByTestId("wo-account-count")).toHaveText("2");
+      await page.screenshot({ path: basketShot("desktop-9a-account-sheet") });
+      await sheet.getByTestId("wo-account-orders").click();
+      await page.waitForURL(/\/orders$/);
+
+      // My orders: newest first — the cancelled one, then the waiting one.
+      const rows = page.getByTestId("wo-order-row");
+      await expect(rows).toHaveCount(2, { timeout: 30_000 });
+      await expect(rows.nth(0)).toHaveAttribute("href", `/orders/${ids[1]}`);
+      await expect(rows.nth(0).locator(".wo-status-chip")).toHaveText("Cancelled", { timeout: 30_000 });
+      await expect(rows.nth(0)).toContainText("Pickup");
+      await expect(rows.nth(1)).toHaveAttribute("href", `/orders/${ids[0]}`);
+      await expect(rows.nth(1).locator(".wo-status-chip")).toHaveText("Waiting");
+      await expect(page.getByText("Every order placed on this phone in the last 90 days.")).toBeVisible();
 
       // Next order on this phone: the details come back…
       await openLanding(page);
       await addToCart(page, SIMPLE);
-      const sheet = await openCart(page);
-      await toDetails(sheet);
-      const nameField = sheet.getByLabel("Name", { exact: true });
-      const phoneField = sheet.getByLabel("Mobile number", { exact: true });
+      const cart = await openCart(page);
+      await toDetails(cart);
+      const nameField = cart.getByLabel("Name", { exact: true });
+      const phoneField = cart.getByLabel("Mobile number", { exact: true });
+      // …as an "Ordering as" card (name + number); the fields stay closed behind it.
+      const contact = cart.getByTestId("wo-contact-card");
+      await expect(contact).toContainText("Ordering as");
+      await expect(cart.getByTestId("wo-contact-name")).toHaveText(name);
+      await expect(cart.getByTestId("wo-contact-phone")).toHaveText(`${phone.slice(0, 4)} ${phone.slice(4)}`);
+      await expect(nameField).toHaveCount(0);
+      await expect(phoneField).toHaveCount(0);
+      const notYou = cart.getByTestId("wo-not-you");
+      await expect(notYou).toHaveText("Not you? Log out");
+      await page.screenshot({ path: basketShot("desktop-9c-checkout-ordering-as") });
+      // Change opens them, filled in and editable.
+      await cart.getByTestId("wo-contact-change").click();
+      await expect(contact).toHaveCount(0);
       await expect(nameField).toHaveValue(name);
       await expect(phoneField).toHaveValue(phone);
-      // …"Not you?" empties them and forgets them.
-      await sheet.getByTestId("wo-not-you").click();
-      await expect(nameField).toHaveValue("");
-      await expect(phoneField).toHaveValue("");
       await expect(nameField).toBeFocused();
-      await expect(sheet.getByTestId("wo-not-you")).toHaveCount(0);
-      expect(await page.evaluate(() => localStorage.getItem("bravobites.web-customer.v1"))).toBeNull();
+      // A different number: "We'll remember this new number on this phone."
+      await expect(cart.getByTestId("wo-new-number")).toHaveCount(0);
+      await phoneField.fill(freshPhone());
+      await expect(cart.getByTestId("wo-new-number")).toHaveText("We'll remember this new number on this phone.");
+      await phoneField.fill(phone);
+      await expect(cart.getByTestId("wo-new-number")).toHaveCount(0);
+      await page.keyboard.press("Escape");
+      await expect(cart).toBeHidden();
 
-      // My orders lists the order until "Forget me on this phone".
+      // A saved number that no longer passes (old data): Place order opens the card and focuses Mobile.
+      const saved = await page.evaluate(() => localStorage.getItem("bravobites.web-customer.v1"));
+      await page.evaluate(() => {
+        const k = "bravobites.web-customer.v1";
+        localStorage.setItem(k, JSON.stringify({ ...JSON.parse(localStorage.getItem(k)!), phone: "12345" }));
+      });
+      await page.reload();
+      await expect(basket(page)).toHaveAttribute("data-count", "1", { timeout: 45_000 });
+      const bad = await openCart(page);
+      await toDetails(bad);
+      await expect(bad.getByTestId("wo-contact-phone")).toHaveText("12345");
+      await bad.getByRole("button", { name: /^Place order/ }).click();
+      await expect(bad.getByTestId("wo-contact-card")).toHaveCount(0);
+      await expect(bad.getByLabel("Mobile number", { exact: true })).toBeFocused();
+      await expect(bad.getByLabel("Mobile number", { exact: true })).toHaveAttribute("aria-invalid", "true");
+      await page.keyboard.press("Escape");
+      await expect(bad).toBeHidden();
+      await page.evaluate((v) => localStorage.setItem("bravobites.web-customer.v1", v!), saved);
+      await page.reload();
+      await expect(basket(page)).toHaveAttribute("data-count", "1", { timeout: 45_000 });
+
+      const again = await openCart(page);
+      await toDetails(again);
+      await expect(again.getByTestId("wo-contact-card")).toBeVisible();
+      // "Not you? Log out" asks first (the account menu's box); Cancel keeps everything.
+      await again.getByTestId("wo-not-you").click();
+      await expect(again.getByText("Log out on this phone? Your orders stay with the restaurant.")).toBeVisible();
+      await again.getByTestId("wo-not-you-cancel").click();
+      await expect(again.getByTestId("wo-contact-card")).toBeVisible();
+      expect(await page.evaluate(() => localStorage.getItem("bravobites.web-customer.v1"))).not.toBeNull();
+      await page.keyboard.press("Escape");
+      await expect(again).toBeHidden();
+      await expect(account).toHaveText(first);
+
+      // My orders: Log out asks first; Cancel keeps everything.
       await page.goto("/orders");
-      await expect(page.locator(".wo-order-row")).toHaveCount(1, { timeout: 30_000 });
-      await page.getByTestId("wo-forget-me").click();
-      await expect(page.getByTestId("wo-forget-confirm")).toBeVisible();
-      await page.getByTestId("wo-forget-cancel").click();
-      await expect(page.locator(".wo-order-row")).toHaveCount(1);
-      await page.getByTestId("wo-forget-me").click();
-      await page.getByTestId("wo-forget-confirm").click();
-      await expect(page.getByTestId("wo-forgotten")).toBeVisible();
-      await expect(page.locator(".wo-order-row")).toHaveCount(0);
-      await expect(page.getByText("No orders on this phone yet.")).toBeVisible();
+      await expect(rows).toHaveCount(2, { timeout: 30_000 });
+      await page.getByTestId("wo-logout").click();
+      await expect(page.getByText("Log out on this phone? Your orders stay with the restaurant.")).toBeVisible();
+      await page.getByTestId("wo-logout-cancel").click();
+      await expect(rows).toHaveCount(2);
+
+      // Log out from the header's account menu.
+      await account.click();
+      await page.getByTestId("wo-account-logout").click();
+      await expect(sheet.getByText("Log out on this phone? Your orders stay with the restaurant.")).toBeVisible();
+      await page.screenshot({ path: basketShot("desktop-9b-account-logout-ask") });
+      await page.getByTestId("wo-account-logout-confirm").click();
+      await expect(page.getByTestId("wo-logged-out")).toHaveText("Logged out");
+      await expect(sheet).toHaveCount(0);
+      await expect(account).toHaveCount(0);
+      await expect(rows).toHaveCount(0);
+      await expect(page.getByTestId("wo-orders-empty")).toContainText("No orders on this phone yet.");
+      await expect(page.getByRole("link", { name: "Browse the menu" })).toBeVisible();
       await page.screenshot({ path: basketShot("desktop-9-orders-forgotten") });
+      expect(
+        await page.evaluate(() => [
+          localStorage.getItem("bravobites.web-customer.v1"),
+          localStorage.getItem("bravobites.web-orders.v1"),
+        ]),
+      ).toEqual([null, null]);
       await page.reload();
       await expect(page.getByText("No orders on this phone yet.")).toBeVisible();
-      await expect(page.locator(".wo-order-row")).toHaveCount(0);
-      await expect(page.getByTestId("wo-forget-me")).toHaveCount(0);
-      // The cart is kept.
+      await expect(rows).toHaveCount(0);
+      await expect(page.getByTestId("wo-logout")).toHaveCount(0);
+      await expect(account).toHaveCount(0);
+      // The cart is kept; no account button on the menu either.
       await page.goto("/");
       await expect(basket(page)).toHaveAttribute("data-count", "1", { timeout: 45_000 });
+      await expect(account).toHaveCount(0);
     } finally {
       await context.close();
       // Don't leave a waiting order for the next specs' POS.
-      await commitAdmin([deleteWrite(`webOrders/${id}`)]);
+      if (ids.length) await commitAdmin(ids.map((id) => deleteWrite(`webOrders/${id}`)));
+    }
+  });
+
+  /* 9b ────────────────────────────────────────────────────────── */
+  test("account button on a phone: icon + first name in the menu header, icon only on the order pages; the sheet is a bottom sheet; checkout Not you? Log out blanks the details", async ({
+    browser,
+  }) => {
+    test.setTimeout(180_000);
+    const name = freshName("Web Phone");
+    const { context, page } = await customerContext(browser, { mobile: true });
+    let id = "";
+    try {
+      await openLanding(page);
+      await addToCart(page, SIMPLE);
+      const cart = await openCart(page);
+      await fillDetails(cart, { type: "Pickup", name, phone: freshPhone() });
+      id = await placeOrder(page, cart);
+      const account = page.getByTestId("wo-account");
+      await expect(account).toBeVisible();
+      // Order pages: the name is visually hidden next to "Back to menu" (still its label).
+      await expect(account.locator(".wo-account-btn-name")).toHaveCSS("position", "absolute");
+      await openLanding(page);
+      await expect(account).toHaveText(name.split(" ")[0]!);
+      const box = (await account.boundingBox())!;
+      expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+      await account.click();
+      const sheet = page.getByTestId("wo-account-sheet");
+      await expect(sheet).toBeVisible();
+      await expect(sheet.getByTestId("wo-account-count")).toHaveText("1");
+      await page.screenshot({ path: basketShot("mobile-9-account-sheet") });
+      // No sideways scroll with the button in the header.
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      await page.keyboard.press("Escape");
+      await expect(sheet).toHaveCount(0);
+
+      // Checkout on a phone: "Ordering as" card; "Not you? Log out" → confirm → blank fields, no card.
+      await addToCart(page, SIMPLE);
+      const again = await openCart(page);
+      await toDetails(again);
+      const contact = again.getByTestId("wo-contact-card");
+      await expect(contact).toBeVisible();
+      await expect(again.getByTestId("wo-contact-name")).toHaveText(name);
+      // Measured once step 2's slide-in (translateX 28px → 0) has settled.
+      await expect
+        .poll(async () => {
+          const b = (await contact.boundingBox())!;
+          return b.x + b.width;
+        })
+        .toBeLessThanOrEqual(page.viewportSize()!.width);
+      await again.getByTestId("wo-not-you").click();
+      await expect(again.getByText("Log out on this phone? Your orders stay with the restaurant.")).toBeVisible();
+      await page.screenshot({ path: basketShot("mobile-9c-checkout-not-you-ask") });
+      await again.getByTestId("wo-not-you-confirm").click();
+      await expect(contact).toHaveCount(0);
+      await expect(again.getByTestId("wo-not-you")).toHaveCount(0);
+      const nameField = again.getByLabel("Name", { exact: true });
+      await expect(nameField).toHaveValue("");
+      await expect(again.getByLabel("Mobile number", { exact: true })).toHaveValue("");
+      await expect(nameField).toBeFocused();
+      await expect(page.getByTestId("wo-logged-out")).toHaveText("Logged out");
+      expect(
+        await page.evaluate(() => [
+          localStorage.getItem("bravobites.web-customer.v1"),
+          localStorage.getItem("bravobites.web-orders.v1"),
+        ]),
+      ).toEqual([null, null]);
+      await page.screenshot({ path: basketShot("mobile-9d-checkout-logged-out") });
+      await page.keyboard.press("Escape");
+      await expect(again).toBeHidden();
+      await expect(account).toHaveCount(0);
+    } finally {
+      await context.close();
+      if (id) await commitAdmin([deleteWrite(`webOrders/${id}`)]);
     }
   });
 
@@ -1686,10 +1952,21 @@ test.describe("web orders", () => {
     const card = list.locator(".wo-card", { hasText: name });
     await expect(card.getByTestId("wo-state-chip")).toHaveText("Confirmed");
     await expect(card.getByTestId("wo-step-ready")).toHaveText("Ready");
+    // Not finished yet: Cancel order is still offered.
+    await expect(card.getByTestId("wo-cancel-sale")).toBeVisible();
     await card.getByTestId("wo-step-done").click();
     await expect(card.getByTestId("wo-state-chip")).toHaveText("Done");
     await expect(card).toContainText("Picked up");
     await expect(card.getByTestId("wo-step-done")).toHaveCount(0);
+    // Picked up = finished: no Cancel on the card, nor in its detail view.
+    await expect(card.getByTestId("wo-cancel-sale")).toHaveCount(0);
+    await card.locator(".wo-card-main").click();
+    const detail = posP.getByTestId("web-order-confirm");
+    await expect(detail).toBeVisible();
+    await expect(detail.getByTestId("wo-cancel-sale")).toHaveCount(0);
+    await expect(detail.getByRole("button", { name: "Cancel order" })).toHaveCount(0);
+    await posP.keyboard.press("Escape");
+    await expect(detail).toBeHidden();
     await posP.screenshot({ path: shot("11b-pos-picked-up") });
     await closeWebOrders(posP);
     await expect.poll(async () => (await getDoc(`webOrders/${id}`))?.data.fulfilment, { timeout: 30_000 }).toBe("done");
@@ -1876,7 +2153,9 @@ test.describe("web orders", () => {
       const sheet = await openCart(page);
       await fillDetails(sheet, { type: "Pickup", name, phone: freshPhone() });
       // A quiet heads-up before the browser's prompt.
-      await expect(sheet.getByTestId("wo-alerts-note")).toHaveText("We'll ask to send you updates about this order.");
+      await expect(sheet.getByTestId("wo-alerts-note")).toHaveText(
+        "Your phone will ask to send notifications. Tap Allow to know when your order is confirmed and ready. Your order goes through either way.",
+      );
       expect(await page.evaluate(() => (window as Window & { __e2eAsk?: unknown }).__e2eAsk ?? null)).toBeNull();
       await page.screenshot({ path: shot("14-checkout-alerts-note") });
       id = await placeOrder(page, sheet);
