@@ -12,7 +12,14 @@ import {
   type DocumentData,
   type Unsubscribe,
 } from "firebase/firestore";
-import { CUSTOMER_NOTE_MAX, phoneKey, type AppUser, type Customer, type Order } from "@bravobites/domain";
+import {
+  CUSTOMER_NOTE_MAX,
+  phoneKey,
+  type AppUser,
+  type Customer,
+  type CustomerHistoryEntry,
+  type Order,
+} from "@bravobites/domain";
 import { getClientAuth, getClientDb } from "@/lib/firebase/client";
 import { asOrder } from "@/lib/firestore-parse";
 import { trackInventoryWrite } from "@/lib/firestore";
@@ -27,6 +34,14 @@ import { apiFetch } from "@/lib/http";
 const str = (v: unknown, max = 500) => (typeof v === "string" ? v.slice(0, max) : "");
 const strList = (v: unknown, max: number) =>
   (Array.isArray(v) ? v : []).filter((x): x is string => typeof x === "string" && x.trim() !== "").slice(0, max).map((x) => x.slice(0, 300));
+
+const SOURCES = new Set(["owner", "web", "counter"]);
+const history = (v: unknown): CustomerHistoryEntry[] =>
+  (Array.isArray(v) ? v : [])
+    .map((e) => (e && typeof e === "object" ? (e as Record<string, unknown>) : {}))
+    .filter((e) => typeof e.value === "string" && e.value.trim() !== "" && SOURCES.has(String(e.by)))
+    .slice(0, 12)
+    .map((e) => ({ value: str(e.value, 300), at: str(e.at, 40), by: e.by as CustomerHistoryEntry["by"] }));
 
 /** Firestore doc → Customer (every field coerced; missing numbers = 0). */
 export function asCustomer(id: string, d: DocumentData): Customer {
@@ -46,6 +61,10 @@ export function asCustomer(id: string, d: DocumentData): Customer {
   if (d.lastBranchId) c.lastBranchId = str(d.lastBranchId, 64);
   if (d.noteUpdatedByName) c.noteUpdatedByName = str(d.noteUpdatedByName, 120);
   if (d.nameLocked === true) c.nameLocked = true;
+  const names = history(d.nameHistory);
+  if (names.length) c.nameHistory = names;
+  const addrs = history(d.addressHistory);
+  if (addrs.length) c.addressHistory = addrs;
   const alt = strList(d.altPhones, 30);
   if (alt.length) c.altPhones = alt;
   if (d.mergedInto) c.mergedInto = str(d.mergedInto, 20);

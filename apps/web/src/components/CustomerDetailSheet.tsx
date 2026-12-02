@@ -5,9 +5,11 @@ import {
   CUSTOMER_NOTE_MAX,
   formatPhone,
   formatPkr,
+  isWebSale,
   searchCustomers,
   type AppUser,
   type Customer,
+  type CustomerHistorySource,
   type Order,
   type ShopSettings,
 } from "@bravobites/domain";
@@ -31,9 +33,90 @@ export function shopDate(iso: string, locale: string): string {
   });
 }
 
+/** A name / address row: who wrote it (unknown on records from before this was kept) and when. */
+type HistoryRow = { value: string; at: string; by?: CustomerHistorySource };
+
+const SOURCE_LABEL = {
+  owner: "customerByOwner",
+  web: "customerByWeb",
+  counter: "customerByCounter",
+} as const;
+
+/** Under a name / address, small and grey: "Written by the customer on the website · 2 Dec 2026". */
+function SourceLine({ row }: { row?: HistoryRow }) {
+  const { t, locale } = useLocale();
+  if (!row || (!row.by && !row.at)) return null;
+  const parts = [row.by ? t(SOURCE_LABEL[row.by]) : "", row.at ? shopDate(row.at, locale) : ""].filter(Boolean);
+  return (
+    <span className="flex items-center gap-1.5 text-xs text-stone-500" data-testid="customer-source" data-by={row.by ?? ""}>
+      {row.by ? <SourceDot by={row.by} /> : null}
+      <span>{parts.join(" · ")}</span>
+    </span>
+  );
+}
+
 /**
- * One customer: numbers, note (anyone), addresses, other names, their orders;
- * the owner also renames and merges. Numbers come from the orders (server).
+ * Two colours (owner's wish): yellow = our team wrote it (Admin / staff — at checkout,
+ * or changed in Customers; before the website every name was typed at the counter),
+ * blue = the customer wrote it on the website.
+ */
+const DOT_CLASS: Record<CustomerHistorySource, string> = {
+  owner: "bg-amber-400",
+  counter: "bg-amber-400",
+  web: "bg-sky-500",
+};
+function SourceDot({ by }: { by: CustomerHistorySource }) {
+  return <span className={`inline-block h-2.5 w-2.5 shrink-0 rounded-full ${DOT_CLASS[by]}`} aria-hidden />;
+}
+
+/** The colours' meaning, under the customer's name in the header. */
+function SourceLegend() {
+  const { t } = useLocale();
+  return (
+    <p className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#e8d5c0]" data-testid="customer-source-legend">
+      <span className="inline-flex items-center gap-1.5">
+        <SourceDot by="counter" />
+        {t("customerLegendTeam")}
+      </span>
+      <span className="inline-flex items-center gap-1.5">
+        <SourceDot by="web" />
+        {t("customerLegendWeb")}
+      </span>
+    </p>
+  );
+}
+
+/** ▾ on a fold's summary; turns when it is open (the <details> has `group`). */
+function Chevron() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden className="shrink-0 text-stone-500 transition-transform group-open:rotate-180">
+      <path d="m6 9 6 6 6-6" />
+    </svg>
+  );
+}
+
+/** One row of a history: the value (+ Current / Latest), who wrote it and when under it. */
+function HistoryItem({ row, tag, testId }: { row: HistoryRow; tag?: string; testId: string }) {
+  return (
+    <li className="flex items-start justify-between gap-2 px-3 py-2" data-testid={testId}>
+      <span className="min-w-0">
+        <bdi className="block text-sm font-medium text-stone-900">{row.value}</bdi>
+        <SourceLine row={row} />
+      </span>
+      {tag ? (
+        <span className="mt-0.5 shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
+          {tag}
+        </span>
+      ) : null}
+    </li>
+  );
+}
+
+/**
+ * One customer: numbers, note (anyone), the name and the delivery address with
+ * their history (who wrote each — Admin, the customer on the website, or the
+ * counter — and when), their orders; the owner also renames and merges.
+ * Numbers come from the orders (server).
  */
 export function CustomerDetailSheet({
   customer,
@@ -128,6 +211,32 @@ export function CustomerDetailSheet({
     [all, mergeQuery, customer.id],
   );
 
+  // History rows: the saved history (who / when); older records: names / addresses only.
+  // History rows: the saved history (who / when). Records from before it was kept: the names
+  // / addresses, with who / when found in their orders (loaded below anyway).
+  const nameRows: HistoryRow[] = useMemo(() => {
+    const rows: HistoryRow[] = customer.nameHistory?.length
+      ? customer.nameHistory
+      : [customer.name, ...customer.otherNames].filter(Boolean).map((value) => ({ value, at: "" }));
+    return rows.map((r) => {
+      if (r.by) return r;
+      const o = orders?.find((x) => (x.customerName ?? "").trim().toLowerCase() === r.value.trim().toLowerCase());
+      if (o) return { ...r, at: o.createdAt, by: isWebSale(o) ? "web" : "counter" };
+      // The current name, in no order: the owner set it.
+      return r.value === customer.name && customer.nameLocked ? { ...r, by: "owner" } : r;
+    });
+  }, [customer.nameHistory, customer.name, customer.otherNames, customer.nameLocked, orders]);
+  const addressRows: HistoryRow[] = useMemo(() => {
+    const rows: HistoryRow[] = customer.addressHistory?.length
+      ? customer.addressHistory
+      : customer.addresses.map((value) => ({ value, at: "" }));
+    return rows.map((r) => {
+      if (r.by) return r;
+      const o = orders?.find((x) => (x.deliveryAddress ?? "").trim().toLowerCase() === r.value.trim().toLowerCase());
+      return o ? { ...r, at: o.createdAt, by: isWebSale(o) ? "web" : "counter" } : r;
+    });
+  }, [customer.addressHistory, customer.addresses, orders]);
+
   const stat = (label: string, value: React.ReactNode) => (
     <div className="rounded-xl bg-stone-50 px-3 py-2.5 ring-1 ring-stone-200">
       <p className="text-[11px] font-semibold uppercase tracking-wide text-stone-500">{label}</p>
@@ -153,6 +262,7 @@ export function CustomerDetailSheet({
               <a href={`tel:${customer.id}`} className="mt-0.5 inline-block text-sm font-semibold tabular-nums text-[#f0b028]" dir="ltr">
                 {formatPhone(customer.id)}
               </a>
+              <SourceLegend />
               {customer.nameLocked ? (
                 <p className="text-xs text-[#d9bfa6]" data-testid="customer-name-locked">
                   {t("customerNameLocked")}
@@ -216,44 +326,15 @@ export function CustomerDetailSheet({
               </div>
             </section>
 
-            {customer.addresses.length > 0 ? (
-              <section>
-                <p className="mb-1 text-sm font-bold text-stone-800">{t("customerAddresses")}</p>
-                <ul className="space-y-1 text-sm text-stone-700" data-testid="customer-addresses">
-                  {/* Newest first: the latest order's delivery address leads, older ones are history. */}
-                  {customer.addresses.map((a, i) => (
-                    <li
-                      key={a}
-                      className="flex items-start justify-between gap-2 rounded-lg bg-white px-3 py-2 ring-1 ring-stone-200"
-                      data-testid="customer-address"
-                    >
-                      <bdi className="min-w-0">{a}</bdi>
-                      {i === 0 && customer.addresses.length > 1 ? (
-                        <span
-                          className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800"
-                          data-testid="customer-address-latest"
-                        >
-                          {t("customerLatest")}
-                        </span>
-                      ) : null}
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            ) : null}
-
-            {customer.otherNames.length > 0 ? (
-              <p className="text-sm text-stone-700">
-                <span className="font-bold text-stone-800">{t("customerOtherNames")}: </span>
-                <bdi data-testid="customer-other-names">{customer.otherNames.join(", ")}</bdi>
-                <span className="block text-xs text-stone-500">{t("customerOtherNamesHint")}</span>
-              </p>
-            ) : null}
-
-            {/* Owner: name by hand, merge */}
-            {isOwner ? (
-              <section className="space-y-3 rounded-2xl bg-white p-3 ring-1 ring-stone-200">
-                <div>
+            {/* Name: the current one, who / when; history below; the owner changes it here. */}
+            <section className="rounded-2xl bg-white p-3 ring-1 ring-stone-200" data-testid="customer-name-card">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-stone-500">{t("customerNameCard")}</p>
+              <div className="mt-0.5">
+                <bdi className="block text-base font-bold text-stone-900">{customer.name || t("customerNoName")}</bdi>
+                <SourceLine row={nameRows[0]} />
+              </div>
+              {isOwner ? (
+                <div className="mt-3">
                   <label htmlFor="customer-name" className="mb-1 block text-sm font-bold text-stone-800">
                     {t("customerRename")}
                   </label>
@@ -290,8 +371,64 @@ export function CustomerDetailSheet({
                     <p className="mt-1 text-xs text-stone-500">{t("customerNameFromLatest")}</p>
                   )}
                 </div>
-                <div>
-                  <p className="text-sm font-bold text-stone-800">{t("customerMerge")}</p>
+              ) : null}
+              {nameRows.length > 1 ? (
+                <details className="group mt-3 overflow-hidden rounded-xl ring-1 ring-stone-200" data-testid="customer-name-history">
+                  <summary className="flex min-h-11 cursor-pointer items-center justify-between gap-2 bg-stone-50 px-3 text-sm font-bold text-stone-800">
+                    <span>{t("customerNameHistory").replace("{n}", String(nameRows.length))}</span>
+                      <Chevron />
+                  </summary>
+                  <ul className="divide-y divide-stone-100">
+                    {nameRows.map((r, i) => (
+                      <HistoryItem key={r.value} row={r} tag={i === 0 ? t("customerCurrent") : undefined} testId="customer-name-row" />
+                    ))}
+                  </ul>
+                </details>
+              ) : null}
+              {/* Kept for search / older screens: the earlier names in one line (hidden). */}
+              {customer.otherNames.length > 0 ? (
+                <bdi className="sr-only" data-testid="customer-other-names">
+                  {customer.otherNames.join(", ")}
+                </bdi>
+              ) : null}
+            </section>
+
+            {/* Delivery address: the latest, who / when; history below. */}
+            <section className="rounded-2xl bg-white p-3 ring-1 ring-stone-200" data-testid="customer-address-card">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-stone-500">{t("customerAddressCard")}</p>
+              {addressRows.length === 0 ? (
+                <p className="mt-1 text-sm text-stone-500">{t("customerNoAddress")}</p>
+              ) : (
+                <>
+                  <div className="mt-0.5" data-testid="customer-address-current">
+                    <bdi className="block text-sm font-bold text-stone-900">{addressRows[0]!.value}</bdi>
+                    <SourceLine row={addressRows[0]} />
+                  </div>
+                  {addressRows.length > 1 ? (
+                    <details className="group mt-3 overflow-hidden rounded-xl ring-1 ring-stone-200" data-testid="customer-address-history">
+                      <summary className="flex min-h-11 cursor-pointer items-center justify-between gap-2 bg-stone-50 px-3 text-sm font-bold text-stone-800">
+                        <span>{t("customerAddressHistory").replace("{n}", String(addressRows.length))}</span>
+                      <Chevron />
+                      </summary>
+                      <ul className="divide-y divide-stone-100" data-testid="customer-addresses">
+                        {addressRows.map((r, i) => (
+                          <HistoryItem key={r.value} row={r} tag={i === 0 ? t("customerLatest") : undefined} testId="customer-address" />
+                        ))}
+                      </ul>
+                    </details>
+                  ) : null}
+                </>
+              )}
+            </section>
+
+            {/* Owner: merge (rarely needed — folded away) */}
+            {isOwner ? (
+              <details className="group overflow-hidden rounded-2xl bg-white ring-1 ring-stone-200">
+                <summary className="flex min-h-11 cursor-pointer items-center justify-between gap-2 px-3 text-sm font-bold text-stone-800">
+                  <span>{t("customerMerge")}</span>
+                  <Chevron />
+                </summary>
+                <div className="px-3 pb-3">
                   <p className="mb-1.5 text-xs text-stone-500">{t("customerMergeHint")}</p>
                   <input
                     type="search"
@@ -320,7 +457,7 @@ export function CustomerDetailSheet({
                     </ul>
                   ) : null}
                 </div>
-              </section>
+              </details>
             ) : null}
 
             {/* Their orders */}

@@ -11,6 +11,16 @@ export const CUSTOMER_MAX_ADDRESSES = 5;
 export const CUSTOMER_MAX_OTHER_NAMES = 5;
 export const CUSTOMER_NOTE_MAX = 300;
 
+/** Where a name / address came from: the owner (Admin), the customer on the website, or the counter (POS). */
+export type CustomerHistorySource = "owner" | "web" | "counter";
+/** One name or address the customer had, the last time it was used. */
+export interface CustomerHistoryEntry {
+  value: string;
+  /** ISO time it was last used ("" = not known: set before this was kept). */
+  at: string;
+  by: CustomerHistorySource;
+}
+
 export interface Customer {
   /** = phone key ("03001234567"). */
   id: string;
@@ -40,6 +50,10 @@ export interface Customer {
   ownerNames?: string[];
   /** When the owner last set the name (ISO) — an order after it takes over. */
   nameSetAt?: string;
+  /** Every name with when / who (newest first; the current one first). Rebuilt with the stats. */
+  nameHistory?: CustomerHistoryEntry[];
+  /** Every delivery address with when / who (newest first). */
+  addressHistory?: CustomerHistoryEntry[];
   /** Other numbers merged into this customer by the owner. */
   altPhones?: string[];
   /** This number was merged into another customer (that key). */
@@ -259,6 +273,37 @@ export interface CustomerStats {
   lastBranchId: string;
   /** The newest order's time, cancelled ones too (it gave the name): an owner's name set later still leads. */
   newestAt: string;
+  /** Each name / address with the last order that used it (newest first; web vs counter). */
+  nameLog: CustomerHistoryEntry[];
+  addressLog: CustomerHistoryEntry[];
+}
+
+/** Max entries kept in nameHistory / addressHistory. */
+export const CUSTOMER_MAX_HISTORY = 10;
+
+/** A sale made from a web order ("web_<id>") vs at the counter. */
+const orderSource = (o: Pick<CustomerOrderLike, "id">): CustomerHistorySource =>
+  o.id.startsWith("web_") ? "web" : "counter";
+
+/** Each value once (case-insensitive), newest first, capped. */
+export function historyMerge(entries: readonly CustomerHistoryEntry[], max = CUSTOMER_MAX_HISTORY): CustomerHistoryEntry[] {
+  const seen = new Set<string>();
+  const out: CustomerHistoryEntry[] = [];
+  const sorted = entries
+    .map((e) => ({ ...e, value: norm(e.value) }))
+    .filter((e) => e.value)
+    // Known times newest first; unknown ("") keep their order after them.
+    .map((e, i) => ({ e, i }))
+    .sort((a, b) => (a.e.at && b.e.at ? b.e.at.localeCompare(a.e.at) : a.e.at ? -1 : b.e.at ? 1 : a.i - b.i) || a.i - b.i)
+    .map((x) => x.e);
+  for (const e of sorted) {
+    const k = lower(e.value);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    out.push(e);
+    if (out.length >= max) break;
+  }
+  return out;
 }
 
 /**
@@ -284,6 +329,16 @@ export function statsFromOrders(orders: readonly CustomerOrderLike[]): CustomerS
   const addresses = dedupe(newestFirst.map((o) => norm(o.deliveryAddress ?? ""))).slice(0, CUSTOMER_MAX_ADDRESSES);
   const spent = counted.reduce((s, o) => s + Math.max(0, (Number(o.total) || 0) - (Number(o.refundAmount) || 0)), 0);
   const newest = dated[0]!;
+  // Who wrote each name / address and when (the latest order that used it).
+  const nameLog = historyMerge([
+    ...newestFirst.map((o) => ({ value: o.customerName ?? "", at: o.createdAt, by: orderSource(o) })),
+    // The saved name a web order carried along: only if no order of theirs here has it.
+    ...newestFirst.map((o) => ({ value: o.altCustomerName ?? "", at: "", by: orderSource(o) })),
+  ]);
+  const addressLog = historyMerge(
+    newestFirst.map((o) => ({ value: o.deliveryAddress ?? "", at: o.createdAt, by: orderSource(o) })),
+    CUSTOMER_MAX_ADDRESSES,
+  );
   return {
     name: names[0] ?? "",
     otherNames: names.slice(1, 1 + CUSTOMER_MAX_OTHER_NAMES),
@@ -295,6 +350,8 @@ export function statsFromOrders(orders: readonly CustomerOrderLike[]): CustomerS
     lastOrderId: newest.id,
     lastBranchId: newest.branchId ?? "",
     newestAt: newestFirst[0]!.createdAt,
+    nameLog,
+    addressLog,
   };
 }
 

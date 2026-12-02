@@ -1019,12 +1019,26 @@ function PosApp() {
   const [webOrdersTab, setWebOrdersTab] = useState<WebOrdersTab>("new");
   const webAlert = useWebOrderAlert(webAlertCount, {
     orders: webFeed.unhandledOrders,
+    cancels: webFeed.customerCancels,
     // A Mac notification was clicked: the POS is focused — open the new web orders.
     onOpenOrders: () => {
       setWebOrdersTab("new");
       setWebOrdersOpen(true);
     },
   });
+  // From the admin dashboard's "Open in POS" (/pos?web=new): open the new web orders once.
+  useEffect(() => {
+    try {
+      const u = new URL(window.location.href);
+      if (u.searchParams.get("web") !== "new") return;
+      u.searchParams.delete("web");
+      window.history.replaceState(window.history.state, "", u.pathname + u.search + u.hash);
+      setWebOrdersTab("new");
+      setWebOrdersOpen(true);
+    } catch {
+      /* stays closed */
+    }
+  }, []);
   /** A web order's sale opened from Web orders ("Cancel order"): its tab to come back to. */
   const webSaleReturnRef = useRef<WebOrdersTab | null>(null);
 
@@ -2000,6 +2014,8 @@ function PosApp() {
         }}
         onEnableSound={webAlert.enableSound}
         onEnableDesktop={webAlert.enableDesktop}
+        cancels={webFeed.customerCancels}
+        onDismissCancel={webFeed.dismissCancel}
       />
 
       {/* Alerts not asked yet: one tap turns on the ring + Mac notifications. */}

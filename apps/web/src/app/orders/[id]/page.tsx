@@ -13,7 +13,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { formatPkr, WEB_ORDER_LIMITS, type WebOrderPublicStatus } from "@bravobites/domain";
+import { formatPkr, WEB_ORDER_LIMITS, type WebOrderPublicStatus, webOrderRef } from "@bravobites/domain";
 import { useLocale } from "@/i18n/locale-context";
 import type { MessageKey } from "@/i18n/dictionaries";
 import type { PublicWebOrderView } from "@/lib/web-orders/api-types";
@@ -25,6 +25,8 @@ import { CustomerCancel, type CancelOutcome } from "@/components/web-order/Custo
 import { OrderPageShell, StatusChip } from "@/components/web-order/OrderPageShell";
 import { buildWhatsAppUrl, shopDateTime, telHref } from "@/components/web-order/links";
 import { PickupPlace } from "@/components/web-order/PickupPlace";
+import { ChefCooking } from "@/components/web-order/ChefCooking";
+import { RiderOnTheWay } from "@/components/web-order/RiderOnTheWay";
 import { formatReadyIn, minutesUntil, readyClock } from "@/lib/web-orders/ready-time";
 
 type Load = "loading" | "ok" | "notfound" | "error";
@@ -266,13 +268,21 @@ export default function WebOrderStatusPage() {
           <StatusChip status={view.status} />
           {view.orderNumber ? (
             <span className="wo-order-no">{t("woOrderNumber").replace("{n}", String(view.orderNumber))}</span>
-          ) : null}
+          ) : (
+            // No order number before Confirm: the 4-digit ref the counter sees too.
+            <span className="wo-order-no" data-testid="wo-order-ref" dir="ltr">
+              {t("woOrderRef").replace("{n}", webOrderRef(id))}
+            </span>
+          )}
         </div>
         <p className="wo-status-meta">
           {(isDelivery ? t("woDeliveryFrom") : t("woPickupAt")).replace("{branch}", view.branchName)}
           {" · "}
           <span dir="ltr">{t("woPlacedAt").replace("{time}", shopDateTime(view.createdAt))}</span>
         </p>
+
+        {view.status === "confirmed" ? <ChefCooking label={t("woChefCooking")} /> : null}
+        {isDelivery && view.status === "out" ? <RiderOnTheWay label={t("woRiderOnWay")} /> : null}
 
         {step >= 0 ? (
           <ol className="wo-timeline">

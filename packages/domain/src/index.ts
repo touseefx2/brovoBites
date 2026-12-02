@@ -212,6 +212,8 @@ export {
 
 export {
   type Customer,
+  type CustomerHistoryEntry,
+  type CustomerHistorySource,
   type CustomerVisit,
   type CustomerOrderLike,
   type CustomerStats,
@@ -226,6 +228,8 @@ export {
   searchCustomers,
   applyVisit,
   otherNamesFor,
+  historyMerge,
+  CUSTOMER_MAX_HISTORY,
   statsFromOrders,
   customerKpis,
 } from "./customers";
@@ -259,6 +263,7 @@ export {
   isWebSale,
   webOrderPublicStatus,
   isWebOrderMissed,
+  webOrderRef,
   webOrderReadyAt,
   hasArabicScript,
   cleanWebText,

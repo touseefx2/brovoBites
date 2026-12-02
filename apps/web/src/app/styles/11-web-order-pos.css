@@ -9,6 +9,26 @@
   background: var(--bb-red-600);
   color: #ffffff;
 }
+/* The customer cancelled: dark, with a white ✕ (not the pulsing red of a new order). */
+.wo-banner-cancel {
+  background: #3a1d18;
+  border-bottom: 2px solid var(--bb-red-500);
+}
+.wo-banner-x {
+  display: grid;
+  place-items: center;
+  width: 1.4rem;
+  height: 1.4rem;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: var(--bb-red-500);
+  font-size: 0.7rem;
+  font-weight: 900;
+}
+.wo-banner-text {
+  font-weight: 700;
+  font-size: 0.875rem;
+}
 .wo-banner-dot {
   width: 0.55rem;
   height: 0.55rem;
@@ -1024,4 +1044,13 @@ html[data-pos-theme="dark"] .modal-dark-head .wo-edit-label {
 .wo-alert-note.is-on {
   color: var(--dz-text, #fff4e8);
   font-weight: 600;
+}
+
+/* The 4-digit ref of a web order (no order number before Confirm). */
+.wo-ref {
+  padding: 0 0.4rem;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--bb-mustard-500) 22%, transparent);
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
 }

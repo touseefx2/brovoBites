@@ -203,6 +203,21 @@ export function webOrderPublicStatus(
   return minutesBetween(o.handledAt, now) >= WEB_ORDER_LIMITS.confirmedStaleMinutes ? "completed" : "confirmed";
 }
 
+/**
+ * A web order's 4-digit reference ("2231"), the same everywhere (POS card,
+ * the customer's page, the cancel line and voice) — the order has no order
+ * number until the counter confirms it. Made from the id (FNV-1a), so no write
+ * is needed; two orders of one day share it about 1 time in 9,000.
+ */
+export function webOrderRef(id: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < id.length; i++) {
+    h ^= id.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return String(1000 + (h % 9000));
+}
+
 /** A "new" order nobody handled within the expiry window (POS: "Missed", no chime). */
 export function isWebOrderMissed(o: Pick<WebOrder, "status" | "createdAt">, now: Date = new Date()): boolean {
   return o.status === "new" && minutesBetween(o.createdAt, now) >= WEB_ORDER_LIMITS.expireMinutes;

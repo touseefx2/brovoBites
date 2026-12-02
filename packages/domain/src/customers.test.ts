@@ -188,6 +188,14 @@ describe("statsFromOrders", () => {
       lastOrderId: "b",
       lastBranchId: "b2",
       newestAt: "2026-11-23T10:00:00Z",
+      nameLog: [
+        { value: "Ali Khan", at: "2026-11-23T10:00:00Z", by: "counter" },
+        { value: "ali", at: "2026-11-22T12:00:00Z", by: "counter" },
+      ],
+      addressLog: [
+        { value: "House 2", at: "2026-11-23T10:00:00Z", by: "counter" },
+        { value: "house 1", at: "2026-11-22T10:00:00Z", by: "counter" },
+      ],
     });
   });
   it("a sale cancelled after Confirm keeps its name and address as the latest (counts and spend drop it)", () => {
@@ -207,6 +215,20 @@ describe("statsFromOrders", () => {
       statsFromOrders([o("x", "2026-11-21T10:00:00Z", { status: "cancelled", customerName: "Sana", deliveryAddress: "House 4" })]),
     ).toMatchObject({ name: "Sana", addresses: ["House 4"], orderCount: 0, totalSpent: 0, lastOrderId: "x", newestAt: "2026-11-21T10:00:00Z" });
     expect(statsFromOrders([])).toBeNull();
+  });
+  it("history: who wrote each name / address (website vs counter) and when", () => {
+    const s = statsFromOrders([
+      o("a", "2026-11-21T10:00:00Z", { customerName: "Ali Khan", deliveryAddress: "House 1" }),
+      o("web_x", "2026-11-23T10:00:00Z", { customerName: "Ali", altCustomerName: "Ali Khan", deliveryAddress: "Flat 9" }),
+    ]);
+    expect(s?.nameLog).toEqual([
+      { value: "Ali", at: "2026-11-23T10:00:00Z", by: "web" },
+      { value: "Ali Khan", at: "2026-11-21T10:00:00Z", by: "counter" },
+    ]);
+    expect(s?.addressLog).toEqual([
+      { value: "Flat 9", at: "2026-11-23T10:00:00Z", by: "web" },
+      { value: "House 1", at: "2026-11-21T10:00:00Z", by: "counter" },
+    ]);
   });
   it("same phone: the latest order's name and address lead, the earlier ones stay as history", () => {
     const s = statsFromOrders([

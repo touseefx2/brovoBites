@@ -1,7 +1,9 @@
 /**
  * The POS "new web order" sound. Main: the bundled clip
- * /sounds/web-order.m4a — bell, a voice "Baatuu oyyy! Order aaya hai! Tan tana tan tan!",
- * bell (~4.8 s; made with macOS `say -v Lekha` + ffmpeg, loudness-normalised).
+ * /sounds/web-order.m4a — a station chime, then a railway-style announcement
+ * "Tawajjo farmaiye! Batu G, Bismillah kijiye, naya order tashreef la chuka hai!"
+ * (owner's pick, Dec 2026; ~7.3 s; Microsoft's Urdu (Pakistan) voice "Asad" via
+ * edge-tts + ffmpeg, loudness-normalised).
  * It is a plain public file, so the staff build's service worker precaches it
  * and it plays offline. It is decoded once into the shared AudioContext.
  * Fallback (clip not loaded yet / failed): a synthesised bright 4-note
@@ -12,6 +14,34 @@
  */
 
 export const RINGTONE_URL = "/sounds/web-order.m4a";
+/**
+ * A customer cancelled their web order: "dong-dong", then the same voice says
+ * "Oho! Order number <2 2 3 1> customer ne cancel kar diya hai!". One file of
+ * pieces (a sprite, 0.3 s of silence around each); CANCEL_PARTS = [start, length]
+ * in seconds. The digits are said one by one, so any ref works.
+ */
+export const CANCEL_SOUND_URL = "/sounds/web-order-cancel.m4a";
+const CANCEL_PARTS: Record<string, readonly [number, number]> = {
+  bell: [0.3, 1.2],
+  intro: [1.8, 1.8041],
+  d0: [3.9041, 0.3336],
+  d1: [4.5377, 0.1325],
+  d2: [4.9702, 0.2387],
+  d3: [5.509, 0.2988],
+  d4: [6.1077, 0.2369],
+  d5: [6.6446, 0.3569],
+  d6: [7.3015, 0.2489],
+  d7: [7.8504, 0.2339],
+  d8: [8.3844, 0.2663],
+  d9: [8.9506, 0.2264],
+  outro: [9.477, 1.5764],
+};
+
+/** The pieces to say for a ref ("2231" → bell, intro, d2, d2, d3, d1, outro); no digits → no number. */
+export function cancelPieces(ref: string): string[] {
+  const digits = [...ref].filter((ch) => ch >= "0" && ch <= "9").map((d) => `d${d}`);
+  return ["bell", "intro", ...digits, "outro"];
+}
 /** The clip is already loudness-normalised; this is just headroom. */
 const CLIP_GAIN = 1;
 
@@ -19,6 +49,8 @@ let ctx: AudioContext | null = null;
 let bus: AudioNode | null = null;
 let clip: AudioBuffer | null = null;
 let clipLoading: Promise<AudioBuffer | null> | null = null;
+let cancelClip: AudioBuffer | null = null;
+let cancelLoading: Promise<AudioBuffer | null> | null = null;
 
 /** G5 → C6 → E6 → G6: a major arpeggio, rising — reads as "something arrived". */
 const MOTIF_HZ = [783.99, 1046.5, 1318.51, 1567.98];
@@ -55,7 +87,10 @@ export async function unlockAlertAudio(): Promise<boolean> {
     } catch {}
   }
   const ok = c.state === "running";
-  if (ok) void loadRingtoneClip(c);
+  if (ok) {
+    void loadRingtoneClip(c);
+    void loadCancelClip(c);
+  }
   return ok;
 }
 
@@ -82,6 +117,83 @@ function loadRingtoneClip(c: AudioContext): Promise<AudioBuffer | null> {
       clipLoading = null;
     });
   return clipLoading;
+}
+
+/** Fetch + decode an audio file (callback form too: older Safari). */
+function decodeUrl(c: AudioContext, url: string): Promise<AudioBuffer> {
+  return fetch(url)
+    .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`HTTP ${r.status}`))))
+    .then(
+      (data) =>
+        new Promise<AudioBuffer>((resolve, reject) => {
+          const p = c.decodeAudioData(data, resolve, reject);
+          if (p && typeof p.then === "function") p.then(resolve, reject);
+        }),
+    );
+}
+
+/** The "order cancelled" clip, once (retried on the next unlock if it failed). */
+function loadCancelClip(c: AudioContext): Promise<AudioBuffer | null> {
+  if (cancelClip) return Promise.resolve(cancelClip);
+  if (cancelLoading) return cancelLoading;
+  cancelLoading = decodeUrl(c, CANCEL_SOUND_URL)
+    .then((b) => {
+      cancelClip = b;
+      return b;
+    })
+    .catch(() => null)
+    .finally(() => {
+      cancelLoading = null;
+    });
+  return cancelLoading;
+}
+
+/** Fallback for the cancel clip: three falling notes (G5 → E5 → C5) — "gone". */
+function playSynthCancel(c: AudioContext): void {
+  const out = output(c);
+  const t0 = c.currentTime + 0.03;
+  [783.99, 659.25, 523.25].forEach((hz, i) => note(c, out, hz, t0 + i * 0.16, RINGTONE_PEAK * 0.8, i === 2 ? 0.6 : 0.3));
+}
+
+/** Say the pieces one after another (a short breath between, none inside the number). */
+function playCancelPieces(c: AudioContext, b: AudioBuffer, ref: string): void {
+  let at = c.currentTime + 0.03;
+  // A tiny margin each side: the file's encoder may shift it by a few ms (the gaps are silent).
+  const EDGE = 0.015;
+  for (const name of cancelPieces(ref)) {
+    const part = CANCEL_PARTS[name];
+    if (!part) continue;
+    const [start, len] = part;
+    const src = c.createBufferSource();
+    src.buffer = b;
+    src.connect(c.destination);
+    src.start(at, Math.max(0, start - EDGE), len + 2 * EDGE);
+    at += len + (name.startsWith("d") ? 0.06 : 0.12);
+  }
+}
+
+/**
+ * A customer cancelled a web order: "Oho! Order number <ref> customer ne cancel
+ * kar diya hai!" (or the falling notes). No-op while audio is locked.
+ */
+export function playCustomerCancelSound(ref = ""): void {
+  const c = running();
+  if (!c) return;
+  if (cancelClip) {
+    playCancelPieces(c, cancelClip, ref);
+    return;
+  }
+  let done = false;
+  const fallback = window.setTimeout(() => {
+    done = true;
+    playSynthCancel(c);
+  }, 1200);
+  void loadCancelClip(c).then((b) => {
+    if (done) return;
+    window.clearTimeout(fallback);
+    if (b) playCancelPieces(c, b, ref);
+    else playSynthCancel(c);
+  });
 }
 
 function output(c: AudioContext): AudioNode {

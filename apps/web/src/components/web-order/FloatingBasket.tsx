@@ -23,6 +23,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { formatPkr } from "@bravobites/domain";
 import { useLocale } from "@/i18n/locale-context";
 import { BrandLogo } from "@/components/Brand";
+import { playBiteSound, playNopeSound, primeUiSounds } from "./ui-sounds";
 
 /** Where an Add tap came from, captured at click time (the button may unmount right after). */
 interface FlyOrigin {
@@ -219,6 +220,7 @@ export function FloatingBasket({
 
   const land = useCallback(() => {
     if (!aliveRef.current) return;
+    playBiteSound();
     const left = flightsRef.current.size;
     setHeld((h) => (left === 0 || h == null ? null : Math.min(countRef.current, h + 1)));
     popNextRef.current = true;
@@ -294,6 +296,8 @@ export function FloatingBasket({
       ];
       node.classList.add("is-reject");
       const anim = node.animate(frames, { duration: REJECT_MS, fill: "both" });
+      // Bite + pop: the bite with the dip, the pop as it's thrown back out.
+      playNopeSound();
       rejectsRef.current.add(anim);
       shakeNo();
       let over = false;
@@ -429,7 +433,10 @@ export function FloatingBasket({
   /** Closed: the item flies in and back out; nothing is added. */
   const reject = useCallback(
     (o: FlyOrigin) => {
-      if (prefersReducedMotion() || !fly(o, true)) window.setTimeout(rejected, 0);
+      if (prefersReducedMotion() || !fly(o, true)) {
+        playNopeSound();
+        window.setTimeout(rejected, 0);
+      }
     },
     [fly, rejected],
   );
@@ -454,6 +461,7 @@ export function FloatingBasket({
       if (el instanceof Element) reject(captureOrigin(el));
       else window.setTimeout(rejected, 0);
     };
+    primeUiSounds();
     document.addEventListener("click", onClick, true);
     document.addEventListener(FLY_FROM_EVENT, onFlyFrom);
     document.addEventListener(REJECT_EVENT, onReject);
@@ -496,6 +504,8 @@ export function FloatingBasket({
     if (!o || !fromTap) return;
     const before = held == null ? prev : Math.min(held, prev);
     if (!prefersReducedMotion() && fly(o, false)) setHeld((h) => (h == null ? before : h));
+    // No flight to land (reduced motion): the bite at once.
+    else playBiteSound();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs on count changes only
   }, [count]);
 

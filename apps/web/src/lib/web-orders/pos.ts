@@ -105,6 +105,16 @@ export function onNewWebOrders(
   return () => unsub();
 }
 
+/** One web order from the server (null: gone / not readable). */
+export async function fetchWebOrderNow(id: string): Promise<WebOrder | null> {
+  try {
+    const snap = await getDocFromServer(doc(getClientDb(), COL, id));
+    return snap.exists() ? parseWebOrder(snap.id, snap.data()) : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Web orders of a branch confirmed / cancelled from `sinceIso` (and before
  * `untilIso` when given: Yesterday), newest first. Uses (branchId, handledAt

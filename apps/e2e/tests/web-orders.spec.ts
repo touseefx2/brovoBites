@@ -255,6 +255,22 @@ async function flyersSeen(page: Page): Promise<number> {
   return page.evaluate(() => (window as unknown as { __woFlyers?: number }).__woFlyers ?? 0);
 }
 
+/** Count the recordings the page plays from now on (their lengths, seconds): the bite / closed-pop clips. */
+async function watchSounds(page: Page) {
+  await page.evaluate(() => {
+    const w = window as unknown as { __woPlayed: number[] };
+    w.__woPlayed = [];
+    const start = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (this: AudioBufferSourceNode, ...a: number[]) {
+      w.__woPlayed.push(this.buffer?.duration ?? 0);
+      return start.apply(this, a as []);
+    };
+  });
+}
+async function soundsPlayed(page: Page): Promise<number[]> {
+  return page.evaluate(() => (window as unknown as { __woPlayed?: number[] }).__woPlayed ?? []);
+}
+
 /** Times the basket went data-reject="on" since watchFlyers() (closed hours: the item bounced off). */
 async function rejectsSeen(page: Page): Promise<number> {
   return page.evaluate(() => (window as unknown as { __woRejects?: number }).__woRejects ?? 0);
@@ -506,11 +522,17 @@ test.describe("web orders", () => {
       await page.waitForTimeout(1_200); // the menu's reveal
       await page.screenshot({ path: basketShot(`${view}-5-menu-pickup-line`) });
 
+      // Sounds: count what plays (the bite recording is a ~0.57 s buffer).
+      await watchSounds(page);
+      // The first tap fetches the bite recording.
+      const biteFile = page.waitForResponse((r) => r.url().endsWith("/sounds/bite.m4a") && r.ok(), { timeout: 15_000 });
+
       // 1st Add: one flying copy, held mid-flight for the screenshot.
       const add1 = addButton(page, SIMPLE);
       await add1.scrollIntoViewIfNeeded();
       await watchFlyers(page, { flightAt: 250 });
       await add1.click();
+      await biteFile;
       await expect.poll(() => flyersSeen(page), { timeout: 3_000, intervals: [20] }).toBe(1);
       // (Held at 250 ms; the basket's own safety timer drops it after ~1.2 s.)
       await page.screenshot({ path: basketShot(`${view}-3-mid-flight`) });
@@ -542,6 +564,10 @@ test.describe("web orders", () => {
         })
         .toBe(true);
       await expect(page.getByTestId("wo-basket-count")).toHaveText("2");
+      // By the 2nd landing the bite recording is loaded: it played (not the made-up crunch).
+      await expect
+        .poll(async () => (await soundsPlayed(page)).some((d) => d > 0.5 && d < 0.65), { timeout: 3_000 })
+        .toBe(true);
       await page.screenshot({ path: basketShot(`${view}-4-landed-bounce`) });
       await page.screenshot({ path: basketShot(`${view}-4b-landed-bounce-zoom`), clip: await basketClip(page) });
       await resumeAll(page);
@@ -818,6 +844,14 @@ test.describe("web orders", () => {
         await expect(page.locator(".wo-order-no")).toHaveText(`Order #${sale.data.orderNumber}`, { timeout: 5_000 });
       }).toPass({ timeout: 60_000, intervals: [2_000, 4_000] });
       await expect(page.locator(".wo-status-head")).toContainText(/Ready around \d{1,2}:\d{2} [AP]M/);
+      // Confirmed: the chef cooks the order, our logo on his jacket.
+      const chef = page.getByTestId("wo-chef");
+      await expect(chef).toBeVisible();
+      await expect(chef).toHaveAttribute("aria-label", "Our chef is cooking your order");
+      await expect
+        .poll(() => chef.locator("img.wo-chef-logo").evaluate((img: HTMLImageElement) => img.naturalWidth))
+        .toBeGreaterThan(0);
+      await expect(page.getByTestId("wo-rider")).toHaveCount(0);
       await page.screenshot({ path: shot("3b-status-confirmed"), fullPage: true });
       // Sold as sent (the web note rides on line 1): no "updated" note for the customer.
       await expect(page.getByTestId("wo-updated-note")).toHaveCount(0);
@@ -842,6 +876,8 @@ test.describe("web orders", () => {
         await page.reload();
         await expect(statusChip(page)).toHaveText("Ready for pickup", { timeout: 5_000 });
       }).toPass({ timeout: 60_000, intervals: [2_000, 4_000] });
+      // Cooked: the chef is gone.
+      await expect(page.getByTestId("wo-chef")).toHaveCount(0);
       await cust.close();
     } finally {
       await commitAdmin(cleanup.map(deleteWrite));
@@ -938,6 +974,39 @@ test.describe("web orders", () => {
     await expect(page.locator(".wo-status-head")).toContainText(/Ready around \d{1,2}:\d{2} [AP]M/);
     await expect(page.locator(".wo-status-head")).toContainText(/in about (2 hr|1 hr 5[05] min)/);
     await cust.close();
+  });
+
+  /* 6c ────────────────────────────────────────────────────────── */
+  test("admin dashboard: a new web order rings there too (line + title count); Open in POS opens the new web orders", async ({
+    browser,
+  }) => {
+    test.setTimeout(240_000);
+    const owner = await newSession(browser, "owner");
+    const admin = owner.page;
+    await admin.goto("/admin");
+    await expect(admin.getByTestId("admin-web-alerts")).toBeAttached({ timeout: 30_000 });
+
+    const name = freshName("Web Admin");
+    const { context: cust, page } = await customerContext(browser);
+    await quickOrder(page, { type: "Pickup", name, phone: freshPhone() });
+
+    const line = admin.getByTestId("web-orders-banner");
+    await expect(line).toContainText(/new web order/, { timeout: 30_000 });
+    await expect(admin).toHaveTitle(/^\(\d+\) /);
+    await admin.screenshot({ path: shot("15-admin-new-web-order") });
+    await line.getByRole("button", { name: /Open in POS/ }).click();
+    await expect(admin).toHaveURL(/\/pos$/, { timeout: 30_000 });
+    const dlg = admin.getByTestId("web-orders-dialog");
+    await expect(dlg).toBeVisible({ timeout: 30_000 });
+    await expect(dlg).toContainText(name, { timeout: 30_000 });
+
+    // Leave nothing waiting for the later tests: Busy.
+    const order = await openWebOrder(admin, name);
+    await order.getByRole("button", { name: "Cancel order", exact: true }).click();
+    await order.getByRole("button", { name: "Busy", exact: true }).click();
+    await expect(order).toBeHidden({ timeout: 20_000 });
+    await cust.close();
+    await owner.context.close();
   });
 
   /* 6b ────────────────────────────────────────────────────────── */
@@ -1078,6 +1147,9 @@ test.describe("web orders", () => {
     const todayCard = list.locator(".wo-card", { hasText: name });
     await expect(todayCard.getByTestId("wo-step-out")).toBeVisible();
     await expect(todayCard.getByTestId("wo-step-ready")).toHaveCount(0);
+    // The rider leaves: the customer's page shows the rider riding.
+    await todayCard.getByTestId("wo-step-out").click();
+    await expect(todayCard.getByTestId("wo-step-out")).toHaveCount(0);
     await closeWebOrders(posP);
 
     // ── The customer's page ──
@@ -1089,6 +1161,11 @@ test.describe("web orders", () => {
     await expect(page.locator(".wo-status-meta")).toContainText("Delivery from");
     await expect(page.getByTestId("wo-status-place")).toHaveCount(0);
     await expect(page.locator(".wo-timeline")).toContainText("On the way");
+    const rider = page.getByTestId("wo-rider");
+    await expect(rider).toBeVisible({ timeout: 45_000 });
+    await expect(rider).toHaveAttribute("aria-label", "Your rider is on the way");
+    await rider.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: shot("rider-on-the-way") });
     const bill = page.locator(".wo-bill-lines");
     await expect(bill.locator("li")).toHaveCount(3);
     await expect(bill).toContainText(`2× ${SIMPLE}`);
@@ -1159,7 +1236,12 @@ test.describe("web orders", () => {
       // 1st Add: the photo flies into the basket and back out ("not taken"), the
       // count stays 0; then the page slides up to the closed strip and it glows.
       await watchFlyers(page);
+      await watchSounds(page);
+      const closedFile = page.waitForResponse((r) => r.url().endsWith("/sounds/closed-pop.m4a") && r.ok(), { timeout: 15_000 });
       await add.click();
+      await closedFile;
+      // The bite + pop recording plays as it bounces off (no bite: nothing landed).
+      await expect.poll(async () => (await soundsPlayed(page)).some((d) => d > 0.4), { timeout: 3_000 }).toBe(true);
       await expect.poll(() => flyersSeen(page), { timeout: 3_000 }).toBeGreaterThan(0);
       await expect.poll(() => rejectsSeen(page), { timeout: 3_000 }).toBeGreaterThan(0);
       await expect(b).toHaveAttribute("data-count", "0");
@@ -1577,8 +1659,28 @@ test.describe("web orders", () => {
       await expect(sheet).toBeVisible();
       await expect(sheet.locator("#customer-sheet-title")).toHaveText("Ali");
       await expect(sheet.getByTestId("customer-other-names")).toHaveText("Ali Khan");
-      await expect(sheet.getByTestId("customer-address")).toHaveText([/^Flat 9, Block C/, /^House 1, Street 2/]);
-      await expect(sheet.getByTestId("customer-address").first().getByTestId("customer-address-latest")).toHaveText("Latest");
+      // Name card: the current name, who wrote it (the customer, on the website), the history folded.
+      // The header says what the two colours mean.
+      await expect(sheet.getByTestId("customer-source-legend")).toContainText("Written by admin / staff");
+      await expect(sheet.getByTestId("customer-source-legend")).toContainText("Written by the customer (website)");
+      const nameCard = sheet.getByTestId("customer-name-card");
+      await expect(nameCard.getByTestId("customer-source").first()).toContainText("Customer · on the website");
+      await nameCard.getByTestId("customer-name-history").locator("summary").click();
+      const nameRows = nameCard.getByTestId("customer-name-row");
+      await expect(nameRows).toHaveCount(2);
+      await expect(nameRows.first()).toContainText("Ali");
+      await expect(nameRows.first()).toContainText("Current");
+      await expect(nameRows.nth(1)).toContainText("Ali Khan");
+      await expect(nameRows.nth(1).getByTestId("customer-source")).toContainText("Customer · on the website");
+      // Address card: the latest address, history newest first.
+      const addrCard = sheet.getByTestId("customer-address-card");
+      await expect(addrCard.getByTestId("customer-address-current")).toContainText("Flat 9, Block C");
+      await addrCard.getByTestId("customer-address-history").locator("summary").click();
+      await expect(addrCard.getByTestId("customer-address")).toHaveCount(2);
+      await expect(addrCard.getByTestId("customer-address").first()).toContainText("Latest");
+      await expect(addrCard.getByTestId("customer-address").nth(1)).toContainText("House 1, Street 2");
+      await addrCard.scrollIntoViewIfNeeded();
+      await op.screenshot({ path: shot("16-admin-customer-history") });
       await expect(sheet.getByTestId("customer-orders")).toContainText("Ali Khan");
     } finally {
       await owner.context.close().catch(() => {});
@@ -1879,6 +1981,16 @@ test.describe("web orders", () => {
     // The counter stops ringing (banner, title count and chime share one count).
     await expect(posP.getByTestId("web-orders-banner")).toBeHidden({ timeout: 30_000 });
     await expect(posP).not.toHaveTitle(/^\(\d+\) /);
+    // …and is told the customer cancelled it (with the cancel sound), until OK.
+    // (Earlier tests' customer cancels may still be listed above it: they stay until OK.)
+    const cancelLine = posP.getByTestId("web-orders-cancel-banner").filter({ hasText: name });
+    // The same 4-digit ref as on the customer's page (no order number before Confirm).
+    const ref = ((await page.getByTestId("wo-order-ref").textContent()) ?? "").replace(/\D/g, "");
+    expect(ref).toMatch(/^\d{4}$/);
+    await expect(cancelLine).toContainText(`Order ${ref} cancelled by the customer: ${name}`, { timeout: 30_000 });
+    await posP.screenshot({ path: shot("10d-pos-customer-cancel-line") });
+    await cancelLine.getByRole("button", { name: "OK", exact: true }).click();
+    await expect(cancelLine).toHaveCount(0);
     const list = await openWebOrders(posP);
     await list.getByRole("tab", { name: /^Today/ }).click();
     const card = list.locator(".wo-card", { hasText: name });

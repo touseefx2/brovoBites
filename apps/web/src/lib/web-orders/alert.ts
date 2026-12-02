@@ -11,16 +11,21 @@
  *    focuses the POS and opens Web orders; it closes once the order is handled;
  *  - "(N) " in the tab title;
  *  - the automatic app update held off (a reload would drop the sound unlock
- *    mid-alert).
+ *    mid-alert);
+ *  - a customer's cancel (opts.cancels): the "order cancelled" sound once per
+ *    order + a notification while in the background.
+ * Used by the POS and the admin dashboard: with both open in one browser, an
+ * order rings in one of them only (claimRing — a short note in localStorage).
  * Browsers keep audio locked until a click / key press, so the AudioContext is
  * resumed on the first one; `soundReady` false = show "Enable sound".
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { WebOrder } from "@bravobites/domain";
+import { webOrderRef, type WebOrder } from "@bravobites/domain";
 import { useLocale } from "@/i18n/locale-context";
 import { holdAppUpdate } from "@/lib/app-update";
 import {
   alertAudioContext,
+  playCustomerCancelSound,
   playNewOrderRingtone,
   unlockAlertAudio,
 } from "./alert-sound";
@@ -34,6 +39,30 @@ import {
 } from "./desktop-notify";
 
 const TITLE_PREFIX = /^\(\d+\)\s/;
+
+const RANG_KEY = "bravobites.wo-rang.v1";
+const RANG_KEEP_MS = 5 * 60_000;
+
+/**
+ * Claim the sound for these events (order ids, "c:<id>" for a cancel): true if
+ * at least one wasn't already claimed by another tab of this browser in the
+ * last minutes (POS + dashboard open together ring once). No storage: true.
+ */
+export function claimRing(keys: readonly string[]): boolean {
+  if (!keys.length) return false;
+  try {
+    const now = Date.now();
+    const raw = JSON.parse(localStorage.getItem(RANG_KEY) || "{}") as Record<string, number>;
+    const kept: Record<string, number> = {};
+    for (const [k, at] of Object.entries(raw)) if (now - at < RANG_KEEP_MS) kept[k] = at;
+    const mine = keys.filter((k) => !(k in kept));
+    for (const k of mine) kept[k] = now;
+    localStorage.setItem(RANG_KEY, JSON.stringify(kept));
+    return mine.length > 0;
+  } catch {
+    return true;
+  }
+}
 
 export type WebOrderAlert = {
   soundReady: boolean;
@@ -58,6 +87,8 @@ export function useWebOrderAlert(
     orders?: readonly WebOrder[];
     /** A notification was clicked: open Web orders. */
     onOpenOrders?: () => void;
+    /** Orders the customer cancelled (seen live): the cancel sound + notification once each. */
+    cancels?: readonly WebOrder[];
   } = {},
 ): WebOrderAlert {
   const { t } = useLocale();
@@ -157,7 +188,8 @@ export function useWebOrderAlert(
     );
     const countUp = unhandledCount > prevCount.current;
     prevCount.current = unhandledCount;
-    if (fresh.length > 0 || countUp) ring();
+    // New orders: ring unless another tab (POS / dashboard) already did for them.
+    if (fresh.length > 0 ? claimRing(fresh) : countUp) ring();
 
     if (fresh.length > 0 && posInBackground()) {
       const freshSet = new Set(fresh);
@@ -182,6 +214,30 @@ export function useWebOrderAlert(
       open.clear();
     };
   }, []);
+
+  // A customer cancelled: the cancel sound once (one tab), a notification in the background.
+  const cancelList = opts.cancels ?? [];
+  const cancelKey = cancelList.map((o) => o.id).join(",");
+  const cancelsRef = useRef(cancelList);
+  cancelsRef.current = cancelList;
+  const cancelText = useRef({ title: "", pickup: "", delivery: "" });
+  cancelText.current = { title: t("woCancelNotifTitle"), pickup: t("woPickup"), delivery: t("woDelivery") };
+  const seenCancels = useRef(new Set<string>());
+  useEffect(() => {
+    const list = cancelsRef.current;
+    const fresh = takeFreshIds(
+      list.map((o) => o.id),
+      seenCancels.current,
+    );
+    if (!fresh.length) return;
+    // Several at once: one voice line (the newest), not a pile-up.
+    if (claimRing(fresh.map((id) => `c:${id}`))) playCustomerCancelSound(webOrderRef(fresh[0]!));
+    if (posInBackground()) {
+      for (const o of list) {
+        if (fresh.includes(o.id)) showWebOrderNotification({ ...o, id: `cancel-${o.id}` }, cancelText.current, () => onOpenRef.current?.());
+      }
+    }
+  }, [cancelKey]);
 
   // "(2) Brovo Bites POS" — seen from another tab / the dock.
   useEffect(() => {

@@ -1,8 +1,10 @@
 import { FieldValue, Timestamp, type DocumentData, type Firestore } from "firebase-admin/firestore";
 import {
   CUSTOMER_MAX_OTHER_NAMES,
+  historyMerge,
   otherNamesFor,
   phoneKey,
+  type CustomerHistoryEntry,
   statsFromOrders,
   type CustomerOrderLike,
   type CustomerStats,
@@ -51,6 +53,18 @@ function ownerNamesOf(data: DocumentData | undefined): string[] {
   return data?.nameLocked && str(data?.name) ? [str(data.name)] : [];
 }
 
+/** The owner's hand-set names with when (newest first). Older docs: ownerNames, the first with nameSetAt. */
+function ownerLogOf(data: DocumentData | undefined): { value: string; at: string }[] {
+  const log = Array.isArray(data?.ownerNameLog)
+    ? (data!.ownerNameLog as unknown[])
+        .map((e) => (e && typeof e === "object" ? (e as Record<string, unknown>) : {}))
+        .map((e) => ({ value: str(e.value), at: str(e.at) }))
+        .filter((e) => e.value)
+    : [];
+  if (log.length) return log;
+  return ownerNamesOf(data).map((value, i) => ({ value, at: i === 0 ? str(data?.nameSetAt) : "" }));
+}
+
 /**
  * The stats fields a customer doc gets from their orders. Owner rule: the latest order's
  * name and delivery address are the main ones; older names / addresses stay as history
@@ -68,10 +82,20 @@ function statsDoc(key: string, data: DocumentData | undefined, stats: CustomerSt
     name,
     ownerLeads ? [stats.name, ...stats.otherNames, ...ownerNames.slice(1)] : [...stats.otherNames, ...ownerNames],
   );
+  // Who wrote each name and when: orders (website / counter) and the owner (Admin).
+  const owned: CustomerHistoryEntry[] = ownerLogOf(data).map((e) => ({ value: e.value, at: e.at, by: "owner" }));
+  const history = historyMerge([...stats.nameLog, ...owned]);
+  // The main name first, whatever its time.
+  const nameHistory = [
+    ...history.filter((e) => e.value.toLowerCase() === name.toLowerCase()),
+    ...history.filter((e) => e.value.toLowerCase() !== name.toLowerCase()),
+  ];
   return {
     phone: key,
     name,
     otherNames,
+    nameHistory,
+    addressHistory: stats.addressLog,
     addresses: stats.addresses,
     orderCount: stats.orderCount,
     totalSpent: stats.totalSpent,
@@ -367,7 +391,13 @@ export async function renameCustomer(db: Firestore, rawKey: string, name: string
       return;
     }
     const ownerNames = [clean, ...before.filter((n) => n.toLowerCase() !== clean.toLowerCase())].slice(0, CUSTOMER_MAX_OTHER_NAMES);
-    tx.set(ref, { phone: key, name: clean, nameLocked: true, ownerNames, nameSetAt: new Date().toISOString() }, { merge: true });
+    const at = new Date().toISOString();
+    // When each hand-set name was set (the history shows "Admin · date").
+    const ownerNameLog = [
+      { value: clean, at },
+      ...ownerLogOf(data).filter((e) => e.value.toLowerCase() !== clean.toLowerCase()),
+    ].slice(0, CUSTOMER_MAX_OTHER_NAMES);
+    tx.set(ref, { phone: key, name: clean, nameLocked: true, ownerNames, ownerNameLog, nameSetAt: at }, { merge: true });
   });
   return reconcileCustomer(db, key);
 }

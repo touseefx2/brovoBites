@@ -9,6 +9,7 @@ import { useLocale } from "@/i18n/locale-context";
 import { fetchBranches } from "@/lib/firestore";
 import { LanguageToggle } from "@/components/LanguageToggle";
 import { BrandLogo } from "@/components/Brand";
+import { AdminWebOrderAlerts } from "@/components/web-orders/AdminWebOrderAlerts";
 import { NavigationProgress } from "@/components/Loading";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import type { MessageKey } from "@/i18n/dictionaries";
@@ -751,6 +752,9 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
           </div>
           <LanguageToggle />
         </header>
+
+        {/* New web orders ring here too (the owner may not have the POS open). */}
+        <AdminWebOrderAlerts />
 
         <main
           className={

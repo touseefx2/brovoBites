@@ -1,11 +1,14 @@
 "use client";
 
+import { formatOrderDateTime, formatPkr, webOrderRef, type WebOrder } from "@bravobites/domain";
 import { useLocale } from "@/i18n/locale-context";
 
 /**
  * Under the POS header: "2 new web orders · Open" while anything waits (+ "Enable
  * sound" / "Enable desktop alerts" until done), "1 web order not saved · Finish" for a claim whose sale never got
- * queued, and a warning when the web-order list can't be loaded at all.
+ * queued, a warning when the web-order list can't be loaded at all, and one
+ * line per order the CUSTOMER cancelled ("Cancelled by the customer: Ali ·
+ * Rs 980 · placed …" + OK). Also on the admin dashboard (`openLabel`: "Open in POS").
  */
 export function WebOrdersBanner({
   count,
@@ -16,6 +19,9 @@ export function WebOrdersBanner({
   onOpen,
   onEnableSound,
   onEnableDesktop,
+  cancels = [],
+  onDismissCancel,
+  openLabel,
 }: {
   count: number;
   /** Confirmed on this PC, sale not saved (any day). */
@@ -28,11 +34,35 @@ export function WebOrdersBanner({
   onOpen: () => void;
   onEnableSound: () => void;
   onEnableDesktop?: () => void;
+  /** Orders the customer cancelled (until OK). */
+  cancels?: readonly WebOrder[];
+  onDismissCancel?: (id: string) => void;
+  /** The Open button's text (default "Open"). */
+  openLabel?: string;
 }) {
   const { t } = useLocale();
-  if (count <= 0 && finishCount <= 0 && !feedFailed) return null;
+  if (count <= 0 && finishCount <= 0 && !feedFailed && cancels.length === 0) return null;
   return (
     <>
+      {cancels.map((o) => (
+        <div key={o.id} className="wo-banner wo-banner-cancel shrink-0" role="alert" data-testid="web-orders-cancel-banner">
+          <span className="wo-banner-x" aria-hidden>
+            ✕
+          </span>
+          <span className="wo-banner-main wo-banner-text">
+            {t("woCancelBanner")
+              .replace("{ref}", webOrderRef(o.id))
+              .replace("{name}", o.customerName || "—")
+              .replace("{total}", formatPkr(o.total))
+              .replace("{time}", formatOrderDateTime(o.createdAt))}
+          </span>
+          {onDismissCancel ? (
+            <button type="button" className="wo-sound-chip" onClick={() => onDismissCancel(o.id)}>
+              {t("woCancelDismiss")}
+            </button>
+          ) : null}
+        </div>
+      ))}
       {feedFailed ? (
         <div className="wo-banner shrink-0" role="alert" data-testid="web-orders-feed-failed">
           <span className="wo-banner-main">{t("woFeedFailed")}</span>
@@ -52,7 +82,7 @@ export function WebOrdersBanner({
           <span className="wo-banner-dot" aria-hidden />
           <button type="button" className="wo-banner-main" onClick={onOpen}>
             <span>{count === 1 ? t("woBannerOne") : t("woBannerMany").replace("{n}", String(count))}</span>
-            <span className="wo-banner-open">{t("woOpen")}</span>
+            <span className="wo-banner-open">{openLabel ?? t("woOpen")}</span>
           </button>
           {!soundReady ? (
             <button

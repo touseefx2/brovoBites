@@ -28,6 +28,7 @@ import {
   type ShopSettings,
   type WebOrder,
   type WebOrderFulfilment,
+  webOrderRef,
 } from "@bravobites/domain";
 import { useLocale } from "@/i18n/locale-context";
 import { mapFirebaseError } from "@/lib/errors";
@@ -262,6 +263,9 @@ export function WebOrdersDialog(props: Props) {
           <span className="wo-card-meta">
             <span className={`wo-type-pill${isDelivery ? " is-delivery" : ""}`}>
               {isDelivery ? t("woDelivery") : t("woPickup")}
+            </span>
+            <span className="wo-ref" data-testid="wo-ref" dir="ltr">
+              {t("woRef").replace("{n}", webOrderRef(o.id))}
             </span>
             <span dir="ltr">{formatPhone(o.customerPhone)}</span>
             <span>

@@ -5,6 +5,7 @@
  * fields; the counter note is saved; Admin → Customers lists them with their
  * orders. Staff see full numbers but not the owner's tools.
  */
+import { join } from "path";
 import { expect, test, type Page } from "@playwright/test";
 import { acknowledgeSuccess, confirmAlert, getDoc, newSession, orderSheet, Pos, tag, waitForOne, type Json } from "./support";
 
@@ -171,6 +172,12 @@ test.describe("customers", () => {
     await op.getByPlaceholder("Search name or phone…").fill(name);
     await op.locator(`[data-customer="${phone.key}"]`).click();
     const osheet = op.getByRole("dialog", { name });
+    // Typed at the counter: yellow "Admin / staff · at checkout (POS)"; the legend explains the colours.
+    await expect(osheet.getByTestId("customer-source-legend")).toContainText("Written by admin / staff");
+    const src = osheet.getByTestId("customer-name-card").getByTestId("customer-source").first();
+    await expect(src).toContainText("Admin / staff · at checkout (POS)");
+    await expect(src).toHaveAttribute("data-by", "counter");
+    await op.screenshot({ path: join(process.env.E2E_SHOTS_DIR || "test-results", "17-admin-customer-counter.png") });
     await osheet.locator("#customer-name").fill(`${name} Khan`);
     await osheet.getByRole("button", { name: "Save" }).last().click();
     await expect.poll(async () => (await customer(phone.key))?.name, { timeout: 30_000 }).toBe(`${name} Khan`);
@@ -197,6 +204,11 @@ test.describe("customers", () => {
     const after = (await customer(phone.key))!;
     expect(after).toMatchObject({ orderCount: 2, nameLocked: false });
     expect(after.otherNames).toEqual(expect.arrayContaining([`${name} Khan`, name]));
+    // The history says who wrote each name: the new order (counter), the owner's (Admin), the first (counter).
+    const hist = after.nameHistory as { value: string; by: string; at: string }[];
+    expect(hist[0]).toMatchObject({ value: `${name} New`, by: "counter" });
+    expect(hist).toEqual(expect.arrayContaining([expect.objectContaining({ value: `${name} Khan`, by: "owner" })]));
+    expect(hist).toEqual(expect.arrayContaining([expect.objectContaining({ value: name, by: "counter" })]));
     await oc.close();
   });
 

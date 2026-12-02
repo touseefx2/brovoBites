@@ -2859,6 +2859,448 @@ html[dir="rtl"] .landing .wo-back-arrow {
   color: #ffb4ad;
 }
 
+/* "On the way": the rider riding along (RiderOnTheWay). */
+.landing .wo-rider {
+  position: relative;
+  height: 112px;
+  margin-top: 0.9rem;
+  overflow: hidden;
+  border-radius: 16px;
+  border: 1px solid var(--bb-line-on-dark);
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--bb-mustard-500) 10%, transparent) 0%, transparent 62%),
+    var(--bb-brown-900);
+}
+
+.landing .wo-rider-sky,
+.landing .wo-rider-road,
+.landing .wo-rider-drift {
+  position: absolute;
+  inset: 0;
+}
+
+.landing .wo-rider-cloud {
+  position: absolute;
+  top: 16px;
+  left: 100%;
+  width: 44px;
+  height: 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bb-cream-100) 12%, transparent);
+  animation: wo-rider-cloud 7s linear infinite;
+}
+
+.landing .wo-rider-cloud-2 {
+  top: 32px;
+  width: 28px;
+  animation-duration: 10s;
+  animation-delay: -4s;
+}
+
+/* The road: a kerb line with dashes passing under the wheels. */
+.landing .wo-rider-road {
+  top: auto;
+  height: 14px;
+  bottom: 6px;
+  border-top: 2px solid color-mix(in srgb, var(--bb-cream-100) 18%, transparent);
+  background: repeating-linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--bb-mustard-500) 55%, transparent) 0 18px,
+      transparent 18px 40px
+    )
+    0 7px / 40px 3px repeat-x;
+  animation: wo-rider-road 0.55s linear infinite;
+}
+
+/* The scooter drifts a little back and forth (feels like riding), bouncing. */
+.landing .wo-rider-drift {
+  top: auto;
+  bottom: 8px;
+  height: 92px;
+  left: 50%;
+  width: 132px;
+  margin-left: -66px;
+  animation: wo-rider-drift 3.2s ease-in-out infinite alternate;
+}
+
+.landing .wo-rider-bike {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+}
+
+.landing .wo-rider-body {
+  animation: wo-rider-bob 0.36s ease-in-out infinite alternate;
+}
+
+.landing .wo-rider-wheel {
+  animation: wo-rider-spin 0.45s linear infinite;
+}
+
+.landing .wo-rider-speed {
+  position: absolute;
+  left: -34px;
+  top: 34px;
+  width: 26px;
+  height: 3px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--bb-cream-100) 45%, transparent);
+  animation: wo-rider-speed 0.7s ease-in infinite;
+}
+
+.landing .wo-rider-speed-2 {
+  top: 50px;
+  width: 18px;
+  animation-delay: -0.25s;
+}
+
+.landing .wo-rider-speed-3 {
+  top: 64px;
+  width: 22px;
+  animation-delay: -0.5s;
+}
+
+.landing .wo-rider-box { fill: var(--bb-red-500); }
+.landing .wo-rider-box-lid { fill: var(--bb-red-600); }
+.landing .wo-rider-box-text {
+  fill: var(--bb-mustard-300);
+  font: 900 11px/1 system-ui, sans-serif;
+}
+.landing .wo-rider-scooter { fill: var(--bb-mustard-500); }
+.landing .wo-rider-deck,
+.landing .wo-rider-fork,
+.landing .wo-rider-bar {
+  fill: #2a1a14;
+  stroke: #2a1a14;
+  stroke-width: 5;
+  stroke-linecap: round;
+}
+.landing .wo-rider-deck { stroke-width: 0; }
+.landing .wo-rider-bar { stroke-width: 4; }
+.landing .wo-rider-fender {
+  fill: none;
+  stroke: var(--bb-mustard-500);
+  stroke-width: 4;
+  stroke-linecap: round;
+}
+.landing .wo-rider-light { fill: #fff3c4; }
+.landing .wo-rider-torso,
+.landing .wo-rider-leg,
+.landing .wo-rider-arm {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.landing .wo-rider-torso { stroke: var(--bb-red-500); stroke-width: 11; }
+.landing .wo-rider-leg { stroke: #3b2a22; stroke-width: 8; }
+.landing .wo-rider-arm { stroke: var(--bb-red-400); stroke-width: 6; }
+.landing .wo-rider-face { fill: #c98b5e; }
+.landing .wo-rider-helmet { fill: var(--bb-cream-100); }
+.landing .wo-rider-visor {
+  stroke: #2a1a14;
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+.landing .wo-rider-tyre {
+  fill: #1b1210;
+  stroke: var(--bb-cream-100);
+  stroke-opacity: 0.35;
+  stroke-width: 2;
+}
+.landing .wo-rider-spoke {
+  stroke: var(--bb-cream-100);
+  stroke-opacity: 0.55;
+  stroke-width: 2;
+}
+.landing .wo-rider-hub { fill: var(--bb-mustard-500); }
+
+/* Urdu (right to left): rides the other way. */
+[dir="rtl"] .landing .wo-rider,
+.landing[dir="rtl"] .wo-rider {
+  transform: scaleX(-1);
+}
+[dir="rtl"] .landing .wo-rider-box-text,
+.landing[dir="rtl"] .wo-rider-box-text {
+  transform: scaleX(-1);
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+@keyframes wo-rider-road {
+  to { background-position: -40px 7px; }
+}
+@keyframes wo-rider-drift {
+  from { transform: translateX(-26px); }
+  to { transform: translateX(26px); }
+}
+@keyframes wo-rider-bob {
+  from { transform: translateY(0); }
+  to { transform: translateY(-2px); }
+}
+@keyframes wo-rider-spin {
+  to { transform: rotate(360deg); }
+}
+@keyframes wo-rider-speed {
+  from { transform: translateX(10px); opacity: 0; }
+  30% { opacity: 1; }
+  to { transform: translateX(-30px); opacity: 0; }
+}
+@keyframes wo-rider-cloud {
+  to { transform: translateX(calc(-100vw - 60px)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landing .wo-rider *,
+  .landing .wo-rider {
+    animation: none !important;
+  }
+  .landing .wo-rider-cloud { left: 70%; }
+  .landing .wo-rider-cloud-2 { left: 20%; }
+}
+
+/* "Confirmed": the chef cooking the order (ChefCooking). The stage is drawn
+   1:1 in px, so the logo's left / top are SVG pixels (chest centre 67, 80). */
+.landing .wo-chef {
+  position: relative;
+  height: 148px;
+  margin-top: 0.9rem;
+  overflow: hidden;
+  border-radius: 16px;
+  border: 1px solid var(--bb-line-on-dark);
+  /* Kitchen wall: soft tiles, warm light from the stove. */
+  background:
+    linear-gradient(90deg, color-mix(in srgb, var(--bb-cream-100) 5%, transparent) 1px, transparent 1px) 0 0 / 22px 22px,
+    linear-gradient(0deg, color-mix(in srgb, var(--bb-cream-100) 5%, transparent) 1px, transparent 1px) 0 0 / 22px 22px,
+    linear-gradient(180deg, color-mix(in srgb, var(--bb-mustard-500) 8%, transparent) 0%, transparent 70%),
+    var(--bb-brown-900);
+}
+
+.landing .wo-chef-glow {
+  position: absolute;
+  left: 50%;
+  bottom: 4px;
+  width: 120px;
+  height: 90px;
+  margin-left: 10px;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--bb-mustard-500) 32%, transparent), transparent);
+  animation: wo-chef-glow 1.1s ease-in-out infinite alternate;
+}
+
+.landing .wo-chef-stage {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  /* A little larger than drawn; the logo scales with the art. */
+  transform: scale(1.16);
+  transform-origin: 50% 100%;
+}
+
+.landing .wo-chef-art {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+}
+
+.landing .wo-chef-counter {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 16px;
+  border-top: 2px solid color-mix(in srgb, var(--bb-cream-100) 22%, transparent);
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--bb-cream-100) 10%, transparent) 0 3px, transparent 3px),
+    var(--bb-brown-700);
+}
+
+/* The real logo on the chest (BrandLogo; .brand-mark is a round badge). */
+.landing .wo-chef .wo-chef-logo.brand-mark {
+  position: absolute;
+  left: 59.5px;
+  top: 72.5px;
+  width: 15px;
+  height: 15px;
+  box-shadow: none;
+}
+
+/* Colours */
+.landing .wo-chef-jacket {
+  fill: #fbf7f0;
+  stroke: #d9cdbd;
+  stroke-width: 1.2;
+  stroke-linejoin: round;
+}
+.landing .wo-chef-seam,
+.landing .wo-chef-collar {
+  fill: none;
+  stroke: #ded3c4;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.landing .wo-chef-collar { stroke: #fbf7f0; stroke-width: 3.4; }
+.landing .wo-chef-button { fill: #4a3229; }
+.landing .wo-chef-scarf { fill: var(--bb-red-500); }
+.landing .wo-chef-skin { fill: #d39a6a; }
+.landing .wo-chef-ear { fill: #c2875a; }
+.landing .wo-chef-hair { fill: #a59a91; }
+.landing .wo-chef-brow,
+.landing .wo-chef-nose,
+.landing .wo-chef-smile {
+  fill: none;
+  stroke-linecap: round;
+}
+.landing .wo-chef-brow { stroke: #6f645d; stroke-width: 1.6; }
+.landing .wo-chef-nose { stroke: #a86d44; stroke-width: 1.3; }
+.landing .wo-chef-smile { stroke: #5a2a1f; stroke-width: 1.5; }
+.landing .wo-chef-eye { fill: #2a1a14; }
+.landing .wo-chef-cheek { fill: #e0705f; opacity: 0.35; }
+.landing .wo-chef-moustache { fill: #3d2f2a; }
+.landing .wo-chef-hat { fill: var(--bb-red-500); }
+.landing .wo-chef-hat-pleat {
+  fill: none;
+  stroke: var(--bb-red-600);
+  stroke-width: 1.2;
+  stroke-linecap: round;
+}
+.landing .wo-chef-hat-shine { fill: #fff; opacity: 0.2; }
+.landing .wo-chef-hat-band { fill: var(--bb-red-700); }
+.landing .wo-chef-sleeve,
+.landing .wo-chef-sleeve-edge {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.landing .wo-chef-sleeve { stroke: #fbf7f0; stroke-width: 9; }
+.landing .wo-chef-sleeve-edge { stroke: #d9cdbd; stroke-width: 11.4; }
+.landing .wo-chef-spatula-handle {
+  stroke: #6b4330;
+  stroke-width: 3.2;
+  stroke-linecap: round;
+}
+.landing .wo-chef-spatula-head { fill: #c9ced6; }
+.landing .wo-chef-spatula-slot {
+  stroke: #8b929c;
+  stroke-width: 1.2;
+  stroke-linecap: round;
+}
+.landing .wo-chef-burner { fill: #3a3a40; }
+.landing .wo-chef-flame-a { fill: var(--bb-mustard-400); }
+.landing .wo-chef-flame-b { fill: #f0772b; }
+.landing .wo-chef-pan-handle {
+  stroke: #5b3a29;
+  stroke-width: 4.6;
+  stroke-linecap: round;
+}
+.landing .wo-chef-pan-body { fill: #2b2a2f; }
+.landing .wo-chef-pan-rim {
+  stroke: #55545d;
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+.landing .wo-chef-bite {
+  fill: var(--bb-mustard-500);
+  stroke: var(--bb-mustard-700);
+  stroke-width: 1;
+}
+.landing .wo-chef-smoke {
+  fill: var(--bb-cream-100);
+  opacity: 0;
+  filter: blur(1.6px);
+}
+
+/* Motion */
+.landing .wo-chef-head,
+.landing .wo-chef-eyes,
+.landing .wo-chef-flame,
+.landing .wo-chef-bite,
+.landing .wo-chef-smoke {
+  transform-box: fill-box;
+}
+.landing .wo-chef-head {
+  transform-origin: 50% 100%;
+  animation: wo-chef-nod 2.4s ease-in-out infinite;
+}
+.landing .wo-chef-eyes {
+  transform-origin: center;
+  animation: wo-chef-blink 4.2s infinite;
+}
+.landing .wo-chef-spatula {
+  animation: wo-chef-wave 1.2s ease-in-out infinite alternate;
+}
+.landing .wo-chef-pan {
+  animation: wo-chef-toss 1.8s ease-in-out infinite;
+}
+.landing .wo-chef-bite {
+  transform-origin: center;
+  animation: wo-chef-hop 1.8s ease-in-out infinite;
+}
+.landing .wo-chef-bite-2 { animation-delay: 0.06s; }
+.landing .wo-chef-bite-3 { animation-delay: 0.12s; }
+.landing .wo-chef-flame {
+  transform-origin: 50% 100%;
+  animation: wo-chef-flame 0.32s ease-in-out infinite alternate;
+}
+.landing .wo-chef-flame-b { animation-duration: 0.27s; animation-delay: -0.1s; }
+.landing .wo-chef-smoke {
+  transform-origin: center;
+  animation: wo-chef-smoke 2.6s ease-out infinite;
+}
+.landing .wo-chef-smoke-2 { animation-delay: -0.65s; }
+.landing .wo-chef-smoke-3 { animation-delay: -1.3s; }
+.landing .wo-chef-smoke-4 { animation-delay: -1.95s; }
+
+@keyframes wo-chef-glow {
+  from { opacity: 0.7; transform: scale(0.96); }
+  to { opacity: 1; transform: scale(1.04); }
+}
+@keyframes wo-chef-nod {
+  0%, 100% { transform: rotate(0deg); }
+  30% { transform: rotate(-3deg); }
+  70% { transform: rotate(2deg); }
+}
+@keyframes wo-chef-blink {
+  0%, 90%, 100% { transform: scaleY(1); }
+  93% { transform: scaleY(0.1); }
+  96% { transform: scaleY(1); }
+}
+@keyframes wo-chef-wave {
+  from { transform: rotate(-9deg); }
+  to { transform: rotate(9deg); }
+}
+/* The toss: a quick flick up, food in the air, back on the flame. */
+@keyframes wo-chef-toss {
+  0%, 48%, 100% { transform: rotate(0deg); }
+  58% { transform: rotate(-11deg); }
+  68% { transform: rotate(3deg); }
+  78% { transform: rotate(0deg); }
+}
+@keyframes wo-chef-hop {
+  0%, 52%, 100% { transform: translateY(0) rotate(0deg); }
+  66% { transform: translateY(-17px) rotate(160deg); }
+  80% { transform: translateY(0) rotate(360deg); }
+}
+@keyframes wo-chef-flame {
+  from { transform: scaleY(0.72) scaleX(1.05); }
+  to { transform: scaleY(1.12) scaleX(0.92); }
+}
+@keyframes wo-chef-smoke {
+  0% { transform: translate(0, 0) scale(0.5); opacity: 0; }
+  15% { opacity: 0.55; }
+  100% { transform: translate(-10px, -78px) scale(2.3); opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landing .wo-chef *,
+  .landing .wo-chef {
+    animation: none !important;
+  }
+  .landing .wo-chef-smoke { opacity: 0.25; }
+  .landing .wo-chef-smoke-2 { transform: translate(-4px, -24px) scale(1.3); }
+  .landing .wo-chef-smoke-3 { transform: translate(-8px, -46px) scale(1.7); opacity: 0.15; }
+}
+
 /* Timeline */
 .landing .wo-timeline {
   list-style: none;

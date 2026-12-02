@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { isWithinDailyWindow } from "./time";
 import type { Product } from "./types";
 import {
+  webOrderRef,
   cleanWebText,
   deliveryDistance,
   hasArabicScript,
@@ -263,5 +264,14 @@ describe("webOrderLinesTooBig", () => {
     expect(JSON.stringify(lines).length).toBeLessThan(1024 * 1024 * 2);
     expect(webOrderLinesTooBig(lines)).toBe(true);
     expect(WEB_ORDER_MAX_LINES_BYTES).toBeLessThan(1024 * 1024);
+  });
+});
+
+describe("webOrderRef", () => {
+  it("is 4 digits, the same for the same id, spread over ids", () => {
+    expect(webOrderRef("abc123")).toMatch(/^[1-9]\d{3}$/);
+    expect(webOrderRef("abc123")).toBe(webOrderRef("abc123"));
+    const refs = new Set(Array.from({ length: 200 }, (_, i) => webOrderRef(`order-${i}-x`)));
+    expect(refs.size).toBeGreaterThan(190);
   });
 });

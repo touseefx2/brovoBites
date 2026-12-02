@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isWebOrderMissed, type WebOrder } from "@bravobites/domain";
 import { getQueuedOrder } from "@/lib/pos-queue/db";
-import { onNewWebOrders, webOrdersNeedingFinish } from "@/lib/web-orders/pos";
+import { fetchWebOrderNow, onNewWebOrders, webOrdersNeedingFinish } from "@/lib/web-orders/pos";
 
 /**
  * The POS's always-on web-order listener: every "new" order of the active
@@ -13,6 +13,9 @@ import { onNewWebOrders, webOrdersNeedingFinish } from "@/lib/web-orders/pos";
  * came in before the POS opened still do once the server answers.
  * `failed`: the listener stopped with an error (rules / access) — the POS
  * must say so, or orders would go Missed without a sound.
+ * `customerCancels`: orders that left the list because the CUSTOMER cancelled
+ * them (seen while this screen was open) — the counter hears and sees it until
+ * `dismissCancel`.
  */
 export function useWebOrderFeed(uid: string | undefined, branchId: string) {
   const [feed, setFeed] = useState<{ key: string; list: WebOrder[]; live: boolean; failed: boolean }>({
@@ -50,6 +53,39 @@ export function useWebOrderFeed(uid: string | undefined, branchId: string) {
 
   const list = useMemo(() => (feed.key === key ? feed.list : []), [feed, key]);
   const live = feed.key === key && feed.live;
+
+  // An order that leaves the live list: confirmed / staff-cancelled here or elsewhere,
+  // or cancelled by the customer — read it once to know which.
+  const [cancels, setCancels] = useState<{ key: string; list: WebOrder[] }>({ key: "", list: [] });
+  const prevIds = useRef<{ key: string; ids: Set<string> } | null>(null);
+  const keyNow = useRef(key);
+  keyNow.current = key;
+  useEffect(() => {
+    if (!live) return;
+    const ids = new Set(list.map((o) => o.id));
+    const before = prevIds.current?.key === key ? prevIds.current.ids : null;
+    prevIds.current = { key, ids };
+    if (!before) return;
+    const gone = [...before].filter((id) => !ids.has(id));
+    if (!gone.length) return;
+    // Not dropped by the next snapshot (metadata changes re-run this): only a branch / user switch.
+    void Promise.all(gone.map(fetchWebOrderNow)).then((orders) => {
+      if (keyNow.current !== key) return;
+      const byCustomer = orders.filter(
+        (o): o is WebOrder => Boolean(o && o.status === "cancelled" && o.cancelReason === "customer"),
+      );
+      if (!byCustomer.length) return;
+      setCancels((prev) => {
+        const kept = prev.key === key ? prev.list : [];
+        const fresh = byCustomer.filter((o) => !kept.some((k) => k.id === o.id));
+        return { key, list: [...fresh, ...kept].slice(0, 10) };
+      });
+    });
+  }, [list, live, key]);
+  const dismissCancel = useCallback((id: string) => {
+    setCancels((prev) => ({ ...prev, list: prev.list.filter((o) => o.id !== id) }));
+  }, []);
+  const customerCancels = useMemo(() => (cancels.key === key ? cancels.list : []), [cancels, key]);
   /** What rings (new, not Missed) — only once the server answered. */
   const unhandledOrders = useMemo(() => {
     if (!live) return [];
@@ -61,6 +97,8 @@ export function useWebOrderFeed(uid: string | undefined, branchId: string) {
     unhandledOrders,
     unhandledCount: unhandledOrders.length,
     failed: feed.key === key && feed.failed,
+    customerCancels,
+    dismissCancel,
   };
 }
 
