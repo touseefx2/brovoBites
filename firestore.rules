@@ -790,6 +790,24 @@ service cloud.firestore {
         && (isOwner() || staffPerm('canManageInventory'));
     }
 
+    // Stock recipes ("Stock use"): what one sale of a menu item takes from
+    // stock. Shared by every branch like the menu, but not public: anyone who
+    // sells reads them (POS staff expand sales on the PC, offline from the
+    // cache). Owner-only writes, like menu editing. Doc id = the sold item
+    // (stockRecipeId); the app checks each line, the rules cap the list.
+    match /stockRecipes/{id} {
+      allow read: if isOwner()
+        || (isActiveUser() && userDoc().get('branchIds', []).size() > 0);
+      allow create, update: if isOwner()
+        && request.resource.data.keys().hasOnly(['productId', 'variationId', 'productName', 'variationLabel',
+             'lines', 'updatedAt', 'updatedBy', 'updatedByName', 'updatedAtServer'])
+        && request.resource.data.productId is string
+        && request.resource.data.lines is list
+        && request.resource.data.lines.size() <= 50
+        && request.resource.data.updatedBy == request.auth.uid;
+      allow delete: if isOwner();
+    }
+
     match /stockMovements/{id} {
       // resource == null: a missing doc reveals nothing — offline sync must check "already written?" before creating.
       allow read: if isActiveUser() && (resource == null || canAccessBranch(resource.data.branchId));
@@ -810,6 +828,30 @@ service cloud.firestore {
             )
           )
         );
+      allow update: if false;
+      allow delete: if isOwner();
+    }
+
+    // Closing counts: staff count the real stock at night. Never edited after
+    // saving (a retry of the same count is refused, so it lands once). The id
+    // is branch__date__clientId; the uploader writes it in their own name
+    // (actorUid keeps the counter when someone else uploads it later).
+    match /stockCounts/{id} {
+      // resource == null: a missing doc reveals nothing — the offline redo checks "already there?" first.
+      allow read: if isActiveUser() && (resource == null || canAccessBranch(resource.data.branchId));
+      allow create: if isActiveUser()
+        && canAccessBranch(request.resource.data.branchId)
+        && request.resource.data.createdBy == request.auth.uid
+        && (isOwner() || staffPerm('canManageInventory'))
+        && request.resource.data.keys().hasOnly(['branchId', 'date', 'countClientId', 'lines', 'totals', 'note',
+             'createdBy', 'createdByName', 'actorUid', 'createdAt', 'createdAtServer'])
+        && request.resource.data.date is string
+        && request.resource.data.countClientId is string
+        && id == request.resource.data.branchId + '__' + request.resource.data.date + '__'
+             + request.resource.data.countClientId
+        && request.resource.data.lines is list
+        && request.resource.data.lines.size() <= 400
+        && request.resource.data.createdAtServer == request.time;
       allow update: if false;
       allow delete: if isOwner();
     }

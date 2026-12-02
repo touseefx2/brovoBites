@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { ActivityLog, CashDrawerSession, Expense, InventoryItem, Order, StockMovement } from "@bravobites/domain";
+import type { ActivityLog, CashDrawerSession, Expense, InventoryItem, Order, StockCount, StockMovement } from "@bravobites/domain";
 import type { Unsubscribe } from "firebase/firestore";
 import { useLocale } from "@/i18n/locale-context";
 import { mergeActivityLogs } from "@/lib/activity-merge";
@@ -11,6 +11,7 @@ import {
   onActivityLogsInRange,
   onCashDrawersInRange,
   onInventorySnapshot,
+  onStockCountsSince,
   onStockMovementsSince,
 } from "@/lib/firestore";
 import { loadPublicMenu, peekPublicMenu } from "@/lib/menu-data";
@@ -56,6 +57,7 @@ export function useOwnerReportExtras(opts: {
   const [pendingIds, setPendingIds] = useState<Set<string>>(new Set());
   const [stockItems, setStockItems] = useState<Record<string, InventoryItem[]>>({});
   const [stockMoves, setStockMoves] = useState<Record<string, StockMovement[]>>({});
+  const [stockCountParts, setStockCountParts] = useState<Record<string, StockCount[]>>({});
 
   const branchKey = opts.branchIds.join(",");
   const { sinceIso, untilIso, fromKey, toKey, enabled } = opts;
@@ -104,6 +106,7 @@ export function useOwnerReportExtras(opts: {
   useEffect(() => {
     setStockItems({});
     setStockMoves({});
+    setStockCountParts({});
     if (!enabled || !branchKey || !sinceIso) return;
     const unsubs: Unsubscribe[] = [];
     for (const branchId of branchKey.split(",")) {
@@ -118,6 +121,13 @@ export function useOwnerReportExtras(opts: {
           sinceIso,
           (m) => setStockMoves((p) => ({ ...p, [branchId]: m })),
           () => setStockMoves((p) => ({ ...p, [branchId]: p[branchId] ?? [] })),
+        ),
+        // Closing counts (a count made after closing still files under its day — matched by date).
+        onStockCountsSince(
+          branchId,
+          sinceIso,
+          (c) => setStockCountParts((p) => ({ ...p, [branchId]: c })),
+          () => setStockCountParts((p) => ({ ...p, [branchId]: p[branchId] ?? [] })),
         ),
       );
     }
@@ -175,7 +185,9 @@ export function useOwnerReportExtras(opts: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stockItems, cloudStockItems, stockMoves, pendingStock, branchKey]);
 
-  return { logs, pendingIds, drawers, stock, ready, error, drawerError };
+  const stockCounts = useMemo(() => Object.values(stockCountParts).flat(), [stockCountParts]);
+
+  return { logs, pendingIds, drawers, stock, stockCounts, ready, error, drawerError };
 }
 
 /**

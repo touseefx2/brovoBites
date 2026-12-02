@@ -1,3 +1,4 @@
+import { inventoryExtraDict } from "./inventory-extra";
 import { webOrderAdminDict } from "./weborder-admin";
 import { webOrderCustomerDict } from "./weborder-customer";
 import { webOrderPosDict } from "./weborder-pos";
@@ -1431,6 +1432,7 @@ export const dictionaries = {
     ...webOrderCustomerDict.en,
     ...webOrderPosDict.en,
     ...webOrderAdminDict.en,
+    ...inventoryExtraDict.en,
   },
   ur: {
     brand: "بروو بائٹس",
@@ -2857,6 +2859,7 @@ export const dictionaries = {
     ...webOrderCustomerDict.ur,
     ...webOrderPosDict.ur,
     ...webOrderAdminDict.ur,
+    ...inventoryExtraDict.ur,
   },
 } as const;
 

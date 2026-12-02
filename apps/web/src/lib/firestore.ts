@@ -5,6 +5,7 @@ import {
   arrayUnion,
   deleteField,
   doc,
+  documentId,
   getAggregateFromServer,
   getDoc,
   getDocFromCache,
@@ -41,7 +42,6 @@ import type {
   CartLine,
   CashDrawerSession,
   Category,
-  DealLineItem,
   DiscountType,
   Expense,
   ExpenseCategory,
@@ -53,19 +53,22 @@ import type {
   PaymentMethod,
   Product,
   ShopSettings,
+  StockCount,
+  StockCountLine,
   StockMovement,
   StockMovementType,
+  StockRecipe,
+  StockRecipeLine,
+  StockRecipeMap,
   StockUnit,
 } from "@bravobites/domain";
 import {
-  labelNamesSize,
   DEFAULT_SETTINGS,
   SHARED_MENU_ID,
   cleanParts,
   orderItemKey,
   phoneKey,
   readChanged,
-  splitPack,
   amendOrderTotals,
   businessDateKey,
   businessDayHoursFromSettings,
@@ -83,9 +86,28 @@ import {
   orderTaxPercent,
   shiftBusinessDateKey,
   stockKey,
-  stockUnitsOfPart,
-  stockUnitsPerSale,
   toOrderItems,
+  cleanStockUse,
+  cleanPartStockUse,
+  partUseOf,
+  recipesAsOf,
+  expandItemsForStock,
+  isPickPart,
+  normStockName,
+  stockDealParts,
+  stockNameKeys,
+  stockRecipeId,
+  stockRecipeMap,
+  stockUseOf,
+  STOCK_RECIPE_MAX_LINES,
+  STOCK_COUNT_LINES_PER_BATCH,
+  STOCK_COUNT_MAX_LINES,
+  stockCountId,
+  stockCountLine,
+  stockCountMovementId,
+  stockCountMoves,
+  stockCountNotes,
+  stockCountTotals,
 } from "@bravobites/domain";
 import { getClientAuth, getClientDb } from "@/lib/firebase/client";
 import {
@@ -99,7 +121,9 @@ import {
   asOrderRefunds,
   asOrderRestores,
   asProduct,
+  asStockCount,
   asStockMovement,
+  asStockRecipe,
   parseShopSettings,
   resolveCreatedAt,
   resolveServerTime,
@@ -113,7 +137,16 @@ import {
 } from "@/lib/report-email";
 import { shopNow, type SaleTimeSource } from "@/lib/shop-clock";
 import { invalidatePublicMenuCache } from "@/lib/menu-data";
-import { listStockOutbox, putStockOutbox, removeStockOutbox, type StockOutboxEntry } from "@/lib/stock-outbox";
+import {
+  isCountOutboxEntry,
+  listStockOutbox,
+  putStockOutbox,
+  putStockOutboxMany,
+  removeStockOutbox,
+  removeStockOutboxMany,
+  type StockCountOutboxEntry,
+  type StockOutboxRecord,
+} from "@/lib/stock-outbox";
 
 function parseOptionalCoord(value: unknown): number | null {
   if (value === null || value === undefined || value === "") return null;
@@ -191,6 +224,11 @@ export function sanitizeOrderItems(items: OrderItem[]): OrderItem[] {
         item.parts = cleanParts(i.parts);
         item.changed = readChanged(i);
       }
+      // What one of the line takes from stock, as sold ([] = nothing): kept as is.
+      const stockUse = cleanStockUse(i.stockUse);
+      if (stockUse) item.stockUse = stockUse;
+      const partStockUse = cleanPartStockUse(i.partStockUse);
+      if (partStockUse) item.partStockUse = partStockUse;
       return item;
     });
 }
@@ -3122,7 +3160,7 @@ export async function redoWaitingStockChanges(
   /** Aborted when the sync gave up waiting: stop instead of overlapping the next pass. */
   signal?: AbortSignal,
 ): Promise<void> {
-  let list: StockOutboxEntry[];
+  let list: StockOutboxRecord[];
   try {
     list = await listStockOutbox();
   } catch {
@@ -3145,6 +3183,10 @@ export async function redoWaitingStockChanges(
   await inventoryWritesSettled(20_000);
   for (const e of due) {
     signal?.throwIfAborted();
+    if (isCountOutboxEntry(e)) {
+      await redoStockCountDoc(e, user, now, signal);
+      continue;
+    }
     try {
       const outcome = await applyStockMovementTx({
         branchId: e.branchId,
@@ -3188,6 +3230,58 @@ export async function redoWaitingStockChanges(
       }
       // Anything else (line down): tried again on the next pass.
     }
+  }
+}
+
+/**
+ * A closing count's doc still in the outbox: create it once if the server
+ * doesn't have it (its movements are their own entries). Written as the
+ * signed-in person (rules), the counter kept as the name and actorUid.
+ */
+async function redoStockCountDoc(
+  e: StockCountOutboxEntry,
+  user: AppUser,
+  now: number,
+  signal?: AbortSignal,
+): Promise<void> {
+  try {
+    const db = getClientDb();
+    const ref = doc(db, "stockCounts", e.id);
+    const writerUid = getClientAuth().currentUser?.uid ?? user.uid;
+    const outcome = await runTransaction<"applied" | "already">(db, async (tx) => {
+      signal?.throwIfAborted();
+      if ((await tx.get(ref)).exists()) return "already";
+      tx.set(ref, {
+        ...e.count,
+        createdBy: writerUid,
+        createdByName: e.byName,
+        ...(writerUid !== e.byUid ? { actorUid: e.byUid } : {}),
+        createdAtServer: serverTimestamp(),
+      });
+      return "applied";
+    });
+    await removeStockOutbox(e.id);
+    if (outcome === "applied") {
+      const by = user.displayName || user.email;
+      // Same fixed id as the first log: if that one landed after all, this is refused.
+      logInventory({
+        id: stockCountLogId(e.id),
+        occurredAt: e.at,
+        branchId: e.branchId,
+        entityType: "inventory",
+        entityId: e.id,
+        action: "create",
+        summary: `${e.log.summary} · by ${e.byName}`,
+        detail: [e.log.detail, `Uploaded later by ${by}`].filter(Boolean).join(" · "),
+        user,
+      });
+    }
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    if (/permission-denied/.test(errorCodeOf(err) ?? "")) {
+      await putStockOutbox({ ...e, refusedAt: now }).catch(() => {});
+    }
+    // Anything else (line down): tried again on the next pass.
   }
 }
 
@@ -3293,137 +3387,432 @@ export async function deleteInventoryItem(params: {
   });
 }
 
-function normStockName(s: string): string {
-  return s.trim().toLowerCase().replace(/\s+/g, " ");
+/* ── Closing count (staff count the real stock at night) ── */
+
+/** Count ids this page already sent — a double tap or retry after success is a no-op. */
+const sentStockCountIds = new Set<string>();
+
+/** The count's activity log id: one log per count, however often it is sent or redone. */
+function stockCountLogId(countId: string): string {
+  return `stockcount_${countId}`;
 }
 
-/**
- * Names a deal part can be stocked under. Loose pieces print "Nuggets (3 pcs)":
- * also try the full pack's name ("Nuggets (6 pcs)") and the bare name.
- */
-function stockNameKeys(d: { label: string; pieces?: number; pack?: number }): string[] {
-  const keys = [normStockName(d.label)];
-  if ("pieces" in d && d.pieces) {
-    const { base } = splitPack(d.label);
-    if (d.pack) keys.push(normStockName(`${base} (${d.pack} pcs)`));
-    keys.push(normStockName(base));
-  }
-  return [...new Set(keys)];
+/** Rows listed in a count's log detail; the rest are summed up as "+N more". */
+const STOCK_COUNT_LOG_ROWS = 60;
+
+function signedQty(n: number): string {
+  return `${n > 0 ? "+" : "−"}${Math.abs(n)}`;
 }
 
-/**
- * Expand order lines for inventory: bundle/deal lines become their menu
- * components (productId first, then label → product name fallback).
- * If nothing matches, fall back to the deal product itself when inventoried.
- * A sized line takes its own size's row, else the item's all-sizes row.
- * Returns only lines that hit a row, one per row (qtys summed), carrying that
- * row's productId / variationId.
- */
-function expandItemsForStock(
-  items: OrderItem[],
-  products: Product[],
-  invByKey: Map<string, InventoryItem>,
-): OrderItem[] {
-  const byId = new Map(products.map((p) => [p.id, p]));
-  const byName = new Map(products.map((p) => [normStockName(p.name), p]));
-  const invByName = new Map<string, InventoryItem>();
-  for (const inv of invByKey.values()) {
-    if (!inv.variationId) invByName.set(normStockName(inv.productName), inv);
-  }
-  const invFor = (productId: string, variationId?: string) =>
-    (variationId ? invByKey.get(stockKey(productId, variationId)) : undefined) ?? invByKey.get(productId);
-  // Deal text often names only a size ("1.5 Litre Bottle"): the stocked size
-  // whose label it contains — the longest such label, and only if just one.
-  const sizeRows = [...invByKey.values()].filter((i) => i.variationId && i.variationLabel);
-  const invBySizeText = (label: string) => {
-    const hits = sizeRows.filter((i) => labelNamesSize(label, i.variationLabel!));
-    const longest = Math.max(0, ...hits.map((i) => i.variationLabel!.length));
-    const top = hits.filter((i) => i.variationLabel!.length === longest);
-    return top.length === 1 ? top[0] : undefined;
+function stockCountLogText(lines: StockCountLine[], note: string): { summary: string; detail: string } {
+  const t = stockCountTotals(lines);
+  const n = lines.length;
+  const changed = lines.filter((l) => l.diff !== 0 || l.wasted > 0);
+  const rows = changed.slice(0, STOCK_COUNT_LOG_ROWS).map((l) =>
+    [
+      `${l.name}: expected ${l.expected}`,
+      l.wasted > 0 ? `waste ${l.wasted}` : "",
+      `counted ${l.counted}`,
+      l.diff < 0 ? `short ${-l.diff}` : l.diff > 0 ? `over ${l.diff}` : "matches",
+    ]
+      .filter(Boolean)
+      .join(", ") + ` ${l.unit}`,
+  );
+  if (changed.length > STOCK_COUNT_LOG_ROWS) rows.push(`+${changed.length - STOCK_COUNT_LOG_ROWS} more`);
+  return {
+    summary: `Closing count · ${n} ${n === 1 ? "item" : "items"} · short ${t.short} · over ${t.over}`,
+    detail: [...rows, t.wasted > 0 ? `Waste: ${t.wasted}` : "", note ? `Note: ${note}` : ""]
+      .filter(Boolean)
+      .join(" · "),
   };
+}
 
-  const out: { inv: InventoryItem; name: string; qty: number }[] = [];
-  for (const item of items) {
-    const product = byId.get(item.productId);
-    // A deal changed at the counter (or a custom deal) moves what was sold, not the menu's list.
-    const dealParts: OrderItemPart[] | undefined = item.parts?.length
-      ? item.parts
-      : product?.type === "bundle" && product.dealItems.length > 0
-        ? product.dealItems
-        : undefined;
-    if (dealParts) {
-      let matched = 0;
-      for (const d of dealParts) {
-        if (d.noStock || d.qty <= 0) continue;
-        let invHit: InventoryItem | undefined;
-        if (d.productId) {
-          invHit = invFor(d.productId, d.variationId);
-        }
-        if (!invHit) {
-          for (const key of stockNameKeys(d)) {
-            const named = byName.get(key);
-            invHit = named ? invFor(named.id) : invByName.get(key);
-            if (invHit) break;
-          }
-        }
-        if (!invHit) invHit = invBySizeText(d.label);
-        if (!invHit) continue;
-        const linked = d.productId ? byId.get(d.productId) : undefined;
-        // A row counted in pieces ("Nuggets" in pcs) takes the pieces: loose ones exactly.
-        const stocked = linked ?? byId.get(invHit.productId);
-        const sizeLabel = d.variationId
-          ? stocked?.variations.find((v) => v.id === d.variationId)?.label
-          : invHit.variationLabel;
-        const units = stockUnitsOfPart(invHit, d, { name: stocked?.name ?? invHit.productName, sizeLabel });
-        out.push({ inv: invHit, name: linked?.name || invHit.productName, qty: units * item.qty });
-        matched++;
+/** One counted row: the row as the screen shows it, and what was counted. */
+export interface StockCountInput {
+  /** The row with this PC's waiting sales applied (withPendingStock): its currentStock is `expected`. */
+  item: InventoryItem;
+  /** Whole units on the shelf (≥ 0). */
+  counted: number;
+  /** Thrown away at the count (≥ 0). */
+  wasted?: number;
+}
+
+/**
+ * Save a closing count — offline-safe like recordStockChange. Each counted
+ * row: waste (if any) and the difference become movements with fixed ids
+ * (`${countId}__w__${row}`, `${countId}__a__${row}`, notes `count:${countId}`),
+ * the stock moves by increment(counted − expected) — never an absolute value,
+ * so sales syncing meanwhile still count. Plus the count doc, one activity log.
+ * One write batch up to STOCK_COUNT_LINES_PER_BATCH rows, chunked above that.
+ * Every movement and the count doc wait in the stock outbox until the server
+ * has them (redoWaitingStockChanges puts them on once). Same countClientId =
+ * same count: sending it twice writes it once.
+ */
+export async function saveStockCount(params: {
+  branchId: string;
+  /** Business date key of the day counted. */
+  date: string;
+  /** Made once when the count form opened. */
+  countClientId: string;
+  lines: StockCountInput[];
+  note?: string;
+  user: AppUser;
+}): Promise<StockCount> {
+  const branchId = params.branchId.trim();
+  if (!branchId) throw new Error("Branch is required");
+  const countId = stockCountId(branchId, params.date, params.countClientId);
+  // One line per row (the last wins).
+  const byRow = new Map<string, StockCountInput>();
+  for (const l of params.lines) {
+    if (l.item.branchId !== branchId) throw new Error("A counted item belongs to another branch");
+    byRow.set(l.item.id, l);
+  }
+  if (byRow.size === 0) throw new Error("Count at least one item");
+  if (byRow.size > STOCK_COUNT_MAX_LINES) throw new Error(`At most ${STOCK_COUNT_MAX_LINES} items per count`);
+  const inputs = [...byRow.values()];
+  const lines: StockCountLine[] = inputs.map(({ item, counted, wasted }) => ({
+    inventoryItemId: item.id,
+    productId: item.productId,
+    ...(item.variationId ? { variationId: item.variationId } : {}),
+    name: stockChangeText(item),
+    unit: item.unit,
+    ...stockCountLine(item.currentStock, counted, wasted ?? 0),
+  }));
+  const totals = stockCountTotals(lines);
+  const note = params.note?.trim() ?? "";
+  const now = shopNow().toISOString();
+  const by = params.user.displayName || params.user.email;
+  // Rules want the signed-in person as the writer; the counter stays the name.
+  const writerUid = getClientAuth().currentUser?.uid ?? params.user.uid;
+  const actor = writerUid !== params.user.uid ? { actorUid: params.user.uid } : {};
+  const countFields: StockCountOutboxEntry["count"] = {
+    branchId,
+    date: params.date,
+    countClientId: params.countClientId,
+    lines,
+    totals,
+    ...(note ? { note } : {}),
+    createdAt: now,
+  };
+  const saved: StockCount = { id: countId, ...countFields, createdBy: writerUid, createdByName: by, ...actor };
+  if (sentStockCountIds.has(countId)) return saved;
+
+  const log = stockCountLogText(lines, note);
+  const notes = stockCountNotes(countId);
+  const db = getClientDb();
+  const savedAt = Date.now();
+  const outbox: StockOutboxRecord[] = [
+    { kind: "count", id: countId, branchId, count: countFields, byUid: params.user.uid, byName: by, at: now, log, savedAt },
+  ];
+  const chunks: { batch: ReturnType<typeof writeBatch>; ids: string[] }[] = [];
+  for (let start = 0; start < lines.length; start += STOCK_COUNT_LINES_PER_BATCH) {
+    const batch = writeBatch(db);
+    const ids: string[] = [];
+    if (start === 0) {
+      batch.set(doc(db, "stockCounts", countId), {
+        ...countFields,
+        createdBy: writerUid,
+        createdByName: by,
+        ...actor,
+        createdAtServer: serverTimestamp(),
+      });
+      ids.push(countId);
+    }
+    for (let i = start; i < Math.min(start + STOCK_COUNT_LINES_PER_BATCH, lines.length); i++) {
+      const line = lines[i];
+      const { item } = inputs[i];
+      const moves = stockCountMoves(line);
+      if (moves.length === 0) continue;
+      const net = line.counted - line.expected;
+      if (net !== 0) {
+        batch.update(doc(db, "inventory", item.id), {
+          currentStock: increment(net),
+          lastUpdated: now,
+          lastUpdatedServer: serverTimestamp(),
+        });
       }
-      const own = matched === 0 ? invFor(item.productId, item.variationId) : undefined;
-      if (own) {
-        const per = stockUnitsPerSale(own, { name: product?.name ?? item.productName, sizeLabel: item.variationLabel });
-        out.push({ inv: own, name: item.productName, qty: item.qty * per });
-      }
-    } else {
-      const inv = invFor(item.productId, item.variationId);
-      if (inv) {
-        const per = stockUnitsPerSale(inv, { name: product?.name ?? item.productName, sizeLabel: item.variationLabel });
-        out.push({ inv, name: item.productName, qty: item.qty * per });
+      for (const m of moves) {
+        const movId = stockCountMovementId(countId, m.kind, item.id);
+        batch.set(doc(db, "stockMovements", movId), {
+          branchId,
+          inventoryItemId: item.id,
+          productId: item.productId,
+          productName: item.productName,
+          ...(item.variationId ? { variationId: item.variationId } : {}),
+          movementType: m.movementType,
+          quantity: Math.abs(m.delta),
+          previousStock: m.previousStock,
+          newStock: m.newStock,
+          delta: m.delta,
+          notes,
+          createdBy: writerUid,
+          createdByName: by,
+          ...actor,
+          createdAt: now,
+          createdAtServer: serverTimestamp(),
+        });
+        ids.push(movId);
+        outbox.push({
+          id: movId,
+          branchId,
+          inventoryItemId: item.id,
+          productId: item.productId,
+          productName: item.productName,
+          ...(item.variationId ? { variationId: item.variationId } : {}),
+          movementType: m.movementType,
+          delta: m.delta,
+          notes,
+          byUid: params.user.uid,
+          byName: by,
+          at: now,
+          log: {
+            summary: `Closing count “${line.name}” · ${m.previousStock} → ${m.newStock}`,
+            detail: `Type: ${m.movementType} · Qty: ${signedQty(m.delta)} ${line.unit}`,
+          },
+          savedAt,
+        });
       }
     }
+    chunks.push({ batch, ids });
   }
 
-  // One line per stock row (deal can list same item twice, or multi-line orders).
-  const merged = new Map<string, OrderItem>();
-  for (const { inv, name, qty } of out) {
-    const prev = merged.get(inv.id);
+  sentStockCountIds.add(countId);
+  // A copy outside Firestore's per-person queue until the server has it.
+  await putStockOutboxMany(outbox).catch(() => {});
+  const commits = chunks.map(({ batch, ids }) => {
+    const write = batch.commit();
+    // Refused: the copies stay for redoWaitingStockChanges.
+    write.then(() => removeStockOutboxMany(ids)).catch(() => {});
+    return write;
+  });
+  // Settled only when every chunk is answered (logout waits for all of them).
+  let answers: PromiseSettledResult<unknown>[] = [];
+  const all = Promise.allSettled(commits).then((rs) => {
+    answers = rs;
+    const refused = rs.find((r): r is PromiseRejectedResult => r.status === "rejected");
+    if (refused) throw refused.reason;
+  });
+  try {
+    await settleLocalFirst(all);
+  } catch (err) {
+    // Refused at once (online): the person may try again with the same count.
+    sentStockCountIds.delete(countId);
+    // They were told it failed: a refused chunk's copies must not be put on
+    // later by the redo (a changed retry or a fresh count would move twice).
+    const refusedIds = chunks.flatMap((c, i) => (answers[i]?.status === "rejected" ? c.ids : []));
+    await removeStockOutboxMany(refusedIds).catch(() => {});
+    throw err;
+  }
+
+  logInventory({
+    id: stockCountLogId(countId),
+    branchId,
+    entityType: "inventory",
+    entityId: countId,
+    action: "create",
+    ...log,
+    user: params.user,
+  });
+  return saved;
+}
+
+/**
+ * A branch's closing counts since `sinceIso` (shop-clock createdAt), newest
+ * first, live — from this PC's cache offline. A count saved here and not on
+ * the server yet comes with pendingSync.
+ */
+export function onStockCountsSince(
+  branchId: string,
+  sinceIso: string,
+  callback: (counts: StockCount[], fromCache: boolean) => void,
+  onError?: (err: Error) => void,
+): Unsubscribe {
+  const base = query(collection(getClientDb(), "stockCounts"), where("branchId", "==", branchId));
+  let unsub: Unsubscribe = () => {};
+  const listen = (q: typeof base) =>
+    onSnapshot(
+      q,
+      // Metadata too: the "waiting to upload" mark clears when the server confirms.
+      { includeMetadataChanges: true },
+      (snap) => {
+        const counts = snap.docs
+          .map((d) => asStockCount(d.id, d.data(), d.metadata.hasPendingWrites))
+          .filter((c) => c.createdAt >= sinceIso)
+          .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
+        callback(counts, snap.metadata.fromCache);
+      },
+      (err) => {
+        // Index not deployed yet → the branch's counts, cut here.
+        if (q !== base && isMissingIndex(err)) {
+          unsub = listen(base);
+          return;
+        }
+        onError?.(err);
+      },
+    );
+  unsub = listen(query(base, where("createdAt", ">=", sinceIso)));
+  return () => unsub();
+}
+
+/* ── Stock recipes ("Stock use": what one sale takes from stock) ── */
+
+/**
+ * The newest recipes this page has seen from a listener — what checkout copies
+ * onto a sale (withStockUse) without a network read. Null until a listener
+ * answered (pos-catalog's cachedStockRecipes then falls back to the saved
+ * catalog).
+ */
+let seenStockRecipes: StockRecipe[] | null = null;
+
+export function lastSeenStockRecipes(): StockRecipe[] | null {
+  return seenStockRecipes;
+}
+
+/**
+ * Every stock recipe, live. Shared by all branches like the menu; small (one
+ * per item at most). `fromCache`: the answer came from this PC's cache — an
+ * empty one may only mean nothing was cached yet. Not set when this listener
+ * saw the recipes go (the last one deleted, e.g. offline): that empty list is
+ * real.
+ */
+export function onStockRecipesSnapshot(
+  callback: (recipes: StockRecipe[], fromCache: boolean) => void,
+  onError?: (err: Error) => void,
+): Unsubscribe {
+  let hadRecipes = false;
+  return onSnapshot(
+    collection(getClientDb(), "stockRecipes"),
+    (snap) => {
+      const recipes = snap.docs.map((d) => asStockRecipe(d.id, d.data()));
+      const removed = hadRecipes || snap.docChanges().some((c) => c.type === "removed");
+      const fromCache = snap.metadata.fromCache && !removed;
+      if (recipes.length > 0) hadRecipes = true;
+      if (!(fromCache && recipes.length === 0)) seenStockRecipes = recipes;
+      callback(recipes, fromCache);
+    },
+    (err) => onError?.(err),
+  );
+}
+
+/** Every stock recipe, once (the POS catalog's first load). */
+export async function fetchStockRecipes(): Promise<StockRecipe[]> {
+  const snap = await getDocs(collection(getClientDb(), "stockRecipes"));
+  return snap.docs.map((d) => asStockRecipe(d.id, d.data()));
+}
+
+function stockUseText(lines: Pick<StockRecipeLine, "name" | "qty">[]): string {
+  return lines.length === 0 ? "takes nothing" : lines.map((l) => `${l.name} ×${l.qty}`).join(" · ");
+}
+
+/**
+ * Set what one sale of an item (or one size) takes from stock — for every
+ * branch. Owner only (rules). Local first like the other inventory writes,
+ * so it saves offline; the same row twice is one line (qtys added). An empty
+ * list = "takes nothing"; deleteStockRecipe goes back to Auto.
+ */
+export async function saveStockRecipe(params: {
+  /** Branch the change was made from — the activity log's branch only. */
+  branchId: string;
+  productId: string;
+  variationId?: string;
+  productName: string;
+  variationLabel?: string;
+  lines: StockRecipeLine[];
+  /** The recipe being replaced (log "was"). */
+  previous?: StockRecipe;
+  user: AppUser;
+}): Promise<StockRecipe> {
+  const merged = new Map<string, StockRecipeLine>();
+  for (const l of params.lines) {
+    const qty = Math.floor(Number(l.qty) || 0);
+    if (!l.productId || qty < 1) throw new Error("Each stock line needs an item and a quantity of 1 or more");
+    const key = stockKey(l.productId, l.variationId);
+    const prev = merged.get(key);
     if (prev) prev.qty += qty;
     else
-      merged.set(inv.id, {
-        productId: inv.productId,
-        ...(inv.variationId ? { variationId: inv.variationId, variationLabel: inv.variationLabel } : {}),
-        productName: name,
+      merged.set(key, {
+        productId: l.productId,
+        ...(l.variationId ? { variationId: l.variationId } : {}),
+        name: l.name.trim() || l.productId,
         qty,
-        unitPrice: 0,
-        lineTotal: 0,
       });
   }
-  return Array.from(merged.values());
+  const lines = [...merged.values()];
+  if (lines.length > STOCK_RECIPE_MAX_LINES) {
+    throw new Error(`At most ${STOCK_RECIPE_MAX_LINES} stock lines per item`);
+  }
+  const id = stockRecipeId(params.productId, params.variationId);
+  const data: Omit<StockRecipe, "id"> = {
+    productId: params.productId,
+    ...(params.variationId ? { variationId: params.variationId } : {}),
+    productName: params.productName,
+    ...(params.variationLabel ? { variationLabel: params.variationLabel } : {}),
+    lines,
+    updatedAt: shopNow().toISOString(),
+    // The rules want the signed-in person.
+    updatedBy: getClientAuth().currentUser?.uid ?? params.user.uid,
+    updatedByName: params.user.displayName || params.user.email,
+  };
+  // A whole replace (not merge): a line taken out must go.
+  await settleLocalFirst(
+    setDoc(doc(getClientDb(), "stockRecipes", id), { ...data, updatedAtServer: serverTimestamp() }),
+  );
+  const recipe: StockRecipe = { id, ...data };
+
+  const name = stockChangeText({ productName: params.productName, variationLabel: params.variationLabel });
+  logInventory({
+    branchId: params.branchId,
+    entityType: "inventory",
+    entityId: id,
+    action: params.previous ? "update" : "create",
+    summary: `Stock use for “${name}”: ${stockUseText(lines)}`,
+    ...(params.previous ? { detail: `Was: ${stockUseText(params.previous.lines)}` } : {}),
+    user: params.user,
+  });
+  return recipe;
+}
+
+/** Back to Auto: the item's sales take stock the automatic way again. */
+export async function deleteStockRecipe(params: {
+  /** Branch the change was made from — the activity log's branch only. */
+  branchId: string;
+  recipe: StockRecipe;
+  user: AppUser;
+}): Promise<void> {
+  const { recipe } = params;
+  await settleLocalFirst(deleteDoc(doc(getClientDb(), "stockRecipes", recipe.id)));
+  // Checkout copies recipes from this list: never the deleted one (even the last, offline).
+  if (seenStockRecipes) seenStockRecipes = seenStockRecipes.filter((r) => r.id !== recipe.id);
+  const name = stockChangeText({ productName: recipe.productName, variationLabel: recipe.variationLabel });
+  logInventory({
+    branchId: params.branchId,
+    entityType: "inventory",
+    entityId: recipe.id,
+    action: "delete",
+    summary: `Stock use for “${name}”: back to Auto`,
+    detail: `Was: ${stockUseText(recipe.lines)}`,
+    user: params.user,
+  });
 }
 
 /**
  * Order lines → the stock rows they move, without the network (same matching
- * as a synced sale: deals, sizes). For showing a not-yet-synced sale at once.
+ * as a synced sale: recipes, deals, sizes). For showing a not-yet-synced sale
+ * at once — pass this PC's cached recipes so it gives the cloud's numbers.
  */
 export function stockLinesForLocal(
   items: OrderItem[],
   products: Product[],
   inventory: InventoryItem[],
+  recipes?: StockRecipeMap,
+  /** When the order was made: recipes saved later are left out, as in the cloud (recipesAsOf). */
+  saleAt?: string,
 ): { inv: InventoryItem; line: OrderItem }[] {
   const invByKey = new Map<string, InventoryItem>();
   for (const i of inventory) {
     if (!i.productId.startsWith("manual_")) invByKey.set(stockKey(i.productId, i.variationId), i);
   }
-  return expandItemsForStock(items, products, invByKey)
+  return expandItemsForStock(items, products, invByKey, recipesAsOf(recipes, saleAt))
     .map((line) => ({ inv: invForLine(invByKey, line), line }))
     .filter((x): x is { inv: InventoryItem; line: OrderItem } => Boolean(x.inv) && x.line.qty > 0);
 }
@@ -3538,33 +3927,78 @@ async function stockRowStillComing(inventoryItemId: string): Promise<boolean> {
 }
 
 /**
- * Order lines → stock lines (deals expanded) + the inventory rows they hit.
- * Reads only the rows those lines can match: every product id
- * expandItemsForStock may look up, and the whole branch only when a deal part
- * can match an inventory row by name alone.
+ * The stock recipes these lines can use, fresh from the server: the sold
+ * items' (each size's and the all-sizes one) and those of their deals' whole
+ * linked parts. Read in one `documentId in` query per 30 ids — ids that come
+ * back missing have no recipe (Auto). A cached answer would let an edited or
+ * deleted recipe move the wrong rows, so like the inventory read this needs
+ * the server (the stock step retries offline).
+ */
+async function fetchRecipesForStock(items: OrderItem[], products: Product[]): Promise<StockRecipeMap> {
+  const byId = new Map(products.map((p) => [p.id, p]));
+  const ids = new Set<string>();
+  const addFor = (productId: string, variationId?: string) => {
+    ids.add(stockRecipeId(productId));
+    if (variationId) ids.add(stockRecipeId(productId, variationId));
+  };
+  for (const item of items) {
+    // A sale-time snapshot already says what the line takes (picks aside).
+    if (!item.stockUse) addFor(item.productId, item.variationId);
+    for (const d of stockDealParts(item, byId.get(item.productId)) ?? []) {
+      if (!d.productId || d.pieces || d.noStock || d.qty <= 0) continue;
+      // A part whose recipe was copied on when sold (partStockUse) needs no read.
+      if (partUseOf(item, d, undefined)) continue;
+      addFor(d.productId, d.variationId);
+    }
+  }
+  if (ids.size === 0) return new Map();
+  const col = collection(getClientDb(), "stockRecipes");
+  const list = [...ids];
+  const snaps = await Promise.all(
+    Array.from({ length: Math.ceil(list.length / 30) }, (_, i) =>
+      getDocsFromServer(query(col, where(documentId(), "in", list.slice(i * 30, i * 30 + 30)))),
+    ),
+  );
+  return stockRecipeMap(snaps.flatMap((snap) => snap.docs.map((d) => asStockRecipe(d.id, d.data()))));
+}
+
+/**
+ * Order lines → stock lines (recipes, deals expanded) + the inventory rows
+ * they hit. Reads only the rows those lines can match: every product id
+ * expandItemsForStock may look up (recipe and stockUse rows included), and
+ * the whole branch only when a deal part can match an inventory row by name
+ * alone.
  */
 async function stockLinesForOrder(
   branchId: string,
   items: OrderItem[],
+  /** When the order was made: a line without a sale-time copy ignores recipes saved later (recipesAsOf). */
+  saleAt?: string,
 ): Promise<{ lines: OrderItem[]; invMap: Map<string, InventoryItem> }> {
   if (items.length === 0) return { lines: [], invMap: new Map() };
   await stockChangesOnServer();
   const products = await fetchProductsForStock(items);
+  const recipes = recipesAsOf(await fetchRecipesForStock(items, products), saleAt);
   const byId = new Map(products.map((p) => [p.id, p]));
   const byName = new Map(products.map((p) => [normStockName(p.name), p]));
   const ids = new Set<string>();
-  const parts: (DealLineItem | OrderItemPart)[] = [];
+  const parts: OrderItemPart[] = [];
   for (const item of items) {
     ids.add(item.productId);
-    const product = byId.get(item.productId);
-    const dealParts: (DealLineItem | OrderItemPart)[] | undefined = item.parts?.length
-      ? item.parts
-      : product?.type === "bundle"
-        ? product.dealItems
-        : undefined;
+    // Same order as expandItemsForStock: the snapshot / recipe decides the
+    // line, and then only the deal's picks still go through the parts.
+    const use = stockUseOf(item, recipes);
+    for (const l of use ?? []) ids.add(l.productId);
+    const dealParts = stockDealParts(item, byId.get(item.productId));
     if (!dealParts) continue;
     for (const d of dealParts) {
       if (d.noStock || d.qty <= 0) continue;
+      if (use && !isPickPart(d)) continue;
+      const own = partUseOf(item, d, recipes);
+      if (own) {
+        for (const l of own) ids.add(l.productId);
+        continue;
+      }
       if (d.productId) ids.add(d.productId);
       for (const k of stockNameKeys(d)) {
         const named = byName.get(k);
@@ -3581,14 +4015,12 @@ async function stockLinesForOrder(
       !(
         d.productId &&
         (invMap.has(d.productId) ||
-          ("variationId" in d && d.variationId
-            ? invMap.has(stockKey(d.productId, d.variationId))
-            : false))
+          (d.variationId ? invMap.has(stockKey(d.productId, d.variationId)) : false))
       ) &&
       !stockNameKeys(d).some((k) => byName.has(k)),
   );
   if (byInventoryName) invMap = await fetchInventoryByProduct(branchId);
-  return { lines: expandItemsForStock(items, products, invMap), invMap };
+  return { lines: expandItemsForStock(items, products, invMap, recipes), invMap };
 }
 
 /** The row was added to stock after `saleAt` (rows without a date: always tracked). */
@@ -3712,7 +4144,7 @@ export async function deductStockForOrder(params: {
   /** POS offline queue — aborted when the sync gave up waiting: a late wake-up stops instead of committing. */
   signal?: AbortSignal;
 }): Promise<void> {
-  const { lines, invMap } = await stockLinesForOrder(params.branchId, params.items);
+  const { lines, invMap } = await stockLinesForOrder(params.branchId, params.items, params.saleAt);
   const deducted: OrderItem[] = [];
   try {
     for (const line of lines) {
@@ -3776,7 +4208,7 @@ export async function restoreStockForOrder(params: {
   /** When the order was made (see applyStockMovementTx). */
   saleAt?: string;
 }): Promise<void> {
-  const { lines, invMap } = await stockLinesForOrder(params.branchId, params.items);
+  const { lines, invMap } = await stockLinesForOrder(params.branchId, params.items, params.saleAt);
   for (const line of lines) {
     const inv = invForLine(invMap, line);
     if (!inv || line.qty <= 0) continue;
@@ -3833,6 +4265,10 @@ export function amendStockLines(
     const delta = newQty - oldQty;
     if (delta === 0) continue;
     const src = (after.get(key) ?? before.get(key))!.line;
+    // Stock use as sold: more of a line takes what the edited line says, less
+    // of it gives back what the earlier line took.
+    const sold = (delta > 0 ? (after.get(key) ?? before.get(key)) : (before.get(key) ?? after.get(key)))!.line;
+    const use = sold.stockUse;
     const line: OrderItem = {
       productId: src.productId,
       ...(src.variationId ? { variationId: src.variationId, variationLabel: src.variationLabel } : {}),
@@ -3841,6 +4277,9 @@ export function amendStockLines(
       unitPrice: 0,
       lineTotal: 0,
       ...(src.parts?.length ? { parts: src.parts } : {}),
+      ...(src.changed !== undefined ? { changed: src.changed } : {}),
+      ...(use ? { stockUse: use } : {}),
+      ...(sold.partStockUse ? { partStockUse: sold.partStockUse } : {}),
     };
     if (delta > 0) toDeduct.push(line);
     else toRestock.push(line);

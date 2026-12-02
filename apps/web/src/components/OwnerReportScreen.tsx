@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
-import { formatPkr, money, type ItemMadeRow, type StockDayRow } from "@bravobites/domain";
+import { formatPkr, money, type ItemMadeRow, type StockCountReport, type StockDayRow } from "@bravobites/domain";
 import { ActivityChangeView } from "@/components/ActivityChangeView";
 import { ReceiptPreview } from "@/components/ReceiptPreview";
 import { useLocale } from "@/i18n/locale-context";
@@ -23,6 +23,7 @@ import type {
 } from "@/lib/owner-report";
 import { downloadOwnerReportPdf, makeOwnerReportPdf } from "@/lib/owner-report-pdf";
 import { ItemsMadeTable } from "@/components/ItemsMadeTable";
+import { DiffPill, WaitingMark } from "@/components/inventory/count-ui";
 import {
   afterSaleText,
   buildOwnerSummary,
@@ -1907,8 +1908,10 @@ function closingTone(r: StockDayRow): string {
   return r.closing <= 0 ? "bg-red-100 text-red-800" : r.closing <= r.lowStockThreshold ? "bg-amber-100 text-amber-800 dark:bg-[rgba(245,158,11,0.2)]" : "bg-emerald-100 text-emerald-800";
 }
 
-/** Tag for a hand stock change: what kind (receive / waste / recount / add / delete / edit) and its colour. */
+/** Tag for a hand stock change: what kind (closing count / receive / waste / recount / add / delete / edit) and its colour. */
 function stockLogTag(l: StockLogLine): { key: MessageKey; tone: string } {
+  // First: a count's log is a "create", and its late-upload rows start the same way.
+  if (/^Closing count/.test(l.summary)) return { key: "icLogTag", tone: "bg-sky-50 text-sky-700" };
   if (l.action === "create") return { key: "activityCreate", tone: "bg-emerald-100 text-emerald-800" };
   if (l.action === "delete") return { key: "activityDelete", tone: "bg-red-100 text-red-700" };
   if (/^Received/.test(l.summary)) return { key: "invReceive", tone: "bg-emerald-100 text-emerald-800" };
@@ -1917,12 +1920,67 @@ function stockLogTag(l: StockLogLine): { key: MessageKey; tone: string } {
   return { key: "activityUpdate", tone: "bg-stone-100 text-stone-700" };
 }
 
+/** "Closing count 10:15 pm by Ali · Short 7 · Over 2" over the stock table. */
+function StockCountLine({ counts, when }: { counts: StockCountReport; when: (iso: string) => string }) {
+  const { t } = useLocale();
+  const head =
+    counts.counts === 1
+      ? t("icReportOne")
+      : t("icReportMany").replace("{n}", String(counts.counts));
+  const [before, after] = head.split("{when}");
+  const fig = (n: number, tone: string) => (
+    <b className={`tabular-nums ${tone}`} dir="ltr">
+      {n}
+    </b>
+  );
+  return (
+    <p
+      className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-[#f0dcc6] bg-sky-50 px-4 py-2.5 text-sm text-stone-700 sm:px-6"
+      data-testid="stock-count-line"
+    >
+      <span className="font-semibold text-[var(--ink)]">
+        {before}
+        <bdi dir="ltr">{when(counts.latest.createdAt)}</bdi>
+        {(after ?? "").replace("{name}", counts.latest.createdByName)}
+      </span>
+      <span aria-hidden className="text-stone-400">·</span>
+      <span>
+        {t("icShortLabel")} {fig(counts.short, counts.short ? "text-red-700" : "text-[var(--ink)]")}
+      </span>
+      <span aria-hidden className="text-stone-400">·</span>
+      <span>
+        {t("icOverLabel")} {fig(counts.over, counts.over ? "text-sky-700" : "text-[var(--ink)]")}
+      </span>
+      {counts.wasted > 0 ? (
+        <>
+          <span aria-hidden className="text-stone-400">·</span>
+          <span>
+            {t("icWasteLabel")} {fig(counts.wasted, "text-amber-700")}
+          </span>
+        </>
+      ) : null}
+      {counts.pending ? <WaitingMark className="text-xs" /> : null}
+    </p>
+  );
+}
+
 /**
  * Each stocked item over the period (opening, came in, sold, left) and who
  * changed stock by hand — received, wasted, recounted, added, deleted.
  * A table on wide screens, one card per item on a phone.
  */
-export function StockSection({ rows, log, multiDay }: { rows: StockDayRow[] | undefined; log: StockLogLine[]; multiDay: boolean }) {
+export function StockSection({
+  rows,
+  log,
+  multiDay,
+  counts,
+}: {
+  rows: StockDayRow[] | undefined;
+  log: StockLogLine[];
+  multiDay: boolean;
+  /** The period's closing counts: adds Counted + Short / over and a summary line. */
+  counts?: StockCountReport;
+}) {
   const { t } = useLocale();
   const f = useFormatters(multiDay);
   const [allLog, setAllLog] = useState(false);
@@ -1941,6 +1999,7 @@ export function StockSection({ rows, log, multiDay }: { rows: StockDayRow[] | un
   const logShown = allLog ? log : log.slice(0, 8);
   return (
     <Section id="or-stock" title={t("stockToday")} hint={t("stockTodayHint")} icon={PATH.box}>
+      {counts ? <StockCountLine counts={counts} when={f.when} /> : null}
       {list.length === 0 ? (
         <p className="px-4 py-6 text-[15px] text-stone-600 sm:px-6">{t("stockNoItems")}</p>
       ) : (
@@ -1967,6 +2026,17 @@ export function StockSection({ rows, log, multiDay }: { rows: StockDayRow[] | un
                     </div>
                   ))}
                 </dl>
+                {counts?.byItem[r.inventoryItemId] ? (
+                  <div className="mt-2 flex items-center justify-between gap-2 rounded-md bg-sky-50 px-2 py-1 text-[13px]">
+                    <span className="text-[11px] text-stone-600">
+                      {t("icColCounted")}{" "}
+                      <b className="text-[13px] tabular-nums text-[var(--ink)]" dir="ltr">
+                        {counts.byItem[r.inventoryItemId]!.counted}
+                      </b>
+                    </span>
+                    <DiffPill diff={counts.byItem[r.inventoryItemId]!.diff} size="sm" />
+                  </div>
+                ) : null}
               </li>
             ))}
           </ul>
@@ -1979,7 +2049,13 @@ export function StockSection({ rows, log, multiDay }: { rows: StockDayRow[] | un
                   {shown.map((c) => (
                     <th key={c.key} className="px-2 py-2.5 text-end">{t(c.label)}</th>
                   ))}
-                  <th className="px-6 py-2.5 text-end">{t("stockClosing")}</th>
+                  <th className={`${counts ? "px-2" : "px-6"} py-2.5 text-end`}>{t("stockClosing")}</th>
+                  {counts ? (
+                    <>
+                      <th className="px-2 py-2.5 text-end">{t("icColCounted")}</th>
+                      <th className="px-6 py-2.5 text-end">{t("icColShortOver")}</th>
+                    </>
+                  ) : null}
                 </tr>
               </thead>
               <tbody>
@@ -1994,9 +2070,26 @@ export function StockSection({ rows, log, multiDay }: { rows: StockDayRow[] | un
                         {stockFig(c.key, r[c.key] as number)}
                       </td>
                     ))}
-                    <td className="px-6 py-2.5 text-end" dir="ltr">
+                    <td className={`${counts ? "px-2" : "px-6"} py-2.5 text-end`} dir="ltr">
                       <span className={`inline-block min-w-10 rounded-md px-2 py-0.5 text-center font-bold tabular-nums ${closingTone(r)}`}>{r.closing}</span>
                     </td>
+                    {counts ? (
+                      counts.byItem[r.inventoryItemId] ? (
+                        <>
+                          <td className="px-2 py-2.5 text-end font-bold tabular-nums text-[var(--ink)]" dir="ltr">
+                            {counts.byItem[r.inventoryItemId]!.counted}
+                          </td>
+                          <td className="px-6 py-2.5 text-end">
+                            <DiffPill diff={counts.byItem[r.inventoryItemId]!.diff} size="sm" />
+                          </td>
+                        </>
+                      ) : (
+                        <>
+                          <td className="px-2 py-2.5 text-end text-stone-400">—</td>
+                          <td className="px-6 py-2.5 text-end text-stone-400">—</td>
+                        </>
+                      )
+                    ) : null}
                   </tr>
                 ))}
               </tbody>
@@ -2532,7 +2625,7 @@ function ReportBody({
       </div>
       <ItemsSection items={report.items} sales={report.totals.refunds > 0 ? report.totals.gross : report.totals.net} />
       {report.itemsMade.length > 0 ? <ItemsMadeSection rows={report.itemsMade} /> : null}
-      {report.stock || report.stockLog.length > 0 ? <StockSection rows={report.stock} log={report.stockLog} multiDay={multiDay} /> : null}
+      {report.stock || report.stockLog.length > 0 ? <StockSection rows={report.stock} log={report.stockLog} multiDay={multiDay} counts={report.stockCounts} /> : null}
       <StaffSection
         staff={report.staff}
         onPerson={(uid) => {

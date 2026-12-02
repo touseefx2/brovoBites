@@ -278,6 +278,7 @@ export default function OwnerReportPage() {
             pendingLogIds: extras.pendingIds,
             drawers: extras.drawers,
             stock: extras.stock,
+            stockCounts: extras.stockCounts,
             from,
             to,
             fromKey: range.fromKey,
@@ -290,7 +291,7 @@ export default function OwnerReportPage() {
         : null,
     // from/to follow periodKey.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [approved, dataKey, periodKey, paidOrders, local.orders, local.expenses, extras.logs, extras.pendingIds, extras.drawers, extras.stock, ownerUids, catalog, dayHours],
+    [approved, dataKey, periodKey, paidOrders, local.orders, local.expenses, extras.logs, extras.pendingIds, extras.drawers, extras.stock, extras.stockCounts, ownerUids, catalog, dayHours],
   );
 
   const [selected, setSelected] = useState<Order | null>(null);

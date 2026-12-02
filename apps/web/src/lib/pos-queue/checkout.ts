@@ -1,9 +1,12 @@
 import {
   computeOrderTotals,
+  stockRecipeMap,
   toOrderItems,
+  withStockUse,
   type Order,
 } from "@bravobites/domain";
 import { orderItemsTotal } from "@/lib/firestore";
+import { cachedStockRecipes } from "@/lib/pos-catalog";
 import { assertPcClockUsable, takeClockStamp } from "@/lib/shop-clock";
 import { allocateAndEnqueueOrder } from "./db";
 import type { EnqueueCheckoutInput, QueuedOrder } from "./types";
@@ -25,7 +28,11 @@ export async function enqueueCheckout(
   input: EnqueueCheckoutInput,
 ): Promise<Order> {
   assertPcClockUsable();
-  const items = toOrderItems(input.lines);
+  // Each line's stock recipe copied on now (this PC's copy, works offline), so
+  // what the sale takes can't change before it syncs or is given back.
+  // Read before the number is taken: that step must not await anything.
+  const recipes = await cachedStockRecipes();
+  const items = withStockUse(toOrderItems(input.lines), recipes && stockRecipeMap(recipes));
   const taxPercent = input.taxPercent ?? 0;
   const totals = computeOrderTotals({
     subtotal: orderItemsTotal(items),

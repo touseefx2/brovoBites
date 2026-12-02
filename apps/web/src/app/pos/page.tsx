@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import type { Branch, CartLine, Category, DealPick, DiscountType, OrderType, Product } from "@bravobites/domain";
+import type { Branch, CartLine, Category, DealPick, DiscountType, OrderType, Product, StockRecipe } from "@bravobites/domain";
 import {
   addToCart,
   dealNeedsChoice,
@@ -63,6 +63,7 @@ import {
   onInventorySnapshot,
   onProductsSnapshot,
   onSettingsSnapshot,
+  onStockRecipesSnapshot,
   onUnpaidOrdersSnapshot,
 } from "@/lib/firestore";
 import type { Unsubscribe } from "firebase/firestore";
@@ -852,6 +853,8 @@ function PosApp() {
       categories: [] as Category[],
       products: [] as Product[],
       settings: null as ShopSettings | null,
+      /** Stock recipes: saved with the catalog so an offline sale still copies its recipe on. */
+      recipes: undefined as StockRecipe[] | undefined,
     };
     let persistTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -886,6 +889,7 @@ function PosApp() {
       catalogRef.categories = snap.categories.filter((c) => c.isActive);
       // The cache keeps every item (hidden ones too: reports, stock of old sales); the menu shows active ones.
       catalogRef.products = snap.products;
+      catalogRef.recipes = snap.recipes;
       setSettings(snap.settings);
       setCategories(catalogRef.categories);
       setAllProducts(snap.products);
@@ -902,6 +906,7 @@ function PosApp() {
           categories: catalogRef.categories,
           products: catalogRef.products,
           settings: catalogRef.settings,
+          ...(catalogRef.recipes ? { recipes: catalogRef.recipes } : {}),
           savedAt: new Date().toISOString(),
         });
       }, 600);
@@ -946,6 +951,20 @@ function PosApp() {
             catalogRef.products = prods;
             setAllProducts(prods);
             setProducts(prods.filter((p) => p.isActive));
+            schedulePersist();
+          },
+          () => {},
+        ),
+      );
+      // Recipes kept warm (and saved with the catalog): checkout copies a
+      // line's recipe on from this PC's copy, online or not.
+      liveUnsubs.push(
+        onStockRecipesSnapshot(
+          (recipes, fromCache) => {
+            if (cancelled) return;
+            // An empty cache answer may only mean nothing cached yet.
+            if (fromCache && recipes.length === 0) return;
+            catalogRef.recipes = recipes;
             schedulePersist();
           },
           () => {},

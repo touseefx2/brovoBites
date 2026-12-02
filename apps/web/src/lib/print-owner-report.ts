@@ -492,6 +492,26 @@ function itemsMadeHtml(c: Ctx, rows: ItemMadeRow[]): string {
 function stockHtml(c: Ctx, rows: StockDayRow[] | undefined): string {
   const { t } = c;
   const n = (v: number, sign = "") => (v === 0 ? "—" : `<bdi dir="ltr" class="num">${sign}${Math.abs(v)}</bdi>`);
+  // Closing count of the period: "Counted 33 · −5 short" per row, a line on top.
+  const counts = c.report.stockCounts;
+  const countText = (id: string) => {
+    const r = counts?.byItem[id];
+    if (!r) return "";
+    const diff =
+      r.diff === 0
+        ? e(t("icMatches"))
+        : `<b${r.diff < 0 ? ' style="color:#b91c1c"' : ""}><bdi dir="ltr" class="num">${r.diff < 0 ? "−" : "+"}${Math.abs(r.diff)}</bdi> ${e(t(r.diff < 0 ? "icShortWord" : "icOverWord"))}</b>`;
+    return `${e(t("icColCounted"))} <bdi dir="ltr" class="num">${r.counted}</bdi> · ${diff}`;
+  };
+  const countHead = counts
+    ? `<p class="muted">${e(
+        (counts.counts === 1 ? t("icReportOne") : t("icReportMany").replace("{n}", String(counts.counts)))
+          .replace("{when}", c.f.when(counts.latest.createdAt))
+          .replace("{name}", counts.latest.createdByName),
+      )} · ${e(t("icShortLabel"))} <bdi dir="ltr" class="num">${counts.short}</bdi> · ${e(t("icOverLabel"))} <bdi dir="ltr" class="num">${counts.over}</bdi>${
+        counts.wasted ? ` · ${e(t("icWasteLabel"))} <bdi dir="ltr" class="num">${counts.wasted}</bdi>` : ""
+      }</p>`
+    : "";
   const parts = (r: StockDayRow) =>
     [
       `${e(t("stockOpening"))} <bdi dir="ltr" class="num">${r.opening}</bdi>`,
@@ -500,6 +520,7 @@ function stockHtml(c: Ctx, rows: StockDayRow[] | undefined): string {
       r.returned ? `${e(t("stockReturned"))} ${n(r.returned, "+")}` : "",
       r.wasted ? `${e(t("stockWasted"))} ${n(r.wasted, "−")}` : "",
       r.adjusted ? `${e(t("stockAdjusted"))} ${n(r.adjusted, r.adjusted > 0 ? "+" : "−")}` : "",
+      countText(r.inventoryItemId),
     ]
       .filter(Boolean)
       .join(" · ");
@@ -531,7 +552,7 @@ function stockHtml(c: Ctx, rows: StockDayRow[] | undefined): string {
         .join("")
     : `<p class="muted">${e(t("stockNoChanges"))}</p>`;
   const logHtml = `<p class="cap">${e(t("stockChangesTitle"))}</p>${log.length && !c.slip ? `<ul class="irows">${lines}</ul>` : lines}`;
-  return items + logHtml;
+  return countHead + items + logHtml;
 }
 
 /* ── 5. Your staff ── */

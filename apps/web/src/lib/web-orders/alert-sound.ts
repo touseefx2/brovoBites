@@ -1,9 +1,8 @@
 /**
  * The POS "new web order" sound. Main: the bundled clip
- * /sounds/web-order.m4a — a station chime, then a railway-style announcement
- * "Tawajjo farmaiye! Batu G, Bismillah kijiye, naya order tashreef la chuka hai!"
- * (owner's pick, Dec 2026; ~7.3 s; Microsoft's Urdu (Pakistan) voice "Asad" via
- * edge-tts + ffmpeg, loudness-normalised).
+ * /sounds/web-order.m4a — Uzma (Microsoft's Urdu (Pakistan) voice, via edge-tts),
+ * excited: "Batu oye! Order aaya hai!", then "tan tana tan tan" in a high cartoon
+ * voice over a dhol beat (owner's pick, Dec 2026; ~3.6 s; ffmpeg, loudness-normalised).
  * It is a plain public file, so the staff build's service worker precaches it
  * and it plays offline. It is decoded once into the shared AudioContext.
  * Fallback (clip not loaded yet / failed): a synthesised bright 4-note

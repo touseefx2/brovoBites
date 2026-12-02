@@ -194,6 +194,36 @@ export interface OrderItem {
   parts?: OrderItemPart[];
   /** The counter changed this deal's contents / price, or it is a custom deal. */
   changed?: boolean;
+  /**
+   * What ONE of this line takes from stock, copied from its stock recipe when
+   * it was sold (see StockRecipe, withStockUse) — so a recipe edited later
+   * never changes what this sale took or gives back. Only set when a recipe
+   * applied; [] = takes nothing. Deal picks (choiceOf parts) are not in it:
+   * they are still taken from the parts. Receipts and printing ignore it.
+   */
+  stockUse?: StockUseLine[];
+  /**
+   * The own recipes of this deal line's whole linked parts (and picks) when it
+   * was sold — the same no-drift copy as stockUse, one per part product/size
+   * whose recipe applied. A part not listed falls back to the recipes as of
+   * the sale. Receipts and printing ignore it.
+   */
+  partStockUse?: PartStockUse[];
+}
+
+/** A deal part's own recipe as sold: the recipe's key (product, size or all sizes) and its per-part lines. */
+export interface PartStockUse {
+  productId: string;
+  variationId?: string;
+  lines: StockUseLine[];
+}
+
+/** One stock row a sold unit takes: an inventory row key (product + size) and how many. */
+export interface StockUseLine {
+  productId: string;
+  variationId?: string;
+  /** Whole units of the row (its own unit: pcs, bottle…), per ONE sold unit. */
+  qty: number;
 }
 
 export interface Order {
@@ -583,6 +613,99 @@ export interface StockMovement {
   createdBy: string;
   createdByName: string;
   createdAt: string;
+}
+
+/**
+ * One line of a stock recipe: an inventory row (the ROW's product / size, as
+ * stockKey reads it) and the whole units one sold unit takes from it.
+ */
+export interface StockRecipeLine {
+  productId: string;
+  variationId?: string;
+  /** The row's name when the recipe was saved (display only). */
+  name: string;
+  /** Integer ≥ 1, per ONE sold unit. */
+  qty: number;
+}
+
+/**
+ * "Stock use": what one sale of a menu item takes from stock, set once in
+ * Inventory (collection `stockRecipes`, shared by every branch like the menu).
+ * Keyed per sold unit — a simple item or a deal by productId, a sized item per
+ * size (productId + variationId), or for all its sizes (productId alone). No
+ * recipe = the automatic matching ("Auto"); `lines: []` = takes nothing.
+ */
+export interface StockRecipe {
+  /** stockRecipeId(productId, variationId). */
+  id: string;
+  /** The SOLD item (simple item, one size of a sized item, or a deal). */
+  productId: string;
+  variationId?: string;
+  productName: string;
+  variationLabel?: string;
+  lines: StockRecipeLine[];
+  updatedAt: string;
+  updatedBy: string;
+  updatedByName: string;
+}
+
+/**
+ * One counted row of a closing count. `expected` is the stock the screen
+ * showed (this PC's waiting sales included); `diff = counted − (expected −
+ * wasted)`: negative = short, positive = over.
+ */
+export interface StockCountLine {
+  inventoryItemId: string;
+  productId: string;
+  variationId?: string;
+  /** Row name (with size) when counted — display only. */
+  name: string;
+  unit: StockUnit;
+  expected: number;
+  /** Thrown away at the count (whole units ≥ 0) — written as a waste movement. */
+  wasted: number;
+  /** What was on the shelf (whole units ≥ 0). */
+  counted: number;
+  diff: number;
+}
+
+export interface StockCountTotals {
+  /** Rows counted. */
+  counted: number;
+  /** Sum of the shortages, as a positive number. */
+  short: number;
+  over: number;
+  wasted: number;
+  /** Rows where the count matched. */
+  matching: number;
+}
+
+/**
+ * A closing count (collection `stockCounts`): staff count the real stock at
+ * night; each difference was written as an adjustment movement (and waste as a
+ * waste movement). Never edited after saving.
+ */
+export interface StockCount {
+  /** stockCountId(branchId, date, countClientId). */
+  id: string;
+  branchId: string;
+  /** Business date key (YYYY-MM-DD) of the day counted. */
+  date: string;
+  /** Made once per opened count form, so a retry lands on the same doc. */
+  countClientId: string;
+  /** Only the rows the person actually counted. */
+  lines: StockCountLine[];
+  totals: StockCountTotals;
+  note?: string;
+  /** Who wrote it (the signed-in person; an upload by someone else keeps the counter in actorUid). */
+  createdBy: string;
+  createdByName: string;
+  /** The person who counted, when someone else uploaded it later. */
+  actorUid?: string;
+  /** Shop clock ISO when counted. */
+  createdAt: string;
+  /** Saved on this PC, not on the server yet (offline). */
+  pendingSync?: boolean;
 }
 
 /* ── Discount ── */

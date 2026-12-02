@@ -66,6 +66,7 @@ export function PosInventorySheet({
           <InventoryPanel
             branchId={branchId}
             user={user}
+            settings={settings}
             footer={<PosLogsLink entityType="inventory" onClick={() => setLogsOpen(true)} className="mt-2" />}
           />
         </div>

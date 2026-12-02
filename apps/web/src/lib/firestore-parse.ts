@@ -24,10 +24,28 @@ import type {
   Product,
   ShopSettings,
   StockMovement,
+  StockCount,
+  StockCountLine,
   StockMovementType,
+  StockRecipe,
+  StockRecipeLine,
   StockUnit,
 } from "@bravobites/domain";
-import { DEFAULT_SETTINGS, SHARED_MENU_ID, businessDateKey, cleanParts, coerceBusinessTime, isPaymentMethod, readChanged } from "@bravobites/domain";
+import {
+  DEFAULT_SETTINGS,
+  SHARED_MENU_ID,
+  STOCK_COUNT_MAX_LINES,
+  STOCK_RECIPE_MAX_LINES,
+  STOCK_UNITS,
+  businessDateKey,
+  cleanParts,
+  cleanStockUse,
+  cleanPartStockUse,
+  coerceBusinessTime,
+  isPaymentMethod,
+  readChanged,
+  stockCountTotals,
+} from "@bravobites/domain";
 
 /**
  * Firestore documents → app types. No Firebase SDK calls here, so the app
@@ -311,6 +329,11 @@ export function asOrderItem(raw: unknown): OrderItem {
     item.parts = cleanParts(i.parts);
     item.changed = readChanged(i);
   }
+  // What one of the line took from stock (its recipe when sold); [] = nothing.
+  const stockUse = cleanStockUse(i.stockUse);
+  if (stockUse) item.stockUse = stockUse;
+  const partStockUse = cleanPartStockUse(i.partStockUse);
+  if (partStockUse) item.partStockUse = partStockUse;
   return item;
 }
 
@@ -556,5 +579,89 @@ export function asStockMovement(id: string, data: DocumentData): StockMovement {
     createdBy: String(data.createdBy ?? ""),
     createdByName: String(data.createdByName ?? ""),
     createdAt: resolveCreatedAt(data),
+  };
+}
+
+/**
+ * A stock recipe ("Stock use"). The rules only cap the list: each line is
+ * coerced here — string ids, whole qty ≥ 1 — and bad lines are dropped.
+ */
+export function asStockRecipe(id: string, data: DocumentData): StockRecipe {
+  const lines: StockRecipeLine[] = [];
+  for (const raw of Array.isArray(data.lines) ? data.lines : []) {
+    if (lines.length >= STOCK_RECIPE_MAX_LINES) break;
+    const l = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+    const productId = typeof l.productId === "string" ? l.productId.trim() : "";
+    const qty = Number(l.qty);
+    if (!productId || !Number.isInteger(qty) || qty < 1) continue;
+    lines.push({
+      productId,
+      ...(typeof l.variationId === "string" && l.variationId ? { variationId: l.variationId } : {}),
+      name: String(l.name ?? ""),
+      qty,
+    });
+  }
+  return {
+    id,
+    productId: String(data.productId ?? ""),
+    ...(data.variationId ? { variationId: String(data.variationId) } : {}),
+    productName: String(data.productName ?? ""),
+    ...(data.variationLabel ? { variationLabel: String(data.variationLabel) } : {}),
+    lines,
+    updatedAt: resolveServerTime(data, "updatedAtServer", "updatedAt"),
+    updatedBy: String(data.updatedBy ?? ""),
+    updatedByName: String(data.updatedByName ?? ""),
+  };
+}
+
+function finiteOr0(v: unknown): number {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+}
+
+/** A closing count. Lines without a row id are dropped; numbers default to 0. */
+export function asStockCount(id: string, data: DocumentData, pendingSync = false): StockCount {
+  const lines: StockCountLine[] = [];
+  for (const raw of Array.isArray(data.lines) ? data.lines : []) {
+    if (lines.length >= STOCK_COUNT_MAX_LINES) break;
+    const l = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+    const inventoryItemId = typeof l.inventoryItemId === "string" ? l.inventoryItemId : "";
+    if (!inventoryItemId) continue;
+    const unit = STOCK_UNITS.includes(l.unit as StockUnit) ? (l.unit as StockUnit) : "pcs";
+    lines.push({
+      inventoryItemId,
+      productId: String(l.productId ?? ""),
+      ...(typeof l.variationId === "string" && l.variationId ? { variationId: l.variationId } : {}),
+      name: String(l.name ?? ""),
+      unit,
+      expected: finiteOr0(l.expected),
+      wasted: finiteOr0(l.wasted),
+      counted: finiteOr0(l.counted),
+      diff: finiteOr0(l.diff),
+    });
+  }
+  const t = (data.totals && typeof data.totals === "object" ? data.totals : null) as Record<string, unknown> | null;
+  return {
+    id,
+    branchId: String(data.branchId ?? ""),
+    date: String(data.date ?? ""),
+    countClientId: String(data.countClientId ?? ""),
+    lines,
+    totals: t
+      ? {
+          counted: finiteOr0(t.counted),
+          short: finiteOr0(t.short),
+          over: finiteOr0(t.over),
+          wasted: finiteOr0(t.wasted),
+          matching: finiteOr0(t.matching),
+        }
+      : stockCountTotals(lines),
+    ...(typeof data.note === "string" && data.note.trim() ? { note: data.note } : {}),
+    createdBy: String(data.createdBy ?? ""),
+    createdByName: String(data.createdByName ?? ""),
+    ...(typeof data.actorUid === "string" && data.actorUid ? { actorUid: data.actorUid } : {}),
+    // The shop-clock time it was counted (the listener's range reads this field).
+    createdAt: String(data.createdAt ?? ""),
+    ...(pendingSync ? { pendingSync: true } : {}),
   };
 }

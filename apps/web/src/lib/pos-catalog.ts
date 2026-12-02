@@ -1,10 +1,12 @@
 import { openDB, type DBSchema, type IDBPDatabase } from "idb";
-import type { Branch, Category, Product, ShopSettings } from "@bravobites/domain";
+import type { Branch, Category, Product, ShopSettings, StockRecipe } from "@bravobites/domain";
 import {
   fetchBranches,
   fetchCategories,
   fetchProducts,
   fetchSettings,
+  fetchStockRecipes,
+  lastSeenStockRecipes,
 } from "@/lib/firestore";
 
 const DB_NAME = "bravobites-pos-catalog";
@@ -16,6 +18,12 @@ export type PosCatalogSnapshot = {
   categories: Category[];
   products: Product[];
   settings: ShopSettings;
+  /**
+   * Stock recipes ("Stock use"), so an offline sale copies its recipe on and
+   * this PC's pending stock matches the cloud. Absent in snapshots saved
+   * before recipes existed (or when they couldn't be read): treat as unknown.
+   */
+  recipes?: StockRecipe[];
   savedAt: string;
 };
 
@@ -65,19 +73,37 @@ export async function clearPosCatalogCache(): Promise<void> {
 }
 
 async function fetchCatalogFromNetwork(): Promise<PosCatalogSnapshot> {
-  const [branches, categories, products, settings] = await Promise.all([
+  const [branches, categories, products, settings, recipes] = await Promise.all([
     fetchBranches(),
     fetchCategories(),
     fetchProducts(),
     fetchSettings(),
+    // Never block the POS on recipes: the live listener brings them later.
+    fetchStockRecipes().catch(() => undefined),
   ]);
   return writeCachedPosCatalog({
     branches,
     categories,
     products,
     settings,
+    ...(recipes ? { recipes } : {}),
     savedAt: new Date().toISOString(),
   });
+}
+
+/**
+ * Stock recipes known on this PC without the network: the newest a listener
+ * on this page saw, else the saved POS catalog's. Undefined = none known (the
+ * sync step then uses the live recipes).
+ */
+export async function cachedStockRecipes(): Promise<StockRecipe[] | undefined> {
+  const seen = lastSeenStockRecipes();
+  if (seen) return seen;
+  try {
+    return (await readCachedPosCatalog())?.recipes;
+  } catch {
+    return undefined;
+  }
 }
 
 export type PosCatalogBootstrap = {

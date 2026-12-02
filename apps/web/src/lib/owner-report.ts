@@ -7,6 +7,7 @@ import type {
   OrderType,
   PaymentMethod,
   Product,
+  StockCount,
   StockDayRow,
   StockMovement,
 } from "@bravobites/domain";
@@ -15,8 +16,10 @@ import {
   computeItemsMade,
   DEFAULT_BUSINESS_DAY_HOURS,
   money,
+  stockCountReport,
   summarizeStockDay,
   type BusinessDayHours,
+  type StockCountReport,
   type ItemMadeRow,
 } from "@bravobites/domain";
 import { isRefundUndoLog, isRestoreLog, paymentFromLog } from "@/lib/activity-change";
@@ -280,6 +283,8 @@ export interface OwnerReport {
   stock?: StockDayRow[];
   /** Stock changes people made in the period (receive, waste, recount, add, edit, delete), newest first. */
   stockLog: StockLogLine[];
+  /** Closing counts of the period (by business date): counted + short / over per row. Absent when none. */
+  stockCounts?: StockCountReport;
 }
 
 export interface StockLogLine {
@@ -576,6 +581,8 @@ export function computeOwnerReport(params: {
   catalog?: ReportCatalog | null;
   /** Stock rows + every stock movement from `from` up to now. */
   stock?: { items: InventoryItem[]; movements: StockMovement[] } | null;
+  /** Closing counts that may fall in the period (matched by their business date). */
+  stockCounts?: StockCount[] | null;
   /** Orders paid in the period (a "paid in range" query) — "Old bills collected". Optional. */
   collectedOrders?: Order[];
   /** Shop hours: a cancel undone on another business day is another drawer. */
@@ -673,6 +680,7 @@ export function computeOwnerReport(params: {
     .sort((a, b) => b.at.localeCompare(a.at));
 
   const stockLog = stockLogLines(params.logs, fromIso, toIso, params.pendingLogIds);
+  const stockCounts = params.stockCounts ? stockCountReport(params.stockCounts, params.fromKey, params.toKey) : undefined;
 
   const flags: ReportFlag[] = [];
   const cancelLogged = new Set<string>();
@@ -999,6 +1007,7 @@ export function computeOwnerReport(params: {
     flags,
     events,
     stockLog,
+    ...(stockCounts ? { stockCounts } : {}),
     ...(params.stock && params.from
       ? {
           stock: summarizeStockDay({

@@ -753,6 +753,7 @@ export function PosDayReport({
             pendingLogIds: ownerExtras.pendingIds,
             drawers: ownerExtras.drawers,
             stock: ownerExtras.stock,
+            stockCounts: ownerExtras.stockCounts,
             from,
             to,
             fromKey: dayKey,
@@ -763,7 +764,7 @@ export function PosDayReport({
             hours: dayHours,
           })
         : null,
-    [paidOrders, isOwner, ownerTab, ownerUids, orderView.list, expenseView.list, ownerExtras.logs, ownerExtras.pendingIds, ownerExtras.drawers, ownerExtras.stock, from, to, dayKey, user.uid, reportCatalog, dayHours],
+    [paidOrders, isOwner, ownerTab, ownerUids, orderView.list, expenseView.list, ownerExtras.logs, ownerExtras.pendingIds, ownerExtras.drawers, ownerExtras.stock, ownerExtras.stockCounts, from, to, dayKey, user.uid, reportCatalog, dayHours],
   );
 
   const tabs: { id: Tab; label: string; count?: number }[] = [
@@ -1020,7 +1021,7 @@ export function PosDayReport({
           ) : tab === "made" ? (
             <MadeTab rows={itemsMade} itemImage={itemImage} />
           ) : tab === "stock" ? (
-            <DayStockTab branchId={branchId} fromIso={fromIso} toIso={toIso} />
+            <DayStockTab branchId={branchId} fromIso={fromIso} toIso={toIso} dayKey={dayKey} />
           ) : tab === "owner" ? (
             ownerReport && ownerExtras.ready ? (
               <OwnerReportView

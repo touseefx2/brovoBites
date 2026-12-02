@@ -18,8 +18,11 @@ import {
   WEB_ORDER_CLIENT_ID_PREFIX,
   orderRefundableAmount,
   orderRefundedAmount,
+  stockRecipeMap,
+  withEditStockUse,
 } from "@bravobites/domain";
 import { orderItemsTotal, sanitizeOrderItems } from "@/lib/firestore";
+import { cachedStockRecipes } from "@/lib/pos-catalog";
 import { assertPcClockUsable, shopNow } from "@/lib/shop-clock";
 import { notifyWebOrderCustomer } from "@/lib/web-orders/notify-client";
 import { getQueuedMutation, getQueuedOrder, listActiveQueuedMutations, putQueuedMutation } from "./db";
@@ -170,7 +173,11 @@ export async function enqueueOrderEdit(input: LocalEditInput): Promise<Order> {
   if (orderRefundedAmount(order) > 0) {
     throw new Error("Refunded orders cannot be edited");
   }
-  const orderAfter = buildEditedOrder({ ...input, order });
+  // Lines added by the edit take their recipe as of now; lines kept keep
+  // what they were sold with (none stays none — never today's recipe).
+  const recipes = await cachedStockRecipes();
+  const items = withEditStockUse(order.items, input.items, recipes && stockRecipeMap(recipes));
+  const orderAfter = buildEditedOrder({ ...input, items, order });
   await enqueueMutation({
     kind: "edit",
     orderId: order.id,

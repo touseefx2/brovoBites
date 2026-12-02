@@ -15,13 +15,16 @@ import {
   doc,
   getDoc,
   getDocs,
+  increment,
   limit,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
   where,
+  writeBatch,
 } from "firebase/firestore";
 import { afterAll, beforeAll, beforeEach, describe, it } from "vitest";
 
@@ -1064,6 +1067,266 @@ describe("inventory — staff with manage permission", () => {
     await assertFails(deleteDoc(doc(noPerm, "inventory/inv-main")));
     await assertFails(deleteDoc(doc(staffAuth(), "inventory/inv-other")));
     await assertSucceeds(deleteDoc(doc(staffAuth(), "inventory/inv-main")));
+  });
+});
+
+describe("stockRecipes — everyone who sells reads them, only the owner sets them", () => {
+  const recipe = (by: string) => ({
+    productId: "zinger",
+    productName: "Classic Zinger",
+    lines: [{ productId: "bun", name: "Burger Bun", qty: 1 }],
+    updatedAt: "2026-12-01T10:00:00.000Z",
+    updatedBy: by,
+    updatedByName: "Someone",
+    updatedAtServer: serverTimestamp(),
+  });
+
+  async function seed() {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, "stockRecipes/zinger"), recipe("owner1"));
+      await setDoc(doc(db, "users/staff3"), {
+        role: "counter",
+        isActive: true,
+        branchIds: ["main"],
+        permissions: { canManageInventory: false },
+      });
+      await setDoc(doc(db, "users/nobranch"), { role: "counter", isActive: true, branchIds: [] });
+      await setDoc(doc(db, "users/gone"), { role: "counter", isActive: false, branchIds: ["main"] });
+    });
+  }
+
+  it("staff (even without the inventory permission) read and list them; no branch / inactive / signed out cannot", async () => {
+    await seed();
+    const noPerm = env.authenticatedContext("staff3").firestore();
+    await assertSucceeds(getDoc(doc(staffAuth(), "stockRecipes/zinger")));
+    await assertSucceeds(getDocs(collection(noPerm, "stockRecipes")));
+    await assertSucceeds(getDoc(doc(ownerAuth(), "stockRecipes/zinger")));
+    // A not-yet-set recipe reads as missing (the sync step checks ids that may not exist).
+    await assertSucceeds(getDoc(doc(staffAuth(), "stockRecipes/not-set")));
+    await assertFails(getDocs(collection(env.authenticatedContext("nobranch").firestore(), "stockRecipes")));
+    await assertFails(getDoc(doc(env.authenticatedContext("gone").firestore(), "stockRecipes/zinger")));
+    await assertFails(getDoc(doc(env.unauthenticatedContext().firestore(), "stockRecipes/zinger")));
+  });
+
+  it("only the owner creates, edits and deletes them — in their own name", async () => {
+    await seed();
+    await assertFails(setDoc(doc(staffAuth(), "stockRecipes/fries"), { ...recipe("staff1"), productId: "fries" }));
+    await assertFails(updateDoc(doc(staffAuth(), "stockRecipes/zinger"), { lines: [], updatedBy: "staff1" }));
+    await assertFails(deleteDoc(doc(staffAuth(), "stockRecipes/zinger")));
+    await assertSucceeds(setDoc(doc(ownerAuth(), "stockRecipes/fries"), { ...recipe("owner1"), productId: "fries" }));
+    await assertSucceeds(setDoc(doc(coOwnerAuth(), "stockRecipes/zinger"), { ...recipe("owner2"), lines: [] }));
+    // Someone else's name.
+    await assertFails(setDoc(doc(ownerAuth(), "stockRecipes/zinger"), recipe("owner2")));
+    await assertSucceeds(deleteDoc(doc(ownerAuth(), "stockRecipes/zinger")));
+  });
+
+  it("checks the shape: product id, a list of at most 50 lines, no extra fields", async () => {
+    await seed();
+    const line = { productId: "bun", name: "Burger Bun", qty: 1 };
+    await assertSucceeds(
+      setDoc(doc(ownerAuth(), "stockRecipes/nuggets__n12"), {
+        ...recipe("owner1"),
+        productId: "nuggets",
+        variationId: "n12",
+        variationLabel: "12 pcs",
+        lines: Array.from({ length: 50 }, () => line),
+      }),
+    );
+    await assertFails(
+      setDoc(doc(ownerAuth(), "stockRecipes/big"), { ...recipe("owner1"), lines: Array.from({ length: 51 }, () => line) }),
+    );
+    await assertFails(setDoc(doc(ownerAuth(), "stockRecipes/bad"), { ...recipe("owner1"), lines: "bun" }));
+    await assertFails(setDoc(doc(ownerAuth(), "stockRecipes/bad"), { ...recipe("owner1"), productId: 7 }));
+    await assertFails(setDoc(doc(ownerAuth(), "stockRecipes/bad"), { ...recipe("owner1"), branchId: "main" }));
+  });
+});
+
+describe("stockCounts — closing count in your own name, never edited", () => {
+  const DATE = "2026-12-02";
+  const countId = (client: string, branchId = "main") => `${branchId}__${DATE}__${client}`;
+  const line = (n: number) => ({
+    inventoryItemId: `main__p${n}`,
+    productId: `p${n}`,
+    name: `Item ${n}`,
+    unit: "pcs",
+    expected: 10,
+    wasted: 1,
+    counted: 7,
+    diff: -2,
+  });
+  const count = (by: string, client: string, extra: Record<string, unknown> = {}) => ({
+    branchId: "main",
+    date: DATE,
+    countClientId: client,
+    lines: [line(1)],
+    totals: { counted: 1, short: 2, over: 0, wasted: 1, matching: 0 },
+    createdBy: by,
+    createdByName: "Someone",
+    createdAt: "2026-12-02T17:40:00.000Z",
+    createdAtServer: serverTimestamp(),
+    ...extra,
+  });
+
+  async function seed() {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const db = ctx.firestore();
+      await setDoc(doc(db, `stockCounts/${countId("seeded")}`), { ...count("staff1", "seeded"), createdAtServer: Timestamp.now() });
+      await setDoc(doc(db, `stockCounts/${countId("x1", "other")}`), {
+        ...count("x", "x1"),
+        branchId: "other",
+        createdAtServer: Timestamp.now(),
+      });
+      await setDoc(doc(db, "users/staff3"), {
+        role: "counter",
+        isActive: true,
+        branchIds: ["main"],
+        permissions: { canManageInventory: false },
+      });
+    });
+  }
+
+  it("branch staff read and list their branch's counts; a missing one reads as missing; another branch's is denied", async () => {
+    await seed();
+    const noPerm = env.authenticatedContext("staff3").firestore();
+    await assertSucceeds(getDoc(doc(staffAuth(), `stockCounts/${countId("seeded")}`)));
+    await assertSucceeds(getDoc(doc(noPerm, `stockCounts/${countId("seeded")}`)));
+    await assertSucceeds(getDoc(doc(staffAuth(), "stockCounts/not-there-yet")));
+    await assertSucceeds(
+      getDocs(
+        query(
+          collection(staffAuth(), "stockCounts"),
+          where("branchId", "==", "main"),
+          where("createdAt", ">=", "2026-11-01T00:00:00.000Z"),
+        ),
+      ),
+    );
+    await assertFails(getDocs(query(collection(staffAuth(), "stockCounts"), where("branchId", "==", "other"))));
+    await assertFails(getDocs(collection(staffAuth(), "stockCounts")));
+    await assertFails(getDoc(doc(staffAuth(), `stockCounts/${countId("x1", "other")}`)));
+    await assertSucceeds(getDoc(doc(ownerAuth(), `stockCounts/${countId("x1", "other")}`)));
+  });
+
+  it("staff with the inventory permission (and owners) save one in their own name; never updated; owner deletes", async () => {
+    await seed();
+    await assertSucceeds(setDoc(doc(staffAuth(), `stockCounts/${countId("a1")}`), count("staff1", "a1")));
+    // staff2 has no permissions map = allowed.
+    await assertSucceeds(setDoc(doc(coworkerAuth(), `stockCounts/${countId("a2")}`), count("staff2", "a2")));
+    await assertSucceeds(
+      setDoc(doc(ownerAuth(), `stockCounts/${countId("a3")}`), count("owner1", "a3", { note: "Freezer checked" })),
+    );
+    // Without the permission.
+    await assertFails(
+      setDoc(doc(env.authenticatedContext("staff3").firestore(), `stockCounts/${countId("a4")}`), count("staff3", "a4")),
+    );
+    // Someone else's name.
+    await assertFails(setDoc(doc(staffAuth(), `stockCounts/${countId("a5")}`), count("staff2", "a5")));
+    // Saved again (a retry / double tap) = an update: refused, so it lands once.
+    await assertFails(setDoc(doc(staffAuth(), `stockCounts/${countId("a1")}`), count("staff1", "a1")));
+    await assertFails(updateDoc(doc(ownerAuth(), `stockCounts/${countId("a1")}`), { note: "changed" }));
+    await assertFails(deleteDoc(doc(staffAuth(), `stockCounts/${countId("a1")}`)));
+    await assertSucceeds(deleteDoc(doc(ownerAuth(), `stockCounts/${countId("a1")}`)));
+  });
+
+  it("checks branch, id, shape and the server stamp", async () => {
+    await seed();
+    // Another branch.
+    await assertFails(
+      setDoc(doc(staffAuth(), `stockCounts/${countId("b1", "other")}`), { ...count("staff1", "b1"), branchId: "other" }),
+    );
+    // Id must be branch__date__countClientId.
+    await assertFails(setDoc(doc(staffAuth(), "stockCounts/main__whatever"), count("staff1", "b2")));
+    await assertFails(setDoc(doc(staffAuth(), `stockCounts/${countId("b3")}`), count("staff1", "other-client")));
+    await assertFails(
+      setDoc(doc(staffAuth(), `stockCounts/${countId("b4")}`), count("staff1", "b4", { date: "2026-12-01" })),
+    );
+    // 400 rows fine, 401 refused, not a list refused.
+    await assertSucceeds(
+      setDoc(
+        doc(staffAuth(), `stockCounts/${countId("b5")}`),
+        count("staff1", "b5", { lines: Array.from({ length: 400 }, (_, i) => line(i)) }),
+      ),
+    );
+    await assertFails(
+      setDoc(
+        doc(staffAuth(), `stockCounts/${countId("b6")}`),
+        count("staff1", "b6", { lines: Array.from({ length: 401 }, (_, i) => line(i)) }),
+      ),
+    );
+    await assertFails(setDoc(doc(staffAuth(), `stockCounts/${countId("b7")}`), count("staff1", "b7", { lines: "x" })));
+    // Extra field; a made-up server time.
+    await assertFails(setDoc(doc(staffAuth(), `stockCounts/${countId("b8")}`), count("staff1", "b8", { status: "ok" })));
+    await assertFails(
+      setDoc(
+        doc(staffAuth(), `stockCounts/${countId("b9")}`),
+        count("staff1", "b9", { createdAtServer: Timestamp.fromDate(new Date("2026-01-01")) }),
+      ),
+    );
+  });
+
+  it("a whole 160-row count is one batch (count doc + stock moves + waste and adjustment movements)", async () => {
+    const ROWS = 160;
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const b = writeBatch(ctx.firestore());
+      for (let i = 0; i < ROWS; i++) {
+        b.set(doc(ctx.firestore(), `inventory/main__p${i}`), {
+          branchId: "main",
+          productId: `p${i}`,
+          productName: `Item ${i}`,
+          currentStock: 10,
+          lowStockThreshold: 2,
+          unit: "pcs",
+        });
+      }
+      await b.commit();
+    });
+    const db = staffAuth();
+    const id = countId("full");
+    const batch = writeBatch(db);
+    batch.set(
+      doc(db, `stockCounts/${id}`),
+      count("staff1", "full", { lines: Array.from({ length: ROWS }, (_, i) => line(i)) }),
+    );
+    for (let i = 0; i < ROWS; i++) {
+      const inv = `main__p${i}`;
+      batch.update(doc(db, `inventory/${inv}`), { currentStock: increment(-3), lastUpdated: "x", lastUpdatedServer: serverTimestamp() });
+      for (const [kind, movementType, delta] of [["w", "waste", -1], ["a", "adjustment", -2]] as const) {
+        batch.set(doc(db, `stockMovements/${id}__${kind}__${inv}`), {
+          branchId: "main",
+          inventoryItemId: inv,
+          productId: `p${i}`,
+          productName: `Item ${i}`,
+          movementType,
+          quantity: Math.abs(delta),
+          previousStock: 10,
+          newStock: 10 + delta,
+          delta,
+          notes: `count:${id}`,
+          createdBy: "staff1",
+          createdByName: "E2E Staff",
+          createdAt: "2026-12-02T17:40:00.000Z",
+          createdAtServer: serverTimestamp(),
+        });
+      }
+    }
+    await assertSucceeds(batch.commit());
+  });
+
+  it("a later upload by an owner on the same PC: checks it is missing, writes it once in their own name", async () => {
+    await seed();
+    const db = ownerAuth();
+    const ref = doc(db, `stockCounts/${countId("late")}`);
+    const write = () =>
+      runTransaction(db, async (tx) => {
+        if ((await tx.get(ref)).exists()) return "already";
+        tx.set(ref, count("owner1", "late", { createdByName: "E2E Staff", actorUid: "staff1" }));
+        return "applied";
+      });
+    await assertSucceeds(write());
+    // Staff run the same check on an existing one (resource present → branch check).
+    const staffDb = staffAuth();
+    const staffRef = doc(staffDb, `stockCounts/${countId("late")}`);
+    await assertSucceeds(runTransaction(staffDb, async (tx) => (await tx.get(staffRef)).exists()));
   });
 });
 

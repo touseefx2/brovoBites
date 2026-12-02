@@ -7,6 +7,7 @@ import {
   type ActivityLog,
   type CashDrawerSession,
   type InventoryItem,
+  type StockCount,
   type StockMovement,
   type Expense,
   type Order,
@@ -22,6 +23,7 @@ import {
   asOrder,
   asInventoryItem,
   asProduct,
+  asStockCount,
   asStockMovement,
   parseShopSettings,
 } from "@/lib/firestore-parse";
@@ -47,6 +49,17 @@ export async function readShopSettings(db: Firestore): Promise<ShopSettings> {
 }
 
 async function branchData(db: Firestore, branchId: string, sinceIso: string, untilIso: string, dateKey: string) {
+  // Closing counts of the day (one made after closing still carries the day's date).
+  // Equality filters only: no composite index needed. A failure never stops the email.
+  const countsRead = db
+    .collection("stockCounts")
+    .where("branchId", "==", branchId)
+    .where("date", "==", dateKey)
+    .get()
+    .catch((err: unknown) => {
+      console.error("owner report: stock counts query failed", branchId, err);
+      return null;
+    });
   const [orders, expenses, orderLogs, expenseLogs, stockLogs, drawers, stockItems, stockMoves] = await Promise.all([
     db
       .collection("orders")
@@ -72,6 +85,7 @@ async function branchData(db: Firestore, branchId: string, sinceIso: string, unt
     db.collection("inventory").where("branchId", "==", branchId).get(),
     db.collection("stockMovements").where("branchId", "==", branchId).where("createdAt", ">=", sinceIso).get(),
   ]);
+  const stockCounts = await countsRead;
   return {
     orders: orders.docs.map((d) => asOrder(d.id, d.data())),
     expenses: expenses.docs.map((d) => asExpense(d.id, d.data())),
@@ -79,6 +93,7 @@ async function branchData(db: Firestore, branchId: string, sinceIso: string, unt
     drawers: drawers.docs.map((d) => asCashDrawer(d.id, d.data())),
     stockItems: stockItems.docs.map((d) => asInventoryItem(d.id, d.data())),
     stockMoves: stockMoves.docs.map((d) => asStockMovement(d.id, d.data())),
+    stockCounts: stockCounts ? stockCounts.docs.map((d) => asStockCount(d.id, d.data())) : [],
   };
 }
 
@@ -157,6 +172,7 @@ export async function buildServerOwnerReport(
   const drawers: CashDrawerSession[] = [];
   const stockItems: InventoryItem[] = [];
   const stockMoves: StockMovement[] = [];
+  const stockCounts: StockCount[] = [];
   const parts = await Promise.all(
     branches.map((b) => branchData(db, b.id, from.toISOString(), to.toISOString(), dateKey)),
   );
@@ -180,6 +196,7 @@ export async function buildServerOwnerReport(
     drawers.push(...p.drawers);
     stockItems.push(...p.stockItems);
     stockMoves.push(...p.stockMoves);
+    stockCounts.push(...p.stockCounts);
   }
 
   const report = computeOwnerReport({
@@ -188,6 +205,7 @@ export async function buildServerOwnerReport(
     logs,
     drawers,
     stock: { items: stockItems, movements: stockMoves },
+    stockCounts,
     from,
     to,
     fromKey: dateKey,

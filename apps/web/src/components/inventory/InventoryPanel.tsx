@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import type { AppUser, Category, InventoryItem, Product, StockMovement, StockUnit } from "@bravobites/domain";
+import type { AppUser, Category, InventoryItem, Product, ShopSettings, StockMovement, StockUnit } from "@bravobites/domain";
 import {
   STOCK_UNITS,
   canManageInventory,
@@ -29,43 +29,15 @@ import {
   recordStockChange,
   saveInventoryItem,
 } from "@/lib/firestore";
-
+import { ClosingCountTab } from "./ClosingCountTab";
+import { InventoryTabs, type InventoryTab } from "./InventoryTabs";
+import { StockUseTab } from "./StockUseTab";
+import { FieldLabel, ICONS, Icon, LEVEL_STYLE, NUM, Sheet } from "./ui";
 
 type Filter = "all" | StockLevel;
 type ChangeType = "purchase" | "waste" | "adjustment";
 
 const LEVEL_ORDER: Record<StockLevel, number> = { out: 0, low: 1, ok: 2 };
-
-const LEVEL_STYLE: Record<StockLevel, { tile: string; pill: string; bar: string }> = {
-  ok: { tile: "bg-emerald-50 text-emerald-700", pill: "bg-emerald-100 text-emerald-800", bar: "bg-emerald-500" },
-  low: { tile: "bg-amber-50 text-amber-700", pill: "bg-amber-100 text-amber-800 dark:bg-[rgba(245,158,11,0.2)]", bar: "bg-amber-500" },
-  out: { tile: "bg-red-50 text-red-700", pill: "bg-red-100 text-red-800", bar: "bg-red-500" },
-};
-
-const NUM = { fontFamily: "var(--font-en), system-ui, sans-serif" } as const;
-
-function Icon({ d, size = 18 }: { d: ReactNode; size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-      {d}
-    </svg>
-  );
-}
-
-const ICONS = {
-  box: <><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" /><path d="M3.27 6.96 12 12.01l8.73-5.05M12 22.08V12" /></>,
-  plus: <path d="M12 5v14M5 12h14" />,
-  minus: <path d="M5 12h14" />,
-  recount: <><path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 3v5h5" /></>,
-  history: <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>,
-  edit: <path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />,
-  trash: <><path d="M3 6h18" /><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" /><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" /></>,
-  more: <><circle cx="12" cy="5" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="12" cy="19" r="1" /></>,
-  search: <><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></>,
-  close: <path d="M6 6l12 12M18 6L6 18" />,
-  check: <path d="M20 6 9 17l-5-5" />,
-  alert: <><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z" /><path d="M12 9v4M12 17h.01" /></>,
-};
 
 /**
  * Stock of a branch's menu items — the admin Inventory page and the POS
@@ -77,11 +49,14 @@ export function InventoryPanel({
   user,
   toolbarStart,
   footer,
+  settings,
 }: {
   branchId: string;
   user: AppUser;
   /** Extra control before the search (e.g. the owner's branch picker). */
   toolbarStart?: ReactNode;
+  /** Shop hours for the closing count's business day (the POS has them; Admin leaves it out). */
+  settings?: ShopSettings | null;
   /** Under the list (activity-log link). */
   footer?: ReactNode;
 }) {
@@ -91,8 +66,15 @@ export function InventoryPanel({
   const [cloudItems, setItems] = useState<InventoryItem[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // The stock rows could not be read: the Closing count / Stock use tabs say so (not "no items").
+  const [listenError, setListenError] = useState<string | null>(null);
   const [products, setProducts] = useState<Product[]>([]);
+  const [productsLoaded, setProductsLoaded] = useState(false);
   const [categories, setCategories] = useState<Category[]>([]);
+  // Stock | Closing count | Stock use — the last two only with the inventory permission.
+  const [tab, setTab] = useState<InventoryTab>("stock");
+  const view: InventoryTab = canManage ? tab : "stock";
+  const tabsId = useId();
   const [filter, setFilter] = useState<Filter>("all");
   const [queryText, setQueryText] = useState("");
   // This PC's sales / cancels not on the cloud yet count at once ("Waiting to sync").
@@ -115,9 +97,11 @@ export function InventoryPanel({
         setItems(inv.filter((i) => !i.productId.startsWith("manual_") || canManage));
         setLoaded(true);
         setError(null);
+        setListenError(null);
       },
       (err) => {
         setError(mapFirebaseError(err));
+        setListenError(mapFirebaseError(err));
         setLoaded(true);
       },
     );
@@ -126,7 +110,10 @@ export function InventoryPanel({
   // Menu stays live — a drink added on the Menu page shows in the picker at once.
   useEffect(() => {
     const unsubs = [
-      onProductsSnapshot("", (p) => setProducts(p.filter((x) => x.isActive))),
+      onProductsSnapshot("", (p) => {
+        setProducts(p.filter((x) => x.isActive));
+        setProductsLoaded(true);
+      }),
       onCategoriesSnapshot("", (c) =>
         setCategories([...c].sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name))),
       ),
@@ -174,6 +161,37 @@ export function InventoryPanel({
 
   return (
     <div className="space-y-4">
+      {canManage ? <InventoryTabs idBase={tabsId} value={view} onChange={setTab} /> : null}
+
+      <div
+        className="space-y-4"
+        {...(canManage ? { role: "tabpanel", id: `${tabsId}-panel-${view}`, "aria-labelledby": `${tabsId}-tab-${view}` } : {})}
+      >
+      {view !== "stock" && listenError ? <div className="toast-error">{listenError}</div> : null}
+      {view === "count" ? (
+        <ClosingCountTab
+          branchId={branchId}
+          user={user}
+          items={items}
+          loaded={loaded && !listenError}
+          products={products}
+          categories={categories}
+          settings={settings}
+          toolbarStart={toolbarStart}
+        />
+      ) : view === "use" ? (
+        <StockUseTab
+          branchId={branchId}
+          user={user}
+          items={items}
+          itemsLoaded={loaded && !listenError}
+          products={products}
+          productsLoaded={productsLoaded}
+          categories={categories}
+          toolbarStart={toolbarStart}
+        />
+      ) : (
+      <>
       {/* Summary — each tile is also the filter */}
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3" role="group" aria-label={t("inventory")}>
         {tiles.map((tile) => {
@@ -265,6 +283,9 @@ export function InventoryPanel({
           ))}
         </ul>
       )}
+      </>
+      )}
+      </div>
 
       {footer}
 
@@ -510,71 +531,6 @@ function RowMenu({
           )
         : null}
     </>
-  );
-}
-
-/* ── Dialog shell ── */
-
-function Sheet({
-  title,
-  subtitle,
-  onClose,
-  children,
-  footer,
-  wide = false,
-}: {
-  title: string;
-  subtitle?: ReactNode;
-  onClose: () => void;
-  children: ReactNode;
-  footer?: ReactNode;
-  wide?: boolean;
-}) {
-  const { t } = useLocale();
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
-  return (
-    <div className="fixed inset-0 z-[60] flex flex-col justify-end sm:items-center sm:justify-center sm:p-4" role="dialog" aria-modal="true" aria-label={title}>
-      <button type="button" className="absolute inset-0 bg-stone-950/55 backdrop-blur-[2px]" aria-label={t("close")} onClick={onClose} />
-      <div
-        className={`relative z-10 flex w-full flex-col overflow-hidden rounded-t-3xl bg-[#fff4e8] shadow-[0_25px_80px_rgba(0,0,0,0.4)] sm:rounded-3xl ${
-          // Wide (the picker): one fixed size, so it doesn't jump as you filter or pick.
-          wide ? "h-[min(94dvh,44rem)] sm:max-w-2xl" : "max-h-[min(94dvh,46rem)] sm:max-w-md"
-        }`}
-      >
-        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-[var(--border)] bg-white px-5 pb-3.5 pt-4">
-          <div className="min-w-0">
-            <h3 className="text-lg font-bold text-[var(--ink)]">{title}</h3>
-            {subtitle ? <div className="mt-0.5 text-sm text-stone-600">{subtitle}</div> : null}
-          </div>
-          <button
-            type="button"
-            className="-me-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-stone-500 transition hover:bg-stone-100"
-            onClick={onClose}
-            aria-label={t("close")}
-          >
-            <Icon d={ICONS.close} size={20} />
-          </button>
-        </div>
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4">{children}</div>
-        {footer ? (
-          <div className="flex shrink-0 gap-2 border-t border-[var(--border)] bg-white px-5 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))]">
-            {footer}
-          </div>
-        ) : null}
-      </div>
-    </div>
-  );
-}
-
-function FieldLabel({ children, htmlFor }: { children: ReactNode; htmlFor?: string }) {
-  return (
-    <label htmlFor={htmlFor} className="mb-1.5 block text-xs font-bold uppercase tracking-[0.08em] text-stone-600">
-      {children}
-    </label>
   );
 }
 

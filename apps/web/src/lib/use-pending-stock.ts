@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import type { InventoryItem, Order, OrderItem, Product, StockMovement } from "@bravobites/domain";
-import { isFullyRefunded } from "@bravobites/domain";
-import { amendStockLines, isTrackedAfter, stockLinesForLocal } from "@/lib/firestore";
+import type { InventoryItem, Order, OrderItem, Product, StockMovement, StockRecipe } from "@bravobites/domain";
+import { isFullyRefunded, stockRecipeMap } from "@bravobites/domain";
+import { amendStockLines, isTrackedAfter, onStockRecipesSnapshot, stockLinesForLocal } from "@/lib/firestore";
 import { readCachedPosCatalog } from "@/lib/pos-catalog";
 import {
   listActiveQueuedMutations,
@@ -30,6 +30,8 @@ export function usePendingStock(opts: { branchIds: string[]; inventory: Inventor
   const [orders, setOrders] = useState<QueuedOrder[]>([]);
   const [mutations, setMutations] = useState<QueuedMutation[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
+  /** Stock recipes, as the sync step will use them (undefined: none known yet). */
+  const [recipes, setRecipes] = useState<StockRecipe[] | undefined>(undefined);
 
   useEffect(() => {
     if (!enabled || !branchKey) {
@@ -59,19 +61,33 @@ export function usePendingStock(opts: { branchIds: string[]; inventory: Inventor
   const busy = orders.length > 0 || mutations.length > 0;
   useEffect(() => {
     // The menu is only needed to open deals into their items: the POS's own
-    // saved copy (local, no extra Firestore listener). Plain items and sizes
+    // saved copy (local, no extra menu listener). Plain items and sizes
     // match without it.
     if (!busy) return;
     let alive = true;
     void readCachedPosCatalog()
       .then((c) => {
-        if (alive && c) setProducts(c.products);
+        if (!alive || !c) return;
+        setProducts(c.products);
+        // The saved copy only until the live recipes answer.
+        if (c.recipes) setRecipes((prev) => prev ?? c.recipes);
       })
       .catch(() => {});
+    // Recipes edited meanwhile (a sale without a copied-on recipe takes the
+    // live one when it syncs). An empty answer from the cache may only mean
+    // nothing was cached yet — keep the saved copy then.
+    const unsub = onStockRecipesSnapshot(
+      (list, fromCache) => {
+        if (alive && !(fromCache && list.length === 0)) setRecipes(list);
+      },
+      () => {},
+    );
     return () => {
       alive = false;
+      unsub();
     };
   }, [busy]);
+  const recipeMap = useMemo(() => (recipes ? stockRecipeMap(recipes) : undefined), [recipes]);
 
   return useMemo(() => {
     const movements: StockMovement[] = [];
@@ -79,7 +95,7 @@ export function usePendingStock(opts: { branchIds: string[]; inventory: Inventor
 
     const add = (o: Pick<Order, "branchId" | "createdAt">, items: OrderItem[], sign: 1 | -1, at: string, key: string, by: { uid: string; name: string }) => {
       const rows = inventory.filter((i) => i.branchId === o.branchId && !isTrackedAfter(i.createdAt, o.createdAt));
-      for (const { inv, line } of stockLinesForLocal(items, products, rows)) {
+      for (const { inv, line } of stockLinesForLocal(items, products, rows, recipeMap, o.createdAt)) {
         movements.push({
           id: `local:${key}:${inv.id}`,
           branchId: inv.branchId,
@@ -133,7 +149,7 @@ export function usePendingStock(opts: { branchIds: string[]; inventory: Inventor
     const byItem = new Map<string, number>();
     for (const mv of movements) byItem.set(mv.inventoryItemId, (byItem.get(mv.inventoryItemId) ?? 0) + (mv.delta ?? 0));
     return { movements, byItem };
-  }, [busy, orders, mutations, products, inventory]);
+  }, [busy, orders, mutations, products, recipeMap, inventory]);
 }
 
 /** Stock rows with this PC's not-yet-synced moves applied (marked as waiting). */
