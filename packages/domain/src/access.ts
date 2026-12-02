@@ -161,6 +161,20 @@ export function restockKey(orderId: string, restoredCount?: number | null): stri
   return n > 0 ? `restock_${orderId}_r${n}` : `restock_${orderId}`;
 }
 
+/**
+ * The sale "life" a full refund gave its stock back in: the life recorded on
+ * the refund that made it full (the last entry). A cancel + restore after the
+ * refund moves restoredCount on, so today's count would name a life that never
+ * had a give-back. Older entries without a life: the fallback (restoredCount).
+ */
+export function fullRefundLife(
+  refunds: readonly { life?: number }[] | null | undefined,
+  fallback: number,
+): number {
+  const last = refunds && refunds.length > 0 ? refunds[refunds.length - 1] : undefined;
+  return typeof last?.life === "number" && last.life >= 0 ? last.life : Math.max(0, fallback);
+}
+
 /** Only owner can permanently delete an order. */
 export function canDeleteOrder(user: AppUser): boolean {
   return user.isActive && user.role === "owner";

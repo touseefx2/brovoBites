@@ -107,7 +107,7 @@ describe("priceWebOrder", () => {
     expect(priceWebOrder([{ productId: "off", qty: 1 }], menu, 0)).toMatchObject({ ok: false, error: { code: "unavailable" } });
     expect(priceWebOrder([{ productId: "nope", qty: 1 }], menu, 0)).toMatchObject({ ok: false, error: { code: "unavailable" } });
     expect(priceWebOrder([{ productId: "fries", qty: 1 }], menu, 0)).toMatchObject({ ok: false, error: { code: "bad_size" } });
-    expect(priceWebOrder([{ productId: "fries", variationId: "x", qty: 1 }], menu, 0)).toMatchObject({ ok: false, error: { code: "bad_size" } });
+    expect(priceWebOrder([{ productId: "fries", variationId: "x", qty: 1 }], menu, 0)).toMatchObject({ ok: false, error: { code: "bad_size", variationId: "x" } });
     expect(priceWebOrder([{ productId: "burger", variationId: "r", qty: 1 }], menu, 0)).toMatchObject({ ok: false, error: { code: "bad_size" } });
     expect(priceWebOrder([{ productId: "burger", qty: 0 }], menu, 0)).toMatchObject({ ok: false, error: { code: "bad_qty" } });
     expect(priceWebOrder([{ productId: "burger", qty: 1.5 }], menu, 0)).toMatchObject({ ok: false, error: { code: "bad_qty" } });

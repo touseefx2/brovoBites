@@ -26,7 +26,7 @@ export function menuById(products: readonly Product[]): Map<string, Product> {
  * menu holds active items only) and a sized item's size still exists.
  */
 export function choiceOptionAvailable(byId: MenuById) {
-  return (o: DealChoiceOption): boolean => {
+  return (o: Pick<DealChoiceOption, "productId" | "variationId">): boolean => {
     const p = byId.get(o.productId);
     if (!p || !p.isActive) return false;
     if (o.variationId) return p.variations.some((v) => v.id === o.variationId);

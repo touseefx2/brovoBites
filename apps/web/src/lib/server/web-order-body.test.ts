@@ -9,9 +9,11 @@ import {
   WEB_ORDER_LOOKUP_MAX,
   WEB_ORDER_MAX_BODY_BYTES,
   WEB_ORDER_MAX_LINE_PICKS,
+  WEB_ORDER_MAX_PRODUCT_IDS,
   WEB_ORDER_PLACE_MAX_BODY_BYTES,
   parseLookupWebOrdersBody,
   parsePlaceWebOrderBody,
+  webOrderProductIds,
 } from "./web-order-body";
 import { TokenBucket, clientIp, ipRateKey, isSameOrigin, readJsonBody } from "./web-order-http";
 
@@ -42,23 +44,20 @@ describe("parsePlaceWebOrderBody", () => {
     const r = parsePlaceWebOrderBody(body({ extra: { deep: true }, website: "" }));
     assert.ok(r.ok);
     assert.equal(r.value.requestId, ID);
-    assert.deepEqual(r.value.location, { lat: 33.6514, lng: 72.9771, accuracyM: 20 });
     assert.deepEqual(r.value.lines[1], { productId: "p2", variationId: "large", qty: 1, note: "Dip: garlic" });
     assert.equal("extra" in r.value, false);
   });
 
-  it("drops address and location for pickup", () => {
+  it("drops the address for pickup", () => {
     const r = parsePlaceWebOrderBody(body({ orderType: "pickup" }));
     assert.ok(r.ok);
     assert.equal(r.value.address, "");
-    assert.equal(r.value.location, null);
   });
 
   it("treats missing / null optional fields as empty", () => {
-    const r = parsePlaceWebOrderBody(body({ address: null, note: undefined, location: null }));
+    const r = parsePlaceWebOrderBody(body({ address: null, note: undefined }));
     assert.ok(r.ok);
     assert.equal(r.value.note, "");
-    assert.equal(r.value.location, null);
   });
 
   it("refuses bad ids and secrets", () => {
@@ -126,14 +125,36 @@ describe("parsePlaceWebOrderBody", () => {
     assert.equal(fieldOf(parsePlaceWebOrderBody(body({ expectedTotal: Number.NaN }))), "expectedTotal");
   });
 
-  it("checks the location", () => {
-    const loc = (l: unknown) => fieldOf(parsePlaceWebOrderBody(body({ location: l })));
-    assert.equal(loc({ lat: 91, lng: 72, accuracyM: 10 }), "location");
-    assert.equal(loc({ lat: 0, lng: 0, accuracyM: 10 }), "location");
-    assert.equal(loc({ lat: "33", lng: 72, accuracyM: 10 }), "location");
-    assert.equal(loc({ lat: 33, lng: 72 }), "location");
-    assert.equal(loc({ lat: 33, lng: 72, accuracyM: -1 }), "location");
-    assert.equal(loc({ lat: 33, lng: 72, accuracyM: 5000 }), "ok");
+  it("ignores a location from the browser (no free delivery / distance set by hand)", () => {
+    for (const location of [{ lat: 33.6514, lng: 72.9771, accuracyM: 5 }, { lat: 91, lng: 72 }, "x", null]) {
+      const r = parsePlaceWebOrderBody(body({ location }));
+      assert.ok(r.ok);
+      assert.equal("location" in r.value, false);
+    }
+  });
+
+  it("caps the different products an order names (each is a read)", () => {
+    const lines = (n: number, picks = 0) =>
+      Array.from({ length: n }, (_, i) => ({
+        productId: `p${i}`,
+        qty: 1,
+        ...(picks ? { picks: Array.from({ length: picks }, (_, j) => ({ part: j, productId: `q${i}-${j}`, qty: 1 })) } : {}),
+      }));
+    assert.deepEqual(
+      webOrderProductIds([{ productId: "a", qty: 1, picks: [{ part: 0, productId: "b", qty: 1 }] }, { productId: "a", qty: 2 }]),
+      ["a", "b"],
+    );
+    assert.equal(fieldOf(parsePlaceWebOrderBody(body({ lines: lines(WEB_ORDER_MAX_PRODUCT_IDS) }))), "ok");
+    // 300 lines x 20 made-up picks (~6,300 ids): refused before any read.
+    assert.equal(fieldOf(parsePlaceWebOrderBody(body({ lines: lines(WEB_ORDER_LIMITS.maxLines, WEB_ORDER_MAX_LINE_PICKS) }))), "lines");
+    // Few lines, each within the pick limit, but too many different products in all.
+    const fewLines = Math.ceil((WEB_ORDER_MAX_PRODUCT_IDS + 1) / (WEB_ORDER_MAX_LINE_PICKS + 1));
+    assert.ok(fewLines < WEB_ORDER_LIMITS.maxLines);
+    assert.equal(fieldOf(parsePlaceWebOrderBody(body({ lines: lines(fewLines, WEB_ORDER_MAX_LINE_PICKS) }))), "lines");
+    assert.equal(fieldOf(parsePlaceWebOrderBody(body({ lines: lines(fewLines - 1, WEB_ORDER_MAX_LINE_PICKS) }))), "ok");
+    // The same products many times stay one read each.
+    const same = Array.from({ length: WEB_ORDER_LIMITS.maxLines }, () => ({ productId: "p1", qty: 1, picks: [{ part: 0, productId: "fizz", qty: 1 }] }));
+    assert.equal(fieldOf(parsePlaceWebOrderBody(body({ lines: same }))), "ok");
   });
 
   it("refuses a filled honeypot without naming it", () => {

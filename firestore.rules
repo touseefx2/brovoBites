@@ -932,11 +932,15 @@ service cloud.firestore {
 
     // Food ready (pickup) / rider left (delivery) / done (picked up ·
     // delivered: the customer sees Completed). Status stays confirmed.
+    // Forward only: ready / out only as the first step, nothing after done —
+    // a late offline-queued or stale-list write can't move it back.
     function webOrderFulfil() {
       let d = request.resource.data;
+      let was = resource.data.get('fulfilment', null);
       return resource.data.status == 'confirmed'
         && webOrderChangedOnly(['fulfilment', 'fulfilledAt', 'fulfilledBy', 'fulfilledByName'])
-        && d.fulfilment in ['ready', 'out', 'done']
+        && ((d.fulfilment in ['ready', 'out'] && was == null)
+          || (d.fulfilment == 'done' && was != 'done'))
         && d.fulfilledBy == request.auth.uid
         && d.fulfilledAt == request.time;
     }

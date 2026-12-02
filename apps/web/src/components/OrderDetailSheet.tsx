@@ -73,6 +73,7 @@ import {
   kickSync,
 } from "@/lib/pos-queue";
 import { buildReceiptHtml, printReceipt, receiptLabels, type ReceiptCopy } from "@/lib/print-receipt";
+import { carryWebNote } from "@/lib/web-orders/web-note";
 import { ReceiptPreview } from "@/components/ReceiptPreview";
 import { usePrintPaymentStatus } from "@/lib/print-prefs";
 import { reviewUrlOf } from "@/lib/review-request";
@@ -726,24 +727,28 @@ export function OrderDetailSheet({
   function setQty(index: number, qty: number) {
     // A line removed: the flash index would point at the next one.
     if (Math.floor(qty) <= 0) setFlash(null);
+    // A web sale's order note rides on a line: a line removed passes it on (slips keep it).
     setDraft((list) =>
-      list
-        .map((item, i) => {
-          if (i !== index) return item;
-          const nextQty = Math.max(0, Math.floor(qty));
-          return {
-            ...item,
-            qty: nextQty,
-            lineTotal: lineTotal(money(item.unitPrice), nextQty),
-          };
-        })
-        .filter((item) => item.qty > 0),
+      carryWebNote(
+        list,
+        list
+          .map((item, i) => {
+            if (i !== index) return item;
+            const nextQty = Math.max(0, Math.floor(qty));
+            return {
+              ...item,
+              qty: nextQty,
+              lineTotal: lineTotal(money(item.unitPrice), nextQty),
+            };
+          })
+          .filter((item) => item.qty > 0),
+      ),
     );
   }
 
   function removeLine(index: number) {
     setFlash(null);
-    setDraft((list) => list.filter((_, i) => i !== index));
+    setDraft((list) => carryWebNote(list, list.filter((_, i) => i !== index)));
   }
 
   async function onSave() {
@@ -2192,7 +2197,9 @@ export function OrderDetailSheet({
         open={confirmRestore}
         title={t("restoreOrderTitle")}
         message={
-          order.paymentMethod === "cash" && !isUnpaid
+          // isUnpaid is always false on a cancelled order: test the field (a
+          // restored credit sale adds no cash to the drawer).
+          order.paymentMethod === "cash" && order.paymentStatus !== "pending"
             ? `${t("confirmRestoreOrder")} ${t("restoreOrderCashNote")}`
             : t("confirmRestoreOrder")
         }

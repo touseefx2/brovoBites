@@ -167,10 +167,19 @@ function audioContext(create: boolean): AudioContext | null {
   return audioCtx;
 }
 
-/** Call from a tap / key press: browsers only let sound start after one. */
-export function unlockAudio() {
+/**
+ * Call from a tap / key press: browsers only let sound start after one (iPhone:
+ * only touchend / click, not pointerdown). True once the sound is on, so the
+ * caller keeps listening until then.
+ */
+export function unlockAudio(): Promise<boolean> {
   const ctx = audioContext(true);
-  if (ctx && ctx.state !== "running") void ctx.resume().catch(() => {});
+  if (!ctx) return Promise.resolve(true); // no Web Audio: nothing to unlock
+  if (ctx.state === "running") return Promise.resolve(true);
+  return ctx.resume().then(
+    () => ctx.state === "running",
+    () => false,
+  );
 }
 
 function hasBeenActive(): boolean {

@@ -5,15 +5,13 @@ import {
   DEFAULT_SETTINGS,
   coerceBusinessTime,
   isValidBusinessTime,
-  isValidLatLng,
   normalizeBusinessDayHours,
   toOrderItems,
-  type Branch,
   type ReceiptPaper,
   type ReviewMessageLang,
 } from "@bravobites/domain";
 import { useLocale } from "@/i18n/locale-context";
-import { fetchBranches, fetchSettings, saveSettings } from "@/lib/firestore";
+import { fetchSettings, saveSettings } from "@/lib/firestore";
 import { SHOP_FIREBASE_PROJECTS } from "@/lib/firebase/allowed-projects";
 import { fill } from "@/lib/owner-report-text";
 import { uploadLogoImage, uploadHeroSlide, deleteUploadedImage, MAX_HERO_SLIDES } from "@/lib/storage";
@@ -100,8 +98,6 @@ export default function LandingPageSettings() {
   const [onlineOrderFrom, setOnlineOrderFrom] = useState(DEFAULT_SETTINGS.onlineOrderFrom);
   const [onlineOrderTo, setOnlineOrderTo] = useState(DEFAULT_SETTINGS.onlineOrderTo);
   const [freeDeliveryKm, setFreeDeliveryKm] = useState(DEFAULT_SETTINGS.freeDeliveryKm);
-  // The web-order API measures delivery from the first active branch (same pick as the public menu).
-  const [pinBranch, setPinBranch] = useState<Branch | null | undefined>(undefined);
   const [logoUrl, setLogoUrl] = useState("");
   const [logoPending, setLogoPending] = useState<File | null>(null);
 
@@ -145,13 +141,6 @@ export default function LandingPageSettings() {
       .catch(() => showToast("error", t("loadFailed")))
       .finally(() => setLoading(false));
   }, [t]);
-
-  useEffect(() => {
-    // Info only: a failed read just hides the pin line.
-    fetchBranches()
-      .then((list) => setPinBranch(list.find((b) => b.isActive !== false) ?? null))
-      .catch(() => setPinBranch(undefined));
-  }, []);
 
   useEffect(() => {
     return () => {
@@ -703,21 +692,6 @@ export default function LandingPageSettings() {
                 dir="ltr"
               />
               <p className="mt-1 text-xs text-[var(--muted)]">{t("woAdminFreeKmHint")}</p>
-              {pinBranch !== undefined ? (
-                <p className="mt-1.5 text-xs text-[var(--ink)]">
-                  <span className="font-semibold">{t("woAdminPinLabel")}:</span>{" "}
-                  {pinBranch && isValidLatLng(pinBranch.latitude, pinBranch.longitude) ? (
-                    <>
-                      {pinBranch.name}{" "}
-                      <span dir="ltr">
-                        ({pinBranch.latitude!.toFixed(5)}, {pinBranch.longitude!.toFixed(5)})
-                      </span>
-                    </>
-                  ) : (
-                    <span className="text-[var(--danger)]">{t("woAdminPinMissing")}</span>
-                  )}
-                </p>
-              ) : null}
             </div>
           </div>
         </SectionCard>

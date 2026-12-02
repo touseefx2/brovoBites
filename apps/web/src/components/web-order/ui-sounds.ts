@@ -78,16 +78,33 @@ function context(): AudioContext | null {
 export function primeUiSounds() {
   if (primed || typeof window === "undefined") return;
   primed = true;
-  const unlock = () => {
+  const EVENTS = ["pointerdown", "touchend", "click", "keydown"] as const;
+  let listening = false;
+  const listen = (on: boolean) => {
+    if (on === listening) return;
+    listening = on;
+    for (const ev of EVENTS) {
+      if (on) window.addEventListener(ev, unlock, { capture: true, passive: true });
+      else window.removeEventListener(ev, unlock, true);
+    }
+  };
+  // Unlocked: the taps are left alone. Locked again (iPhone call, tab in the background
+  // a long time): listen again so the next tap wakes the sound.
+  const sync = (c: AudioContext) => listen(c.state !== "running");
+  let watched = false;
+  function unlock() {
     const c = context();
     if (!c) return;
-    if (c.state !== "running") void c.resume().catch(() => {});
+    if (!watched) {
+      watched = true;
+      c.addEventListener("statechange", () => sync(c));
+    }
     loadClip(c, "bite");
     loadClip(c, "closed");
-  };
-  for (const ev of ["pointerdown", "touchend", "click", "keydown"] as const) {
-    window.addEventListener(ev, unlock, { capture: true, passive: true });
+    if (c.state === "running") listen(false);
+    else void c.resume().then(() => sync(c), () => {});
   }
+  listen(true);
 }
 
 /** White noise, made once per context. */

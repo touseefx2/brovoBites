@@ -1817,11 +1817,10 @@ describe("webOrders — written by the server, handled by the branch counter", (
     await assertFails(updateDoc(ref, fulfil()));
   });
 
-  it("fulfil: a confirmed order is marked ready, then out, then done", async () => {
+  it("fulfil: a confirmed order is marked ready, then done", async () => {
     await seed("wo-confirmed-0001", placed({ status: "confirmed", orderId: "web_wo-confirmed-0001", readyInMin: 20 }));
     const ref = doc(staffAuth(), "webOrders/wo-confirmed-0001");
     await assertSucceeds(updateDoc(ref, fulfil()));
-    await assertSucceeds(updateDoc(ref, fulfil({ fulfilment: "out" })));
     await assertSucceeds(updateDoc(ref, fulfil({ fulfilment: "done" })));
     await assertFails(updateDoc(ref, fulfil({ fulfilment: "completed" })));
     await assertFails(updateDoc(ref, fulfil({ fulfilment: "done", fulfilledAt: Timestamp.now() })));
@@ -1829,6 +1828,18 @@ describe("webOrders — written by the server, handled by the branch counter", (
     await assertFails(updateDoc(ref, fulfil({ fulfilment: "eaten" })));
     await assertFails(updateDoc(ref, fulfil({ fulfilledBy: "staff2" })));
     await assertFails(updateDoc(ref, fulfil({ status: "new" })));
+  });
+
+  it("fulfil is forward only: a late / stale write can't move it back", async () => {
+    await seed("wo-confirmed-0004", placed({ status: "confirmed", orderId: "web_wo-confirmed-0004", readyInMin: 20 }));
+    const ref = doc(staffAuth(), "webOrders/wo-confirmed-0004");
+    await assertSucceeds(updateDoc(ref, fulfil({ fulfilment: "out" })));
+    await assertFails(updateDoc(ref, fulfil({ fulfilment: "ready" })));
+    await assertFails(updateDoc(ref, fulfil({ fulfilment: "out" })));
+    await assertSucceeds(updateDoc(ref, fulfil({ fulfilment: "done" })));
+    await assertFails(updateDoc(ref, fulfil({ fulfilment: "ready" })));
+    await assertFails(updateDoc(ref, fulfil({ fulfilment: "out" })));
+    await assertFails(updateDoc(ref, fulfil({ fulfilment: "done" })));
   });
 
   it("fulfil refuses a new (not yet confirmed) order", async () => {

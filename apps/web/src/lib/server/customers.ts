@@ -40,6 +40,9 @@ function asOrderLike(id: string, d: DocumentData): CustomerOrderLike {
     customerName: str(d.customerName),
     altCustomerName: str(d.altCustomerName),
     deliveryAddress: str(d.deliveryAddress),
+    // A web sale's name / address the counter changed: written by staff, not the customer.
+    ...(d.nameBy === "counter" ? { nameBy: "counter" as const } : {}),
+    ...(d.addressBy === "counter" ? { addressBy: "counter" as const } : {}),
     branchId: str(d.branchId),
   };
 }
@@ -66,17 +69,35 @@ function ownerLogOf(data: DocumentData | undefined): { value: string; at: string
 }
 
 /**
+ * When the owner set their name. Docs from before nameSetAt was kept have no time: the
+ * lock then held over every order the doc knew of (lastOrderAt — counted orders only), and
+ * over cancelled ones too (the old rebuild skipped them). So: a counted order newer than
+ * the doc's lastOrderAt is a newer order (it leads); otherwise the lock counts from the
+ * newest order now.
+ */
+function ownerSetAt(data: DocumentData | undefined, stats: CustomerStats): string {
+  const at = str(data?.nameSetAt);
+  if (at || !data?.nameLocked) return at;
+  const known = str(data.lastOrderAt);
+  const newestCounted = stats.orderCount > 0 ? stats.lastOrderAt : "";
+  if (newestCounted > known) return known;
+  return stats.newestAt > known ? stats.newestAt : known;
+}
+
+/**
  * The stats fields a customer doc gets from their orders. Owner rule: the latest order's
  * name and delivery address are the main ones; older names / addresses stay as history
  * (otherNames, addresses after the first). A name the owner set by hand leads only until
  * a newer order: whichever came last — the owner's name or an order — is the main name,
- * and every earlier name (the owner's too) stays in otherNames.
+ * and every earlier name (the owner's too) stays in otherNames. Decided from the times
+ * alone (an order that later leaves this number gives the lead back); only the owner's
+ * "Use order name" (ownerCleared) stops their name leading. nameLocked is written for
+ * display only — never read here as "the owner's name leads".
  */
-function statsDoc(key: string, data: DocumentData | undefined, stats: CustomerStats) {
+export function statsDoc(key: string, data: DocumentData | undefined, stats: CustomerStats) {
   const ownerNames = ownerNamesOf(data);
-  // When the owner set it; older docs have no time: the last order the doc knew of then.
-  const ownerAt = str(data?.nameSetAt) || (data?.nameLocked ? str(data?.lastOrderAt) : "");
-  const ownerLeads = ownerNames.length > 0 && Boolean(data?.nameLocked) && stats.newestAt <= ownerAt;
+  const ownerAt = ownerSetAt(data, stats);
+  const ownerLeads = ownerNames.length > 0 && !data?.ownerCleared && Boolean(ownerAt) && stats.newestAt <= ownerAt;
   const name = ownerLeads ? ownerNames[0]! : stats.name;
   const otherNames = otherNamesFor(
     name,
@@ -335,6 +356,31 @@ export async function rebuildAllCustomers(
   return { orders: orders.size, keyed, customers: groups.size, updated, removed };
 }
 
+/**
+ * Merge: the names the owner set by hand on `from` join `into`'s (history, otherNames).
+ * `into`'s own stay first — its main hand-set name and nameSetAt don't change. {} when
+ * `from` has none.
+ */
+export function mergedOwnerNames(
+  intoData: DocumentData | undefined,
+  fromData: DocumentData | undefined,
+): { ownerNames: string[]; ownerNameLog: { value: string; at: string }[] } | Record<string, never> {
+  const fromLog = ownerLogOf(fromData);
+  if (fromLog.length === 0) return {};
+  const lowerOf = (v: string) => v.toLowerCase();
+  const intoNames = ownerNamesOf(intoData);
+  const ownerNames = [...intoNames, ...fromLog.map((e) => e.value)]
+    .filter((v, i, all) => all.findIndex((x) => lowerOf(x) === lowerOf(v)) === i)
+    .slice(0, CUSTOMER_MAX_OTHER_NAMES);
+  const seen = new Set<string>();
+  const ownerNameLog = [...ownerLogOf(intoData), ...fromLog]
+    // Newest first (unknown times last); each name once.
+    .sort((a, b) => (a.at && b.at ? b.at.localeCompare(a.at) : a.at ? -1 : b.at ? 1 : 0))
+    .filter((e) => (seen.has(lowerOf(e.value)) ? false : (seen.add(lowerOf(e.value)), true)))
+    .slice(0, CUSTOMER_MAX_OTHER_NAMES);
+  return { ownerNames, ownerNameLog };
+}
+
 /** Owner: merge customer `from` into `into` (two numbers, one person). */
 export async function mergeCustomers(db: Firestore, fromRaw: string, intoRaw: string): Promise<ReconcileResult> {
   const from = phoneKey(fromRaw);
@@ -357,11 +403,16 @@ export async function mergeCustomers(db: Firestore, fromRaw: string, intoRaw: st
     const notes = [str(td.note), str(fd.note)].filter(Boolean);
     tx.set(
       intoRef,
-      { phone: into, altPhones: alt, ...(notes.length > 1 ? { note: notes.join(" · ").slice(0, 300) } : notes[0] ? { note: notes[0] } : {}) },
+      {
+        phone: into,
+        altPhones: alt,
+        ...(notes.length > 1 ? { note: notes.join(" · ").slice(0, 300) } : notes[0] ? { note: notes[0] } : {}),
+        ...mergedOwnerNames(td, fd),
+      },
       { merge: true },
     );
     // A stub that points to the kept customer: later sales on this number count there
-    // (replaces the whole doc — its numbers and note moved to `into` above).
+    // (replaces the whole doc — its numbers, note and hand-set names moved to `into` above).
     tx.set(fromRef, { phone: from, mergedInto: into, mergedAt: FieldValue.serverTimestamp() });
     // Numbers merged into `from` earlier now point straight here too (one hop, never a chain).
     for (const old of ((fd.altPhones as unknown[]) ?? []).map(str)) {
@@ -387,7 +438,8 @@ export async function renameCustomer(db: Firestore, rawKey: string, name: string
     const data = (await tx.get(ref)).data();
     const before = ownerNamesOf(data);
     if (!clean) {
-      tx.set(ref, { phone: key, ...(before.length ? { ownerNames: before } : {}), nameLocked: false }, { merge: true });
+      // "Use order name": the owner's names stop leading (kept in the history) until a new rename.
+      tx.set(ref, { phone: key, ...(before.length ? { ownerNames: before } : {}), nameLocked: false, ownerCleared: true }, { merge: true });
       return;
     }
     const ownerNames = [clean, ...before.filter((n) => n.toLowerCase() !== clean.toLowerCase())].slice(0, CUSTOMER_MAX_OTHER_NAMES);
@@ -397,7 +449,11 @@ export async function renameCustomer(db: Firestore, rawKey: string, name: string
       { value: clean, at },
       ...ownerLogOf(data).filter((e) => e.value.toLowerCase() !== clean.toLowerCase()),
     ].slice(0, CUSTOMER_MAX_OTHER_NAMES);
-    tx.set(ref, { phone: key, name: clean, nameLocked: true, ownerNames, ownerNameLog, nameSetAt: at }, { merge: true });
+    tx.set(
+      ref,
+      { phone: key, name: clean, nameLocked: true, ownerNames, ownerNameLog, nameSetAt: at, ownerCleared: FieldValue.delete() },
+      { merge: true },
+    );
   });
   return reconcileCustomer(db, key);
 }

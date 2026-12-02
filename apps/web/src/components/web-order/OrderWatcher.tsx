@@ -114,12 +114,20 @@ export function OrderWatcher() {
       window.clearTimeout(timer);
       void tick();
     };
-    const onGesture = () => unlockAudio();
+    // Every tap until the sound is on: iPhone refuses it on pointerdown (only touchend / click).
+    const GESTURES = ["pointerdown", "touchend", "click", "keydown"] as const;
+    const stopGestures = () => {
+      for (const ev of GESTURES) window.removeEventListener(ev, onGesture, true);
+    };
+    function onGesture() {
+      void unlockAudio().then((on) => {
+        if (on) stopGestures();
+      });
+    }
 
     schedule(FIRST_CHECK_MS);
     document.addEventListener("visibilitychange", onVisible);
-    window.addEventListener("pointerdown", onGesture, { once: true, passive: true });
-    window.addEventListener("keydown", onGesture, { once: true });
+    for (const ev of GESTURES) window.addEventListener(ev, onGesture, { capture: true, passive: true });
 
     // Alerts already allowed on this phone: new orders get push too, without asking again.
     if (notificationsGranted()) {
@@ -131,8 +139,7 @@ export function OrderWatcher() {
       alive = false;
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisible);
-      window.removeEventListener("pointerdown", onGesture);
-      window.removeEventListener("keydown", onGesture);
+      stopGestures();
     };
   }, [activeKey]);
 

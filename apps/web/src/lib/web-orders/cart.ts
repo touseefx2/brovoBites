@@ -17,9 +17,9 @@ import {
   type DealPick,
   type Product,
   type WebOrderLineInput,
-  type WebOrderLocation,
   type WebOrderType,
 } from "@bravobites/domain";
+import { choiceOptionAvailable } from "./deal-choices";
 
 const CART_KEY = "bravobites.web-cart.v1";
 const ATTEMPT_KEY = "bravobites.web-attempt.v1";
@@ -27,6 +27,8 @@ const CUSTOMER_KEY = "bravobites.web-customer.v1";
 const ORDERS_KEY = "bravobites.web-orders.v1";
 /** Last status this device saw per order (id → public status) — "did it change?" for alerts. */
 const SEEN_KEY = "bravobites.web-order-seen.v1";
+/** Checkout details being typed (this tab only): kept when the cart sheet closes. */
+const DRAFT_KEY = "bravobites.web-draft.v1";
 /** Orders this device already subscribed to Web Push (ids). */
 const PUSH_KEY = "bravobites.web-order-push.v1";
 /**
@@ -45,7 +47,6 @@ export interface WebCustomerPrefill {
   phone: string;
   orderType: WebOrderType;
   address: string;
-  location?: WebOrderLocation;
 }
 
 export interface MyWebOrder {
@@ -206,17 +207,13 @@ function cleanMyOrders(raw: unknown): MyWebOrder[] {
 function cleanCustomer(raw: unknown): WebCustomerPrefill | null {
   if (!raw || typeof raw !== "object") return null;
   const o = raw as Record<string, unknown>;
-  const c: WebCustomerPrefill = {
+  // An old saved `location` (the GPS button is gone) is dropped.
+  return {
     name: str(o.name, WEB_ORDER_LIMITS.nameMax),
     phone: str(o.phone, 20),
     orderType: o.orderType === "delivery" ? "delivery" : "pickup",
     address: str(o.address, WEB_ORDER_LIMITS.addressMax),
   };
-  const loc = o.location as WebOrderLocation | undefined;
-  if (loc && typeof loc.lat === "number" && typeof loc.lng === "number" && typeof loc.accuracyM === "number") {
-    c.location = { lat: loc.lat, lng: loc.lng, accuracyM: loc.accuracyM };
-  }
-  return c;
 }
 
 /* ── store ───────────────────────────────────────────────────────────── */
@@ -396,6 +393,11 @@ export function removeCartProduct(productId: string) {
   set({ items: load().items.filter((i) => i.productId !== productId) });
 }
 
+/** The lines of one size of a product (that size was removed); its other sizes stay. */
+export function removeCartSize(productId: string, variationId: string | undefined) {
+  set({ items: load().items.filter((i) => i.productId !== productId || i.variationId !== variationId) });
+}
+
 export function clearCart() {
   set({ items: [] });
 }
@@ -429,7 +431,7 @@ export function priceCart(
   taxPercent: number,
 ): PricedCart {
   const byId = new Map(products.filter((p) => p.isActive && p.id !== CUSTOM_DEAL_ID).map((p) => [p.id, p]));
-  const valid: WebCartItem[] = [];
+  let valid: WebCartItem[] = [];
   const refOf = new Map<string, WebCartItem>();
   for (const i of items) {
     const p = byId.get(i.productId);
@@ -440,7 +442,8 @@ export function priceCart(
     let sent: WebCartItem = i;
     if (i.picks?.length) {
       const checked = checkDealPicks(p, i.picks, { allowMissing: true });
-      if (checked.ok && checked.picks.every((x) => byId.has(x.productId))) {
+      // Same test as the server (`priceWebOrder`): each picked item on the menu, in a size it still has.
+      if (checked.ok && checked.picks.every(choiceOptionAvailable(byId))) {
         sent = { ...i, picks: checked.picks };
       } else {
         sent = { ...i };
@@ -469,7 +472,16 @@ export function priceCart(
     total: 0,
   };
   if (!valid.length) return empty;
-  const res = priceWebOrder(valid, byId, taxPercent);
+  let res = priceWebOrder(valid, byId, taxPercent);
+  // Anything else the menu can't price (a bad qty from an old page…): leave
+  // that item out and price the rest, never hide the whole basket.
+  while (!res.ok && "productId" in res.error) {
+    const bad = res.error.productId;
+    valid = valid.filter((v) => v.productId !== bad);
+    for (const [k, v] of refOf) if (v.productId === bad) refOf.delete(k);
+    if (!valid.length) return empty;
+    res = priceWebOrder(valid, byId, taxPercent);
+  }
   if (!res.ok) return empty;
   return {
     items: valid,
@@ -516,6 +528,71 @@ export function clearAttempt() {
   writeJson(ATTEMPT_KEY, null);
 }
 
+/* ── checkout details being typed ────────────────────────────────────── */
+
+/**
+ * What the customer typed in the checkout (not yet ordered). The sheet is
+ * unmounted when it closes (X, backdrop, "See the menu"), so the fields are
+ * kept here — sessionStorage: this tab only, gone after an order or Log out.
+ */
+export interface WebCheckoutDraft {
+  orderType: WebOrderType;
+  name: string;
+  phone: string;
+  address: string;
+  note: string;
+  /** The name + number fields were open (not the "Ordering as" card). */
+  contactOpen: boolean;
+  /** The saved number this draft started from ("" = none): a different one now → the draft is old. */
+  basePhone: string;
+}
+
+/**
+ * The draft to start the checkout from, or null. Not one made over other saved details
+ * (a new order or Log out since): those win. Name + number as saved (Change opened but
+ * nothing changed): the "Ordering as" card again, not the open fields.
+ */
+export function usableDraft(
+  d: WebCheckoutDraft | null,
+  saved: { name?: string; phone?: string } | null | undefined,
+): WebCheckoutDraft | null {
+  if (!d) return null;
+  if (d.basePhone !== (saved?.phone ?? "")) return null;
+  const sameContact =
+    Boolean(saved?.name && saved?.phone) &&
+    d.name.trim() === (saved?.name ?? "").trim() &&
+    d.phone.trim() === (saved?.phone ?? "").trim();
+  return sameContact ? { ...d, contactOpen: false } : d;
+}
+
+export function readCheckoutDraft(): WebCheckoutDraft | null {
+  try {
+    const raw = sessionStorage.getItem(DRAFT_KEY);
+    const d = raw ? (JSON.parse(raw) as Record<string, unknown> | null) : null;
+    if (!d || typeof d !== "object" || Array.isArray(d)) return null;
+    return {
+      orderType: d.orderType === "delivery" ? "delivery" : "pickup",
+      name: str(d.name, WEB_ORDER_LIMITS.nameMax),
+      phone: str(d.phone, 32),
+      address: str(d.address, WEB_ORDER_LIMITS.addressMax),
+      note: str(d.note, WEB_ORDER_LIMITS.noteMax),
+      contactOpen: d.contactOpen === true,
+      basePhone: str(d.basePhone, 32),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function writeCheckoutDraft(d: WebCheckoutDraft | null) {
+  try {
+    if (d == null) sessionStorage.removeItem(DRAFT_KEY);
+    else sessionStorage.setItem(DRAFT_KEY, JSON.stringify(d));
+  } catch {
+    // Storage blocked: the fields just aren't kept after closing the sheet.
+  }
+}
+
 /* ── after a successful order ───────────────────────────────────────── */
 
 export function rememberOrder(order: MyWebOrder) {
@@ -538,6 +615,7 @@ export function saveCustomer(c: WebCustomerPrefill) {
  */
 export function forgetThisPhone() {
   clearAttempt();
+  writeCheckoutDraft(null);
   writeJson(SEEN_KEY, null);
   writeJson(PUSH_KEY, null);
   set({ customer: null, myOrders: [] });

@@ -64,6 +64,11 @@ export function claimRing(keys: readonly string[]): boolean {
   }
 }
 
+/** This tab's audio is unlocked (a click since load): it can actually ring. */
+function canPlayAlert(): boolean {
+  return alertAudioContext()?.state === "running";
+}
+
 export type WebOrderAlert = {
   soundReady: boolean;
   /** "Enable sound": unlock audio and play the ringtone once. */
@@ -189,7 +194,9 @@ export function useWebOrderAlert(
     const countUp = unhandledCount > prevCount.current;
     prevCount.current = unhandledCount;
     // New orders: ring unless another tab (POS / dashboard) already did for them.
-    if (fresh.length > 0 ? claimRing(fresh) : countUp) ring();
+    // Claim only when this tab can play: a locked tab (reloaded, not clicked yet)
+    // that took the claim would leave the order ringing nowhere.
+    if (fresh.length > 0 ? canPlayAlert() && claimRing(fresh) : countUp) ring();
 
     if (fresh.length > 0 && posInBackground()) {
       const freshSet = new Set(fresh);
@@ -231,7 +238,7 @@ export function useWebOrderAlert(
     );
     if (!fresh.length) return;
     // Several at once: one voice line (the newest), not a pile-up.
-    if (claimRing(fresh.map((id) => `c:${id}`))) playCustomerCancelSound(webOrderRef(fresh[0]!));
+    if (canPlayAlert() && claimRing(fresh.map((id) => `c:${id}`))) playCustomerCancelSound(webOrderRef(fresh[0]!));
     if (posInBackground()) {
       for (const o of list) {
         if (fresh.includes(o.id)) showWebOrderNotification({ ...o, id: `cancel-${o.id}` }, cancelText.current, () => onOpenRef.current?.());

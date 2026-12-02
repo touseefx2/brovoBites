@@ -122,6 +122,7 @@ export {
   packOfSize,
   packOfProduct,
   dealLinePieces,
+  dealPackLabel,
 } from "./cart";
 
 export {
@@ -156,6 +157,7 @@ export {
   canRestoreOrder,
   canUndoRefund,
   restockKey,
+  fullRefundLife,
   defaultLandingPath,
   formatOrderNumber,
   formatOrderDateTime,

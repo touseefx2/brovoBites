@@ -17,6 +17,7 @@ import {
   lineKey,
   normPicks,
   priceCart,
+  removeCartSize,
   repickCartLine,
   setCartNote,
   setCartQty,
@@ -156,6 +157,17 @@ describe("web basket lines with picks", () => {
     assert.equal(lineKey({ productId: "d", picks: [pick("a"), pick("a")] }), lineKey({ productId: "d", picks: [pick("a", 2)] }));
   });
 
+  it("one size gone removes only that size's lines", () => {
+    setCartQty("pizza", "s", 1);
+    setCartQty("pizza", "l", 2);
+    setCartQty(zinger.id, undefined, 1);
+    removeCartSize("pizza", "s");
+    assert.deepEqual(stored(), [
+      { productId: "pizza", variationId: "l", qty: 2 },
+      { productId: zinger.id, qty: 1 },
+    ]);
+  });
+
   it("qty, note and remove touch only that line", () => {
     setCartQty(deal.id, undefined, 2, [pick("cola")]);
     setCartQty(deal.id, undefined, 1, [pick("fizz")]);
@@ -238,6 +250,35 @@ describe("priceCart with picks", () => {
     assert.equal(priced.items[0].picks, undefined);
     // Still finds the stored line (to change / remove it).
     assert.equal(priced.refOf.get(priced.lines[0].key), items[0]);
+  });
+
+  it("a picked size that is gone drops the pick, not the whole basket", () => {
+    const soft: Product = { ...base, id: "soft", name: "Cola", type: "sized", basePrice: 0, variations: [{ id: "1l", label: "1 Litre", price: 150 }] };
+    const d: Product = {
+      ...deal,
+      dealItems: [{ label: "Drink", qty: 1, choices: [{ productId: "soft", variationId: "500", label: "Cola 500ml" }, { productId: "soft", variationId: "1l", label: "Cola 1 Litre" }] }],
+    };
+    const items: WebCartItem[] = [
+      { productId: zinger.id, qty: 2 },
+      { productId: d.id, qty: 1, picks: [{ part: 0, productId: "soft", variationId: "500", qty: 1 }] },
+    ];
+    const priced = priceCart(items, [zinger, soft, d], 0);
+    assert.equal(priced.lines.length, 2);
+    assert.equal(priced.count, 3);
+    assert.equal(priced.items[1].picks, undefined);
+    assert.equal(priced.total, 1650);
+  });
+
+  it("a line the menu still can't price is left out, the rest stays", () => {
+    const items: WebCartItem[] = [
+      { productId: zinger.id, qty: 1 },
+      { productId: cola.id, qty: 1.5 },
+    ];
+    const priced = priceCart(items, menu, 0);
+    assert.equal(priced.lines.length, 1);
+    assert.equal(priced.items[0].productId, zinger.id);
+    assert.equal(priced.refOf.size, 1);
+    assert.equal(priced.total, 500);
   });
 
   it("normPicks orders and merges", () => {

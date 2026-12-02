@@ -6,9 +6,14 @@
  * Steps (with --confirm=brovodev):
  *   1. Back up DEV to a local JSON file (scratch dir given by --backup-dir).
  *   2. Delete every document in DEV.
- *   3. Copy every LIVE document to DEV (Timestamps, GeoPoints, refs kept).
+ *   3. Put back DEV's own docs LIVE doesn't have (DEV's logins first).
+ *   4. Copy every LIVE document to DEV (Timestamps, GeoPoints, refs kept).
+ *   5. Merge DEV's kept settings over the copy.
  *
  * DEV keeps a few of its own settings (owner's choice, 2 Dec 2026) — see KEEP_DEV.
+ * A write that still fails after its retries never stops the script half way:
+ * every step runs, the failed paths are listed at the end and it exits with an
+ * error (the backup file is the way back).
  *
  * Photos need nothing: DEV and LIVE use the same ImageKit account, so the
  * copied image URLs work in both.
@@ -218,31 +223,61 @@ async function main() {
     writeFileSync(file, JSON.stringify(devDocs.map((d) => ({ path: d.path, data: forJson(d.data) }))));
     console.log(`\n1. DEV backed up: ${devDocs.length} docs → ${file}`);
 
-    // 2. Clear DEV (deepest paths first). Writes go to DEV only.
+    // Writes go to DEV only. Every write is followed from the moment it is queued:
+    // one that still fails after its retries rejects, and an unfollowed rejection
+    // would end the script between the steps (DEV cleared, its logins not back).
     const writer = dev.db.bulkWriter();
     writer.onWriteError((e) => e.failedAttempts < 5);
+    let pending: Promise<string | null>[] = [];
+    const track = (path: string, op: Promise<unknown>) => {
+      pending.push(op.then(() => null, () => path));
+    };
+    const failedPaths: string[] = [];
+    const settle = async (step: string) => {
+      await writer.flush();
+      const failed = (await Promise.all(pending)).filter((p): p is string => p !== null);
+      pending = [];
+      if (failed.length) console.error(`   ${step}: ${failed.length} write(s) FAILED: ${failed.join(", ")}`);
+      failedPaths.push(...failed);
+    };
+    const liveSet = new Set(liveDocs.map((d) => d.path));
+
+    // 2. Clear DEV (deepest paths first).
     for (const d of [...devDocs].sort((a, b) => b.path.split("/").length - a.path.split("/").length)) {
-      void writer.delete(dev.db.doc(d.path));
+      track(d.path, writer.delete(dev.db.doc(d.path)));
     }
-    await writer.flush();
+    await settle("clear");
     console.log(`2. DEV cleared: ${devDocs.length} docs deleted`);
 
-    // 3. LIVE → DEV, same paths and values.
-    for (const d of liveDocs) void writer.set(dev.db.doc(d.path), toDev(d.data, dev.db) as DocumentData);
-    await writer.flush();
-    console.log(`3. Copied to DEV: ${liveDocs.length} docs`);
+    // 3. DEV's own docs LIVE doesn't have (its users = the logins) back first.
+    const keepNew = keep.filter((k) => !liveSet.has(k.path));
+    for (const k of keepNew) track(k.path, writer.set(dev.db.doc(k.path), k.data, { merge: true }));
+    await settle("DEV's own docs");
+    console.log(`3. DEV's own docs back: ${keepNew.length} docs`);
 
-    // 4. DEV's own settings back (merge over the copy).
-    for (const k of keep) void writer.set(dev.db.doc(k.path), k.data, { merge: true });
+    // 4. LIVE → DEV, same paths and values.
+    for (const d of liveDocs) track(d.path, writer.set(dev.db.doc(d.path), toDev(d.data, dev.db) as DocumentData));
+    await settle("copy");
+    console.log(`4. Copied to DEV: ${liveDocs.length} docs`);
+
+    // 5. DEV's own settings over LIVE's copy (merge).
+    const keepOver = keep.filter((k) => liveSet.has(k.path));
+    for (const k of keepOver) track(k.path, writer.set(dev.db.doc(k.path), k.data, { merge: true }));
+    await settle("DEV's own settings");
     await writer.close();
-    console.log(`4. DEV's own kept: ${keep.length} docs`);
+    console.log(`5. DEV's own settings kept: ${keepOver.length} docs`);
 
     // Check: DEV = LIVE's counts + the docs DEV kept that LIVE doesn't have.
-    const liveSet = new Set(liveDocs.map((d) => d.path));
-    const expected = countByCollection([...liveDocs, ...keep.filter((k) => !liveSet.has(k.path))]);
+    const expected = countByCollection([...liveDocs, ...keepNew]);
     const after = countByCollection(await readAll(await dev.db.listCollections()));
     const bad = [...new Set([...expected.keys(), ...after.keys()])].filter((k) => (expected.get(k) ?? 0) !== (after.get(k) ?? 0));
     console.log(bad.length ? `MISMATCH: ${bad.map((k) => `${k} expected ${expected.get(k) ?? 0} DEV ${after.get(k) ?? 0}`).join("; ")}` : "Check: DEV counts = LIVE counts (+ DEV's kept docs).");
+    if (failedPaths.length) {
+      throw new Error(
+        `${failedPaths.length} DEV write(s) failed (listed above) — DEV may be incomplete. ` +
+          `DEV as it was before the clone (its logins too) is in ${file}. LIVE was only read, never changed.`,
+      );
+    }
     console.log("\nDone. LIVE was only read, never changed.");
   } finally {
     await deleteApp(live.app);

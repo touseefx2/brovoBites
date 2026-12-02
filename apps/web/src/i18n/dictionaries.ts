@@ -149,6 +149,7 @@ export const dictionaries = {
     dealChoiceAddOption: "Add option…",
     dealChoiceNeedTwo: "A choice needs at least 2 options: \"{label}\"",
     dealChoiceNeedName: "Give the choice a name (e.g. Chilled Drink)",
+    dealPiecesNeedOne: "Pieces must be at least 1: \"{label}\"",
     addDealChoiceLine: "Add choice (e.g. drink)",
     // Deal choices — POS
     dealChooseTitle: "Choose for this deal",
@@ -1584,6 +1585,7 @@ export const dictionaries = {
     dealChoiceAddOption: "آپشن شامل کریں…",
     dealChoiceNeedTwo: "چوائس میں کم از کم 2 آپشن ہونے چاہئیں: \"{label}\"",
     dealChoiceNeedName: "چوائس کا نام لکھیں (مثلاً ٹھنڈی ڈرنک)",
+    dealPiecesNeedOne: "پیس کم از کم 1 ہونے چاہئیں: \"{label}\"",
     addDealChoiceLine: "چوائس شامل کریں (مثلاً ڈرنک)",
     // Deal choices — POS
     dealChooseTitle: "ڈیل کے لیے منتخب کریں",

@@ -219,7 +219,8 @@ export default function WebOrderStatusPage() {
     locale,
     t("woSiteWaHelp")
       .replace("{time}", shopDateTime(view.createdAt))
-      .replace("{ref}", view.orderNumber ? ` (#${view.orderNumber})` : ""),
+      // Before Confirm there is no order number: the 4-digit ref the counter sees.
+      .replace("{ref}", ` (${view.orderNumber ? `#${view.orderNumber}` : t("woOrderRef").replace("{n}", webOrderRef(id))})`),
   );
   const contact =
     phone || waHelpUrl ? (
@@ -407,6 +408,12 @@ export default function WebOrderStatusPage() {
               <dd className={deliveryCell.cls} dir={deliveryCell.ltr ? "ltr" : undefined}>
                 {deliveryCell.text}
               </dd>
+            </div>
+          ) : null}
+          {view.discountAmount ? (
+            <div>
+              <dt>{t("woDiscountRow")}</dt>
+              <dd dir="ltr">−{formatPkr(view.discountAmount)}</dd>
             </div>
           ) : null}
           <div className="wo-total-row">

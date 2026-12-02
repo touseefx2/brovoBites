@@ -150,6 +150,8 @@ export function toPublicView(
       ? o.confirmedDeliveryCharges
       : undefined;
   const confirmedTotal = sale ? Number(sale.total) : confirmed ? o.confirmedTotal : undefined;
+  // A discount given on the sale (edited after Confirm): its own bill row, so the rows add up to the Total.
+  const discountAmount = sale ? Math.max(0, Number(sale.discountAmount) || 0) : 0;
   // The sale's items and type: the counter may have changed the order (after a call) before or after Confirm.
   const soldLines = sale ? saleViewLines(sale) : null;
   const orderType = sale ? saleWebOrderType(o, sale) : o.orderType;
@@ -179,6 +181,7 @@ export function toPublicView(
     total: o.total,
     ...(o.freeDelivery != null ? { freeDelivery: o.freeDelivery } : {}),
     ...(deliveryCharges != null ? { deliveryCharges } : {}),
+    ...(discountAmount > 0 ? { discountAmount } : {}),
     ...(confirmed && o.deliveryPay ? { deliveryPay: o.deliveryPay } : {}),
     ...(confirmedTotal != null ? { confirmedTotal } : {}),
     ...(orderNumber ? { orderNumber } : {}),

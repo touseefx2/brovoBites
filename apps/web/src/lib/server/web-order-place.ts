@@ -4,7 +4,6 @@ import { FieldValue, Timestamp, type DocumentData, type Firestore } from "fireba
 import {
   DEFAULT_SETTINGS,
   WEB_ORDER_LIMITS,
-  deliveryDistance,
   hasArabicScript,
   priceWebOrder,
   webOrderLinesTooBig,
@@ -13,7 +12,7 @@ import {
 } from "@bravobites/domain";
 import { asCategory, asProduct, parseShopSettings } from "@/lib/firestore-parse";
 import type { PlaceWebOrderResponse } from "@/lib/web-orders/api-types";
-import type { PlaceWebOrderInput } from "./web-order-body";
+import { webOrderProductIds, type PlaceWebOrderInput } from "./web-order-body";
 import { webOrderHoursRefusal } from "./web-order-hours";
 import { secretMatches, sha256Hex } from "./web-order-view";
 
@@ -46,8 +45,6 @@ function replay(data: DocumentData, secret: string, id: string): PlaceResult {
     ? { status: 200, body: { ok: true, id, total: Number(data.total) || 0 } }
     : fail(409, { code: "conflict" });
 }
-
-const round4 = (x: number) => Math.round(x * 1e4) / 1e4;
 
 /** Firestore refuses `undefined` fields (CartLine has optional ones). */
 const plain = <T,>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
@@ -91,13 +88,22 @@ export async function placeWebOrder(
 ): Promise<PlaceResult> {
   const orderRef = db.collection("webOrders").doc(input.requestId);
   const nowMs = now.getTime();
-  const early = validateWebOrderCustomer({
+  // e. Name / phone / address / note — before any read, so a bad request costs nothing.
+  const customer = validateWebOrderCustomer({
     name: input.name,
     phone: input.phone,
     orderType: input.orderType,
     address: input.address,
     note: input.note,
   });
+  if (!customer.ok) {
+    return customer.field === "urdu"
+      ? fail(400, { code: "urdu" })
+      : fail(400, { code: "invalid", field: customer.field });
+  }
+  // Line notes (deal choices) print on the kitchen slip too; the POS80 has no Urdu.
+  if (input.lines.some((l) => l.note && hasArabicScript(l.note))) return fail(400, { code: "urdu" });
+  const c = customer.value;
 
   // f. A retry of an order already placed: same answer, nothing new written.
   const existing = await orderRef.get();
@@ -123,9 +129,8 @@ export async function placeWebOrder(
 
   // i. Menu: a product is on sale only when it and its category are both active.
   // The picked items of deals too (a drink picked for a deal is checked like a line).
-  const productIds = [
-    ...new Set(input.lines.flatMap((l) => [l.productId, ...(l.picks ?? []).map((p) => p.productId)])),
-  ];
+  // At most WEB_ORDER_MAX_PRODUCT_IDS (parser), and the route charged the rate bucket by their count.
+  const productIds = webOrderProductIds(input.lines);
   const productSnaps = await db.getAll(...productIds.map((id) => db.collection("products").doc(id)));
   const products = productSnaps.filter((s) => s.exists).map((s) => asProduct(s.id, s.data()!));
   const categoryIds = [...new Set(products.map((p) => p.categoryId).filter(Boolean))];
@@ -145,7 +150,11 @@ export async function placeWebOrder(
     // bad_choice: a picked drink was hidden / changed since the page loaded — the deal
     // itself is still on sale, so the page only asks for the pick again (`choice`).
     if (e.code === "bad_choice") return fail(409, { code: "unavailable", productId: e.productId, choice: true });
-    return e.code === "unavailable" || e.code === "bad_size"
+    // bad_size: only that size went (`size` + its `variationId`) — the page drops that line only.
+    if (e.code === "bad_size") {
+      return fail(409, { code: "unavailable", productId: e.productId, size: true, ...(e.variationId ? { variationId: e.variationId } : {}) });
+    }
+    return e.code === "unavailable"
       ? fail(409, { code: "unavailable", productId: e.productId })
       : fail(400, { code: "invalid", field: "lines" });
   }
@@ -156,26 +165,8 @@ export async function placeWebOrder(
   // j. The customer must have seen this total.
   if (Math.abs(input.expectedTotal - total) > PRICE_TOLERANCE) return fail(409, { code: "price_changed", total });
 
-  // k. Name / phone / address / note.
-  const customer = early;
-  if (!customer.ok) {
-    return customer.field === "urdu"
-      ? fail(400, { code: "urdu" })
-      : fail(400, { code: "invalid", field: customer.field });
-  }
-  // Line notes (deal choices) print on the kitchen slip too; the POS80 has no Urdu.
-  if (input.lines.some((l) => l.note && hasArabicScript(l.note))) return fail(400, { code: "urdu" });
-  const c = customer.value;
-
-  // l. Distance from the branch pin (a hint for the counter; it sets the charge at Confirm).
+  // No location / distance / "free delivery" from the browser: the counter sets the charge at Confirm.
   const isDelivery = c.orderType === "delivery";
-  const dist = isDelivery
-    ? deliveryDistance(
-        { latitude: Number(branch.latitude ?? NaN), longitude: Number(branch.longitude ?? NaN) },
-        input.location,
-        settings.freeDeliveryKm,
-      )
-    : null;
 
   const doc: DocumentData = plain({
     v: 1,
@@ -187,17 +178,6 @@ export async function placeWebOrder(
     customerName: c.name,
     customerPhone: c.phone,
     ...(isDelivery ? { deliveryAddress: c.address } : {}),
-    ...(isDelivery && input.location
-      ? {
-          deliveryLocation: {
-            lat: round4(input.location.lat),
-            lng: round4(input.location.lng),
-            accuracyM: Math.round(input.location.accuracyM),
-          },
-        }
-      : {}),
-    ...(dist && dist.distanceKm != null ? { distanceKm: dist.distanceKm } : {}),
-    ...(dist ? { freeDelivery: dist.free } : {}),
     ...(c.note ? { note: c.note } : {}),
     lines,
     subtotal,

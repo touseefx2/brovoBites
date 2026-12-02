@@ -1635,13 +1635,6 @@ html[dir="rtl"] .landing .wo-arrow-icon svg {
   cursor: pointer;
 }
 
-.landing .wo-fieldset {
-  margin: 0;
-  padding: 0;
-  border: 0;
-  min-width: 0;
-}
-
 .landing .wo-legend {
   padding: 0;
   margin-bottom: 0.6rem;
@@ -1791,18 +1784,6 @@ html[dir="rtl"] .landing .wo-legend {
   color: var(--bb-red-400);
 }
 
-.landing .wo-location {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0.45rem;
-  margin-top: 0.75rem;
-}
-
-.landing .wo-location svg {
-  color: var(--bb-mustard-500);
-}
-
 .landing .wo-location-text {
   margin: 0;
   font-size: 0.875rem;
@@ -1871,13 +1852,6 @@ html[dir="rtl"] .landing .wo-legend {
 .landing .wo-totals .wo-total-row dd {
   font-weight: 800;
   color: var(--bb-mustard-400);
-}
-
-.landing .wo-pay-line {
-  margin: 0;
-  font-size: 0.8125rem;
-  font-weight: 600;
-  color: var(--bb-cream-200);
 }
 
 .landing .wo-submit-error {
@@ -3438,10 +3412,6 @@ html[dir="rtl"] .landing .wo-back-arrow {
   display: block;
   font-size: 0.8125rem;
   color: var(--bb-muted-on-dark);
-}
-
-.landing .wo-card .wo-pay-line {
-  margin-top: 0.6rem;
 }
 
 /* My orders list */

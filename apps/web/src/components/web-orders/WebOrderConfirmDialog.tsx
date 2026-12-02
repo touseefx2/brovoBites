@@ -24,7 +24,6 @@ import {
   formatOrderDateTime,
   formatPhone,
   formatPkr,
-  googleMapsUrl,
   isWebOrderMissed,
   partText,
   picksFromParts,
@@ -75,6 +74,7 @@ import {
   type WebOrderEdit,
 } from "@/lib/web-orders/pos";
 import { notifyWebOrderCustomer } from "@/lib/web-orders/notify-client";
+import { withWebNote } from "@/lib/web-orders/web-note";
 
 export const WO_REASON_KEY: Record<WebOrderCancelReason, MessageKey> = {
   busy: "woReasonBusy",
@@ -122,8 +122,7 @@ export function webSaleLines(o: { lines: CartLine[]; note?: string }): CartLine[
   const note = (o.note || "").trim();
   if (!note || o.lines.length === 0) return o.lines;
   const [first, ...rest] = o.lines;
-  const webNote = `Web note: ${note}`;
-  return [{ ...first!, note: first!.note ? `${first!.note}; ${webNote}` : webNote }, ...rest];
+  return [withWebNote(first!, `Web note: ${note}`), ...rest];
 }
 
 /** Saved customer behind the order's phone (also through a merged number). */
@@ -267,10 +266,13 @@ export function WebOrderConfirmDialog({
   const [paymentPending, setPaymentPending] = useState(true);
   const [readyIn, setReadyIn] = useState<number | null>(order.readyInMin ?? null);
   const [riderPays, setRiderPays] = useState(order.deliveryPay === "rider");
-  /** The delivery charge to start from for a type: free stays free only for the address the customer sent. */
+  /**
+   * The delivery charge to start from for a type. Always the shop's charge: the
+   * website sends no location (an old order's stored `freeDelivery` is not
+   * trusted), and the counter decides the charge here.
+   */
   const defaultDlv = (type: WebOrderType) => {
     if (type !== "delivery") return "0";
-    if (order.orderType === "delivery" && order.freeDelivery) return "0";
     return String(settings?.deliveryCharges ?? 0);
   };
   const [dlvText, setDlvText] = useState(() =>
@@ -515,9 +517,6 @@ export function WebOrderConfirmDialog({
     deliveryCharges: dlvCharges,
   });
   const shownTotal = !canRun && order.confirmedTotal != null ? order.confirmedTotal : totals.total;
-  const mapUrl = order.deliveryLocation
-    ? googleMapsUrl(order.deliveryLocation.lat, order.deliveryLocation.lng)
-    : null;
 
   const receiptBase: Omit<ReceiptOptions, "order"> = {
     shopName: settings?.shopName ?? "Brovo Bites",
@@ -596,6 +595,12 @@ export function WebOrderConfirmDialog({
       }
       // This order's name leads; the previously saved one is kept as the customer's other name.
       const { name: finalName, alt: altName } = nameFor(customer);
+      // Changed at the counter (e.g. fixed on the call): the customer list shows it as the team's, not the website's.
+      const sameText = (a: string, b: string | undefined) =>
+        a.trim().replace(/\s+/g, " ") === (b ?? "").trim().replace(/\s+/g, " ");
+      const saleAddress = isDelivery ? cur.deliveryAddress.trim() : "";
+      const nameBy = finalName && !sameText(finalName, order.customerName) ? { nameBy: "counter" as const } : {};
+      const addressBy = saleAddress && !sameText(saleAddress, order.deliveryAddress) ? { addressBy: "counter" as const } : {};
 
       // 1. Claim on the server first: two counters can never both make this sale.
       let finalDlv = dlvCharges;
@@ -657,8 +662,9 @@ export function WebOrderConfirmDialog({
           orderType: isDelivery ? "delivery" : "pickup",
           ...(finalName ? { customerName: finalName } : {}),
           ...(altName ? { altCustomerName: altName } : {}),
+          ...nameBy,
           customerPhone: order.customerPhone,
-          ...(isDelivery && cur.deliveryAddress.trim() ? { deliveryAddress: cur.deliveryAddress.trim() } : {}),
+          ...(saleAddress ? { deliveryAddress: saleAddress, ...addressBy } : {}),
           taxAmount: order.taxAmount,
           taxPercent: order.taxPercent,
           deliveryCharges: finalDlv,
@@ -904,30 +910,10 @@ export function WebOrderConfirmDialog({
                 />
               </label>
             ) : null}
-            {isDelivery ? (
-              <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
-                {showEdit ? null : (
-                  <p className="wo-address">
-                    <bdi>{cur.deliveryAddress || "—"}</bdi>
-                  </p>
-                )}
-                {order.orderType !== "delivery" ? null : order.distanceKm != null ? (
-                  <span className="wo-meta" dir="ltr">
-                    {t("woDistanceKm").replace("{km}", String(order.distanceKm))}
-                  </span>
-                ) : (
-                  <span className="wo-meta">{t("woNoLocation")}</span>
-                )}
-                {order.orderType === "delivery" && order.freeDelivery ? (
-                  <span className="wo-free-chip">{t("woFreeDelivery")}</span>
-                ) : null}
-                {mapUrl ? (
-                  <a className="wo-map-link" href={mapUrl} target="_blank" rel="noopener noreferrer">
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>
-                    {t("woOpenMap")}
-                  </a>
-                ) : null}
-              </div>
+            {isDelivery && !showEdit ? (
+              <p className="wo-address mt-2">
+                <bdi>{cur.deliveryAddress || "—"}</bdi>
+              </p>
             ) : null}
             {showEdit ? (
               <label className="wo-edit-field mt-2.5">

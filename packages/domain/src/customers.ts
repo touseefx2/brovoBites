@@ -257,6 +257,9 @@ export interface CustomerOrderLike {
   /** Web order: the customer's previously saved name when the order came with another one — kept as another name. */
   altCustomerName?: string;
   deliveryAddress?: string;
+  /** Who wrote the name / address when not the sale's own source: a web sale's fixed at the counter. */
+  nameBy?: CustomerHistorySource;
+  addressBy?: CustomerHistorySource;
   branchId?: string;
 }
 
@@ -331,12 +334,12 @@ export function statsFromOrders(orders: readonly CustomerOrderLike[]): CustomerS
   const newest = dated[0]!;
   // Who wrote each name / address and when (the latest order that used it).
   const nameLog = historyMerge([
-    ...newestFirst.map((o) => ({ value: o.customerName ?? "", at: o.createdAt, by: orderSource(o) })),
+    ...newestFirst.map((o) => ({ value: o.customerName ?? "", at: o.createdAt, by: o.nameBy ?? orderSource(o) })),
     // The saved name a web order carried along: only if no order of theirs here has it.
     ...newestFirst.map((o) => ({ value: o.altCustomerName ?? "", at: "", by: orderSource(o) })),
   ]);
   const addressLog = historyMerge(
-    newestFirst.map((o) => ({ value: o.deliveryAddress ?? "", at: o.createdAt, by: orderSource(o) })),
+    newestFirst.map((o) => ({ value: o.deliveryAddress ?? "", at: o.createdAt, by: o.addressBy ?? orderSource(o) })),
     CUSTOMER_MAX_ADDRESSES,
   );
   return {

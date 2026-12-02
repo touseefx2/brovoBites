@@ -23,6 +23,7 @@ import {
   canRefundOrder,
   canRestoreOrder,
   restockKey,
+  fullRefundLife,
   canEditManagedUser,
   canDeactivateUser,
   canManageOwners,
@@ -187,6 +188,17 @@ describe("order window", () => {
     expect(restockKey("o1", null)).toBe("restock_o1");
     expect(restockKey("o1", 1)).toBe("restock_o1_r1");
     expect(restockKey("o1", 2)).toBe("restock_o1_r2");
+  });
+
+  it("fullRefundLife: the life the full refund was given in, not today's count", () => {
+    // Refund at life 0, then cancel + restore (count 1): the give-back was life 0.
+    expect(fullRefundLife([{ life: 0 }], 1)).toBe(0);
+    // Partial at life 0, rest refunded after a restore at life 1.
+    expect(fullRefundLife([{ life: 0 }, { life: 1 }], 1)).toBe(1);
+    // Old entries without a life: today's count.
+    expect(fullRefundLife([{}], 2)).toBe(2);
+    expect(fullRefundLife([], 1)).toBe(1);
+    expect(fullRefundLife(undefined, 0)).toBe(0);
   });
 
   it("staff cancel only own order until its business day ends", () => {

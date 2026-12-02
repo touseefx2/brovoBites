@@ -24,6 +24,9 @@ export interface QueuedOrder {
   customerName?: string;
   /** Web order: the name the customer typed when the saved name was kept (→ the customer's other names). */
   altCustomerName?: string;
+  /** Web order: the counter changed the customer's name / address at Confirm (history: by staff). */
+  nameBy?: "counter";
+  addressBy?: "counter";
   customerPhone?: string;
   deliveryAddress?: string;
   tableNumber?: string;
@@ -98,6 +101,9 @@ export type EnqueueCheckoutInput = {
   customerName?: string;
   /** Web order: the typed name when the saved one was kept (the customer's other names). */
   altCustomerName?: string;
+  /** Web order: the counter changed the customer's name / address at Confirm (history: by staff). */
+  nameBy?: "counter";
+  addressBy?: "counter";
   customerPhone?: string;
   deliveryAddress?: string;
   tableNumber?: string;

@@ -11,7 +11,7 @@ import type {
   ProductType,
   ProductVariation,
 } from "@bravobites/domain";
-import { dealLinePieces, packOfProduct, SHARED_MENU_ID } from "@bravobites/domain";
+import { dealLinePieces, dealPackLabel, packOfProduct, SHARED_MENU_ID } from "@bravobites/domain";
 import { useLocale } from "@/i18n/locale-context";
 import { fetchProducts, saveProduct } from "@/lib/firestore";
 import { getImageUploadProvider, uploadProductImage, deleteUploadedImage } from "@/lib/storage";
@@ -268,6 +268,15 @@ export function ProductForm({
           return;
         }
       }
+      for (const d of form.dealItems) {
+        if (isChoiceLine(d) || !d.productId || d.pieces === undefined || d.pieces >= 1) continue;
+        // An empty / 0 pieces box: refuse rather than save 1 piece.
+        const p = menuProducts.find((x) => x.id === d.productId);
+        if (p && packOfProduct(p) > 1) {
+          setError(t("dealPiecesNeedOne").replace("{label}", d.label.trim() || p.name));
+          return;
+        }
+      }
       const lines = form.dealItems.filter((d) => d.productId || d.label.trim());
       if (lines.length === 0) {
         setError(t("dealNeedsProducts"));
@@ -330,9 +339,11 @@ export function ProductForm({
                     // A pack item (wings, nuggets) is given in pieces: "4 Wings" of "Wings (6 pcs)".
                     const pack = p ? packOfProduct(p) : 0;
                     const counted = pack > 1 ? dealLinePieces(d.pieces ?? qty * pack, pack) : { qty };
+                    const label = d.label.trim() || p?.name || "";
                     const line: DealLineItem = {
                       productId: d.productId,
-                      label: d.label.trim() || p?.name || "",
+                      // Receipt, kitchen and menu print a pieces line by its name: it says the count.
+                      label: pack > 1 ? dealPackLabel(label, pack, counted.pieces) : label,
                       ...counted,
                     };
                     return line;

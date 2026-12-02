@@ -251,4 +251,18 @@ describe("deal choices — saved lines", () => {
     const picked = swapPicksInParts(menuNow, sold, [{ part: 1, productId: "fizz", qty: 1 }]);
     expect(swapPicksInParts(menuNow, picked, [{ part: 1, productId: "water", qty: 1 }])[2]).toMatchObject({ productId: "water" });
   });
+
+  it("a choice renamed since: the new pick replaces the old one (not two drinks)", () => {
+    const sold = dealPartsWithPicks(deal, [{ part: 1, productId: "cola", qty: 1 }])!;
+    const renamed: Product = {
+      ...deal,
+      dealItems: deal.dealItems.map((d) => (d.choices ? { ...d, label: "Cold Drink" } : d)),
+    };
+    expect(unpickedChoices(renamed, sold).map((g) => g.label)).toEqual(["Cold Drink"]);
+    expect(swapPicksInParts(renamed, sold, [{ part: 1, productId: "fizz", qty: 1 }])).toEqual([
+      { productId: "zinger", label: "Zinger Burger", qty: 1 },
+      { productId: "fizz", label: "Fizzup 350ml", qty: 1, choiceOf: "Cold Drink" },
+      { label: "Fries", qty: 1, noStock: true },
+    ]);
+  });
 });

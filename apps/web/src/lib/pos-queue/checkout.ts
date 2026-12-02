@@ -64,6 +64,8 @@ export async function enqueueCheckout(
     orderType: input.orderType,
     ...(customerName ? { customerName } : {}),
     ...(altCustomerName && customerName ? { altCustomerName } : {}),
+    ...(input.nameBy === "counter" && customerName ? { nameBy: "counter" as const } : {}),
+    ...(input.addressBy === "counter" && deliveryAddress ? { addressBy: "counter" as const } : {}),
     ...(customerPhone ? { customerPhone } : {}),
     ...(deliveryAddress ? { deliveryAddress } : {}),
     ...(tableNumber ? { tableNumber } : {}),

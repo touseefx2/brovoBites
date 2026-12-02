@@ -38,6 +38,22 @@ export function useSheetToastSlot(): HTMLElement | null {
 /** Open sheets, oldest first: Escape closes only the top one (a deal's choices over the basket). */
 const openSheets: object[] = [];
 
+/** What Tab can reach inside a sheet (shown, not disabled, not taken out with tabindex -1). */
+const TABBABLE = [
+  "a[href]",
+  "button:not([disabled])",
+  'input:not([disabled]):not([type="hidden"])',
+  "select:not([disabled])",
+  "textarea:not([disabled])",
+  "[tabindex]",
+]
+  .map((s) => `${s}:not([tabindex="-1"])`)
+  .join(",");
+
+function tabbables(panel: HTMLElement): HTMLElement[] {
+  return Array.from(panel.querySelectorAll<HTMLElement>(TABBABLE)).filter((el) => el.getClientRects().length > 0);
+}
+
 /**
  * A bottom sheet on phones, a centred panel on wide screens. Escape / the
  * backdrop / the close button close it; the page behind doesn't scroll while
@@ -95,7 +111,26 @@ export function BottomSheet({
     const me = {};
     openSheets.push(me);
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && openSheets[openSheets.length - 1] === me) onCloseRef.current();
+      if (openSheets[openSheets.length - 1] !== me) return;
+      if (e.key === "Escape") onCloseRef.current();
+      else if (e.key === "Tab" && panelRef.current) {
+        // aria-modal: Tab / Shift+Tab go round inside the top sheet, never to the page behind.
+        const panel = panelRef.current;
+        const list = tabbables(panel);
+        const at = document.activeElement;
+        if (!list.length) {
+          e.preventDefault();
+          panel.focus({ preventScroll: true });
+          return;
+        }
+        const first = list[0];
+        const last = list[list.length - 1];
+        const inside = at instanceof Node && panel.contains(at);
+        if (e.shiftKey ? !inside || at === first || at === panel : !inside || at === last) {
+          e.preventDefault();
+          (e.shiftKey ? last : first).focus();
+        }
+      }
     };
     document.addEventListener("keydown", onKey);
     return () => {

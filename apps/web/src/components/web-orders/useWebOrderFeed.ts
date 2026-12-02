@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isWebOrderMissed, type WebOrder } from "@bravobites/domain";
 import { getQueuedOrder } from "@/lib/pos-queue/db";
+import { keepUnknownFinish } from "@/lib/web-orders/finish-list";
 import { fetchWebOrderNow, onNewWebOrders, webOrdersNeedingFinish } from "@/lib/web-orders/pos";
 
 /**
@@ -122,8 +123,11 @@ export function useWebOrderFinish(uid: string | undefined, branchId: string, tri
       if (running) return;
       running = true;
       void webOrdersNeedingFinish(branchId, isQueued)
-        .then((orders) => {
-          if (alive) setState({ key, orders });
+        .then(({ orders, unknown }) => {
+          if (!alive) return;
+          // A check that failed (net blip) keeps the order: dropping it would hide
+          // Finish while offline and ring again when the net comes back.
+          setState((prev) => ({ key, orders: keepUnknownFinish(prev.key === key ? prev.orders : [], orders, unknown) }));
         })
         .catch(() => {})
         .finally(() => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dealLinePieces, dealParts, packOfProduct } from "./cart";
+import { dealLinePieces, dealPackLabel, dealParts, packOfProduct } from "./cart";
 import { stockUnitsOfPart } from "./inventory";
 import type { Product } from "./types";
 
@@ -37,6 +37,17 @@ describe("deal lines in pieces (wings, nuggets)", () => {
     expect(dealLinePieces(9, 6)).toEqual({ qty: 2, pieces: 9, pack: 6 });
     expect(dealLinePieces(12, 6)).toEqual({ qty: 2 });
     expect(dealLinePieces(3, 0)).toEqual({ qty: 3 });
+  });
+
+  it("a deal line's name carries its pieces (receipt, kitchen and menu print the name)", () => {
+    expect(dealPackLabel("Wings (6 pcs)", 6, 4)).toBe("Wings (4 pcs)");
+    expect(dealPackLabel("4 Nuggets", 6, 3)).toBe("Nuggets (3 pcs)");
+    expect(dealPackLabel("Hot Wings", 6, 4)).toBe("Hot Wings (4 pcs)");
+    // Whole packs: the pack's own count ("2x Wings (6 pcs)").
+    expect(dealPackLabel("Wings (4 pcs)", 6)).toBe("Wings (6 pcs)");
+    expect(dealPackLabel("4 Wings", 6)).toBe("Wings (6 pcs)");
+    expect(dealPackLabel("Wings (6 pcs)", 6)).toBe("Wings (6 pcs)");
+    expect(dealPackLabel("Hot Wings", 6)).toBe("Hot Wings");
   });
 
   it("a 4-wing deal sells 4 pieces: pcs stock −4, pack stock −1", () => {

@@ -447,18 +447,21 @@ export function forgetWebClaim(id: string): void {
 
 /**
  * Web orders this PC claimed whose sale is neither in this PC's queue nor on
- * the server: they need Finish. Settled claims are forgotten. `skipYoungerMs`
- * leaves a claim alone while its Confirm may still be running.
+ * the server: they need Finish (`orders`). Settled claims are forgotten.
+ * `unknown` = claims that couldn't be checked this time (offline / error): the
+ * caller keeps what it knew about them instead of dropping them.
+ * `skipYoungerMs` leaves a claim alone while its Confirm may still be running.
  */
 export async function webOrdersNeedingFinish(
   branchId: string,
   isQueued: (clientId: string) => Promise<boolean>,
   skipYoungerMs = 30_000,
-): Promise<WebOrder[]> {
+): Promise<{ orders: WebOrder[]; unknown: string[] }> {
   const claims = readClaims();
   writeClaims(claims); // drops expired entries
   const me = getPosDeviceId();
   const out: WebOrder[] = [];
+  const unknown: string[] = [];
   for (const [id, at] of Object.entries(claims)) {
     if (Date.now() - at < skipYoungerMs) continue;
     try {
@@ -475,14 +478,20 @@ export async function webOrdersNeedingFinish(
         continue;
       }
       const onServer = await webSaleOnServer(id);
-      if (onServer === true) forgetWebClaim(id);
-      if (onServer !== false) continue; // done, or can't tell (offline)
+      if (onServer === true) {
+        forgetWebClaim(id);
+        continue;
+      }
+      if (onServer === null) {
+        unknown.push(id); // can't tell (offline)
+        continue;
+      }
       out.push(parseWebOrder(snap.id, snap.data({ serverTimestamps: "estimate" })!));
     } catch {
-      /* offline / no access: try again next time */
+      unknown.push(id); // offline / no access: try again next time
     }
   }
-  return out;
+  return { orders: out, unknown };
 }
 
 /*

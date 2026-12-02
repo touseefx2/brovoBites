@@ -302,7 +302,8 @@ export type WebOrderPriceError =
   | { code: "too_many_lines" }
   | { code: "bad_qty"; productId: string }
   | { code: "unavailable"; productId: string }
-  | { code: "bad_size"; productId: string }
+  /** `variationId`: the size that was sent (none = the line had no size). */
+  | { code: "bad_size"; productId: string; variationId?: string }
   /** A deal pick that isn't one of the deal's options (or too many / too few of a part). */
   | { code: "bad_choice"; productId: string };
 
@@ -358,10 +359,10 @@ export function priceWebOrder(
     }
     if (p.type === "sized") {
       if (!l.variationId || !p.variations.some((v) => v.id === l.variationId)) {
-        return { ok: false, error: { code: "bad_size", productId: l.productId } };
+        return { ok: false, error: { code: "bad_size", productId: l.productId, ...(l.variationId ? { variationId: l.variationId } : {}) } };
       }
     } else if (l.variationId) {
-      return { ok: false, error: { code: "bad_size", productId: l.productId } };
+      return { ok: false, error: { code: "bad_size", productId: l.productId, variationId: l.variationId } };
     }
     const variationId = p.type === "sized" ? l.variationId : undefined;
     // Picks must be the deal's own options, each still on the menu. A part

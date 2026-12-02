@@ -5,7 +5,6 @@
 import type {
   WebOrderDeliveryPay,
   WebOrderLineInput,
-  WebOrderLocation,
   WebOrderPublicStatus,
   WebOrderType,
 } from "@bravobites/domain";
@@ -26,7 +25,6 @@ export interface PlaceWebOrderBody {
   name: string;
   phone: string;
   address?: string;
-  location?: WebOrderLocation;
   note?: string;
   lines: WebOrderLineInput[];
   /** Total the customer saw (without delivery). Different on the server → 409 price_changed. */
@@ -59,6 +57,9 @@ export type PlaceWebOrderResponse =
       productId?: string;
       /** For "unavailable": the deal is on sale, a picked item (drink…) of it is not. */
       choice?: boolean;
+      /** For "unavailable": only one size of it is gone — `variationId` (none = the line sent without a size). */
+      size?: boolean;
+      variationId?: string;
       /** For "closed": the hours, HH:mm. */
       openFrom?: string;
       openTo?: string;
@@ -91,6 +92,8 @@ export interface PublicWebOrderView {
   freeDelivery?: boolean;
   /** Set once confirmed. */
   deliveryCharges?: number;
+  /** Money off the counter gave on the sale (after Confirm); only when > 0. */
+  discountAmount?: number;
   deliveryPay?: WebOrderDeliveryPay;
   /** Final bill (confirmed). */
   confirmedTotal?: number;

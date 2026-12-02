@@ -1,5 +1,5 @@
 import { getAdminDb } from "@/lib/firebase/admin";
-import { parsePlaceWebOrderBody, WEB_ORDER_PLACE_MAX_BODY_BYTES } from "@/lib/server/web-order-body";
+import { parsePlaceWebOrderBody, WEB_ORDER_PLACE_MAX_BODY_BYTES, webOrderProductIds } from "@/lib/server/web-order-body";
 import { clientIp, ipRateKey, noStoreJson, readWebOrderRequest, webOrderIpBucket } from "@/lib/server/web-order-http";
 import { placeWebOrder } from "@/lib/server/web-order-place";
 import type { PlaceWebOrderResponse } from "@/lib/web-orders/api-types";
@@ -25,7 +25,9 @@ export async function POST(req: Request) {
     }
 
     const ip = clientIp(req.headers);
-    if (!webOrderIpBucket.take(ipRateKey(ip))) return res({ ok: false, code: "rate" }, 429);
+    // Every product named is a read (made-up ones too): one token per 5, like lookup.
+    const cost = Math.ceil(webOrderProductIds(parsed.value.lines).length / 5);
+    if (!webOrderIpBucket.take(ipRateKey(ip), undefined, cost)) return res({ ok: false, code: "rate" }, 429);
 
     const result = await placeWebOrder(getAdminDb(), parsed.value, ip);
     return res(result.body, result.status);

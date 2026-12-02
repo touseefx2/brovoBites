@@ -338,6 +338,8 @@ async function placeOrder(page: Page, sheet: Locator): Promise<string> {
   await page.waitForURL(/\/orders\/[A-Za-z0-9-]{16,40}$/, { timeout: 30_000 });
   const id = decodeURIComponent(new URL(page.url()).pathname.split("/").pop()!);
   await expect(statusChip(page)).toBeVisible({ timeout: 30_000 });
+  // The placed order's details (its note too) are not kept as a draft for the next order.
+  expect(await page.evaluate(() => sessionStorage.getItem("bravobites.web-draft.v1"))).toBeNull();
   return id;
 }
 

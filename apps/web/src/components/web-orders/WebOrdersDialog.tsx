@@ -312,7 +312,8 @@ export function WebOrdersDialog(props: Props) {
           : f === "ready"
             ? " is-ready"
             : "";
-    const steps = saleCancelled ? [] : woNextSteps(sold);
+    // No sale yet (needs Finish): no Ready / Picked up — Finish first, like the confirm dialog.
+    const steps = saleCancelled || needsFinish ? [] : woNextSteps(sold);
     return (
       <>
         <span className={`wo-status-chip${chip}`} data-testid="wo-state-chip">

@@ -271,16 +271,27 @@ export function swapPicksInParts(
       f.choiceOf ? sameName(f.choiceOf) === name : !f.productId && mine.some((g) => sameName(g.label) === sameName(f.label)),
     );
   };
-  const isChoice = (p: OrderItemPart) =>
-    p.choiceOf ? names.has(sameName(p.choiceOf)) : !p.productId && p.price == null && names.has(sameName(p.label));
+  /**
+   * The choice part (name) a sold part fills, if any. A pick of a choice part
+   * renamed since ("Chilled Drink" → "Cold Drink") goes by its option, so it is
+   * replaced, not kept beside the new pick (two drinks for one).
+   */
+  const choiceName = (p: OrderItemPart): string | undefined => {
+    if (!p.choiceOf) return !p.productId && p.price == null && names.has(sameName(p.label)) ? sameName(p.label) : undefined;
+    if (names.has(sameName(p.choiceOf))) return sameName(p.choiceOf);
+    if (!p.productId) return undefined;
+    const option = { productId: p.productId, variationId: p.variationId };
+    const g = groups.find((x) => x.options.some((o) => sameOption(o, option)));
+    return g ? sameName(g.label) : undefined;
+  };
   const out: OrderItemPart[] = [];
   const done = new Set<string>();
   for (const p of parts) {
-    if (!isChoice(p)) {
+    const name = choiceName(p);
+    if (name === undefined) {
       out.push(p);
       continue;
     }
-    const name = sameName(p.choiceOf ?? p.label);
     if (done.has(name)) continue;
     done.add(name);
     out.push(...freshFor(name));
@@ -328,6 +339,20 @@ export function dealLinePieces(pieces: number, pack: number): { qty: number; pie
   const n = Math.max(1, Math.floor(pieces) || 1);
   if (!(pack > 1) || n % pack === 0) return { qty: pack > 1 ? n / pack : n };
   return { qty: Math.max(1, Math.round(n / pack)), pieces: n, pack };
+}
+
+/**
+ * A pack item's deal-line name, carrying its count as receipts, the kitchen and
+ * the menu print it: loose pieces → "Wings (4 pcs)"; whole packs → the pack's
+ * own "(6 pcs)". A count the name had ("4 Wings", "Wings (6 pcs)") is replaced.
+ */
+export function dealPackLabel(label: string, pack: number, pieces?: number): string {
+  const name = label.trim();
+  const own = splitPack(name);
+  const bare = own.base.replace(/^\d+\s*x?\s+(?=\S)/i, "") || own.base;
+  if (pieces) return `${bare} (${pieces} pcs)`;
+  if (!(pack > 1) || (bare === own.base && (!own.pack || own.pack === pack))) return name;
+  return `${bare} (${pack} pcs)`;
 }
 
 /** "Nuggets (6 pcs)" / "Wings 6 Pc" → the bare name and pieces in the pack (0 = not a pack). */

@@ -72,9 +72,11 @@ import {
   computeOrderTotals,
   formatPkr,
   inventoryDocId,
+  isWebSale,
   lineTotal,
   isFullyRefunded,
   restockKey,
+  fullRefundLife,
   money,
   orderRefundableAmount,
   orderRefundedAmount,
@@ -790,6 +792,9 @@ export async function syncQueuedOrderToFirestore(params: {
   customerName?: string;
   /** Web order: the typed name when the saved one was kept (the customer's other names). */
   altCustomerName?: string;
+  /** Web order: the counter changed the customer's name / address at Confirm (history: by staff). */
+  nameBy?: "counter";
+  addressBy?: "counter";
   customerPhone?: string;
   deliveryAddress?: string;
   tableNumber?: string;
@@ -882,6 +887,8 @@ export async function syncQueuedOrderToFirestore(params: {
       orderType: params.orderType,
       ...(params.customerName ? { customerName: params.customerName } : {}),
       ...(params.customerName && params.altCustomerName ? { altCustomerName: params.altCustomerName } : {}),
+      ...(params.customerName && params.nameBy === "counter" ? { nameBy: "counter" } : {}),
+      ...(params.deliveryAddress && params.addressBy === "counter" ? { addressBy: "counter" } : {}),
       ...(params.customerPhone ? { customerPhone: params.customerPhone } : {}),
       // The phone as typed stays for the receipt; the key finds the customer's orders.
       ...(phoneKey(params.customerPhone) ? { customerKey: phoneKey(params.customerPhone) } : {}),
@@ -1139,6 +1146,17 @@ export async function updateOrderItems(params: {
     : shopNow().toISOString();
   const updatedBy = params.user.uid;
   const updatedByName = params.user.displayName || params.user.email;
+  const sameText = (a: string, b: string | undefined) =>
+    a.replace(/\s+/g, " ") === (b ?? "").trim().replace(/\s+/g, " ");
+  // A web sale's name / address changed here was written by staff (customer history: not the website).
+  const staffWrote = isWebSale(params.order)
+    ? {
+        ...(customerName && !sameText(customerName, params.order.customerName) ? { nameBy: "counter" } : {}),
+        ...(deliveryAddress && !sameText(deliveryAddress, params.order.deliveryAddress) ? { addressBy: "counter" } : {}),
+      }
+    : {};
+  // Moved to another number: the old number's saved name (altCustomerName) is not this customer's.
+  const movedNumber = phoneKey(customerPhone) !== phoneKey(params.order.customerPhone ?? "");
 
   params.signal?.throwIfAborted();
   if (!alreadyApplied) await setDoc(
@@ -1166,7 +1184,9 @@ export async function updateOrderItems(params: {
       customerName: customerName ? customerName : deleteField(),
       customerPhone: customerPhone ? customerPhone : deleteField(),
       customerKey: phoneKey(customerPhone) || deleteField(),
+      ...(movedNumber ? { altCustomerName: deleteField() } : {}),
       deliveryAddress: deliveryAddress ? deliveryAddress : deleteField(),
+      ...staffWrote,
       tableNumber: tableNumber ? tableNumber : deleteField(),
       updatedAt,
       updatedBy,
@@ -1747,8 +1767,9 @@ export async function undoRefund(params: {
         wasFull: wasFullDup,
         items: base.items,
         life: lifeNow,
-        // The life the full refund gave its stock back in (bumped by this undo).
-        prevLife: wasFullDup ? Math.max(0, lifeNow - 1) : lifeNow,
+        // The life the full refund gave its stock back in (on its entry; else
+        // the count before this undo bumped it).
+        prevLife: wasFullDup ? fullRefundLife(base.refunds, lifeNow - 1) : lifeNow,
         skippedDuplicate: true,
         before: orderLogSnapshot(base),
       };
@@ -1793,7 +1814,9 @@ export async function undoRefund(params: {
       wasFull,
       items: live.items,
       life,
-      prevLife: Number(data.restoredCount ?? 0),
+      // The life the full refund gave its stock back in — a cancel + restore
+      // since then moved restoredCount on, so read it off the refund entry.
+      prevLife: fullRefundLife(live.refunds, Number(data.restoredCount ?? 0)),
       skippedDuplicate: false,
       before: orderLogSnapshot(live),
     };

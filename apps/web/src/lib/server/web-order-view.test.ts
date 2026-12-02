@@ -116,7 +116,12 @@ describe("toPublicView", () => {
     assert.equal(edited.deliveryCharges, 100);
     const noCharge = view(o, { status: "completed", orderNumber: 41, total: 1300 });
     assert.equal(noCharge.deliveryCharges, 0);
+    assert.equal(noCharge.discountAmount, undefined);
     assert.equal(view(o).confirmedTotal, 1800);
+    // A discount given on the sale: its own row (subtotal + delivery − discount = total).
+    const discounted = view(o, { status: "completed", orderNumber: 41, total: 1250, deliveryCharges: 100, discountAmount: 200 });
+    assert.equal(discounted.discountAmount, 200);
+    assert.equal(discounted.confirmedTotal, 1250);
   });
 
   it("a sale matching the web order: its items, no 'updated' flag, the web note is not a line note", () => {

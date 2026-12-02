@@ -19,9 +19,7 @@ export const webOrderAdminDict = {
     woAdminHoursInvalid: "Enter valid order hours (From and To)",
     woAdminFreeKmLabel: "Free delivery within (km)",
     woAdminFreeKmHint:
-      "Measured in a straight line from the branch pin (Admin → Branches). Beyond it, the counter sets the delivery charge when confirming.",
-    woAdminPinLabel: "Branch pin used",
-    woAdminPinMissing: "No pin set — set it in Admin → Branches",
+      "Shown to customers at checkout as text only — nothing is measured. The counter sets the delivery charge for every order when confirming.",
   },
   ur: {
     woAdminSection: "آن لائن آرڈر (ویب سائٹ)",
@@ -38,8 +36,6 @@ export const webOrderAdminDict = {
     woAdminHoursInvalid: "آرڈر کے درست اوقات لکھیں (سے اور تک)",
     woAdminFreeKmLabel: "مفت ڈیلیوری (کتنے کلومیٹر تک)",
     woAdminFreeKmHint:
-      "برانچ کی پن (ایڈمن → برانچز) سے سیدھی لکیر میں ناپا جاتا ہے۔ اس سے آگے ڈیلیوری چارج کاؤنٹر آرڈر کنفرم کرتے وقت لگاتا ہے۔",
-    woAdminPinLabel: "استعمال ہونے والی برانچ پن",
-    woAdminPinMissing: "کوئی پن نہیں لگی — ایڈمن → برانچز میں لگائیں",
+      "یہ صرف چیک آؤٹ پر گاہک کو لکھا ہوا دکھتا ہے — فاصلہ ناپا نہیں جاتا۔ ہر آرڈر کا ڈیلیوری چارج کاؤنٹر آرڈر کنفرم کرتے وقت لگاتا ہے۔",
   },
 } as const;

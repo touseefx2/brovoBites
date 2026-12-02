@@ -289,29 +289,6 @@ html[data-pos-theme="dark"] .wo-onboard-later:hover:not(:disabled) {
   font-weight: 600;
   color: var(--bb-cream-100);
 }
-.wo-meta {
-  font-size: 0.75rem;
-  color: #d9bfa6;
-}
-.wo-free-chip {
-  border-radius: 999px;
-  padding: 0.1rem 0.55rem;
-  background: rgba(74, 222, 128, 0.16);
-  color: #86efac;
-  font-size: 0.6875rem;
-  font-weight: 800;
-}
-.wo-map-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  min-height: 28px;
-  font-size: 0.75rem;
-  font-weight: 700;
-  color: #f0b028;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
 .wo-note {
   margin: 0;
   border-inline-start: 3px solid #f0b028;

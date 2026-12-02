@@ -698,6 +698,8 @@ async function syncOne(q: QueuedOrder, user: AppUser, epoch: number): Promise<vo
         orderType: q.orderType,
         customerName: q.customerName,
         altCustomerName: q.altCustomerName,
+        nameBy: q.nameBy,
+        addressBy: q.addressBy,
         customerPhone: q.customerPhone,
         deliveryAddress: q.deliveryAddress,
         tableNumber: q.tableNumber,

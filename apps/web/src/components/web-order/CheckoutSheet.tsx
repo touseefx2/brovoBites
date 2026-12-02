@@ -56,13 +56,17 @@ import {
   clearCart,
   clearCartPicks,
   priceCart,
+  readCheckoutDraft,
+  usableDraft,
   rememberOrder,
   removeCartProduct,
+  removeCartSize,
   repickCartLine,
   saveCustomer,
   setCartNote,
   setCartQty,
   useWebCart,
+  writeCheckoutDraft,
   type PricedCart,
   type WebCartItem,
 } from "@/lib/web-orders/cart";
@@ -229,19 +233,29 @@ export default function CheckoutSheet({
   const [step, setStep] = useState<Step>("basket");
   /** Which way the last step change went (the slide comes from that side). */
   const [stepDir, setStepDir] = useState<"fwd" | "back" | null>(null);
-  // Last order's details on this phone (only ever this phone's own entry — never looked up by number).
-  const [orderType, setOrderType] = useState<WebOrderType>(customer?.orderType ?? "pickup");
-  const [name, setName] = useState(customer?.name ?? "");
-  const [phone, setPhone] = useState(customer?.phone ?? "");
-  const [address, setAddress] = useState(customer?.address ?? "");
-  const [note, setNote] = useState("");
+  // What was typed before the sheet last closed (this tab), else the last order's details on
+  // this phone (only ever this phone's own entry — never looked up by number).
+  const [draft] = useState(() => usableDraft(readCheckoutDraft(), customer));
+  const [orderType, setOrderType] = useState<WebOrderType>(draft?.orderType ?? customer?.orderType ?? "pickup");
+  const [name, setName] = useState(draft?.name ?? customer?.name ?? "");
+  const [phone, setPhone] = useState(draft?.phone ?? customer?.phone ?? "");
+  const [address, setAddress] = useState(draft?.address ?? customer?.address ?? "");
+  const [note, setNote] = useState(draft?.note ?? "");
   const [branchPick, setBranchPick] = useState<string>("");
   /**
    * Returning customer: name + number sit in a compact "Ordering as" card until
    * "Change" (or a name / number error) opens the fields. A first order shows them.
    */
-  const [contactOpen, setContactOpen] = useState(() => !(customer?.name && customer?.phone));
+  const [contactOpen, setContactOpen] = useState(() => draft?.contactOpen || !(customer?.name && customer?.phone));
   const contactCollapsed = !contactOpen && customer != null;
+  // Kept while typing: closing the sheet (X, backdrop, "See the menu") unmounts it.
+  // Not after the order went in: saving the customer changes the saved number, which
+  // re-runs this — the placed order's details (its note too) must not come back next time.
+  const placedRef = useRef(false);
+  useEffect(() => {
+    if (placedRef.current) return;
+    writeCheckoutDraft({ orderType, name, phone, address, note, contactOpen, basePhone: customer?.phone ?? "" });
+  }, [orderType, name, phone, address, note, contactOpen, customer?.phone]);
   const [fieldErr, setFieldErr] = useState<WebOrderCustomerError | null>(null);
   const [submitError, setSubmitError] = useState<SubmitError | null>(null);
   const [busy, setBusy] = useState(false);
@@ -489,6 +503,7 @@ export default function CheckoutSheet({
         total: data.total,
         orderType: c.orderType,
       });
+      placedRef.current = true;
       saveCustomer({
         name: c.name,
         phone: c.phone,
@@ -497,6 +512,7 @@ export default function CheckoutSheet({
       });
       clearAttempt();
       clearCart();
+      writeCheckoutDraft(null);
       // Allowed (now or when they answer): alerts for this order, no second ask.
       pushAfterPlace(data.id, attempt.secret);
       // ?placed=1: the status page offers order alerts up front (then drops the flag).
@@ -520,7 +536,10 @@ export default function CheckoutSheet({
         break;
       case "unavailable": {
         const pid = data.productId ?? "";
-        const gone = productById.get(pid)?.name || priced.lines.find((l) => l.productId === pid)?.productName;
+        // Only one size gone: name that size and drop only its lines (the other sizes stay).
+        const sizeLine = data.size ? priced.lines.find((l) => l.productId === pid && l.variationId === data.variationId) : undefined;
+        const goneName = productById.get(pid)?.name || priced.lines.find((l) => l.productId === pid)?.productName;
+        const gone = goneName && sizeLine?.variationLabel ? `${goneName} (${sizeLine.variationLabel})` : goneName;
         invalidate();
         // A deal sent with picks: most likely a picked drink (…) went off the menu. The
         // deal stays; its picks go and the basket asks for them again (fresh menu).
@@ -530,7 +549,8 @@ export default function CheckoutSheet({
           setSubmitError({ message: t("woErrChoiceGone").replace("{name}", gone || t("woErrUnavailableItem")), whatsapp: false });
           break;
         }
-        if (pid) removeCartProduct(pid);
+        if (pid && data.size) removeCartSize(pid, data.variationId);
+        else if (pid) removeCartProduct(pid);
         setSubmitError({
           message: t("woErrUnavailable").replace("{name}", gone || t("woErrUnavailableItem")),
           whatsapp: false,

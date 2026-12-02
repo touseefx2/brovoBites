@@ -148,14 +148,19 @@ test("nuggets stocked in pieces: 12 pcs sale → −12, 2 loose in a custom deal
       .toBe(3);
 
     await pos.goto();
+    await pos.waitCounterReady();
+    // The POS shows this browser's saved menu first; the live one (the deal now 3 pieces)
+    // follows within a moment — add only then, or the old 4-piece deal is sold.
+    await page.waitForTimeout(3_000);
     await pos.addProduct(DEAL);
     const menuBuyer = tag("pcs-menu");
     await pos.checkout({ customer: menuBuyer, print: false });
     const menuSale = await waitForOne("orders", { customerName: menuBuyer }, (d) => isTimestamp(d.data.syncedAtServer), 90_000);
     await expect.poll(stock, { timeout: 45_000 }).toBe(85);
     cleanup.push(`stockMovements/${menuSale.id}__${id}`);
+    // The saved name says the new count, so the receipt / kitchen print "Nuggets (3 pcs)".
     expect((menuSale.data.items as { parts?: unknown[] }[])[0]!.parts).toEqual([
-      { productId: id, label: "4 Nuggets", qty: 1, pieces: 3, pack: 6 },
+      { productId: id, label: "Nuggets (3 pcs)", qty: 1, pieces: 3, pack: 6 },
     ]);
     await context.close();
   } finally {

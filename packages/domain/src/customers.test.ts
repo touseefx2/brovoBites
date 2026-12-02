@@ -230,6 +230,20 @@ describe("statsFromOrders", () => {
       { value: "House 1", at: "2026-11-21T10:00:00Z", by: "counter" },
     ]);
   });
+  it("history: a web sale's name / address the counter fixed is the team's, not the customer's", () => {
+    const s = statsFromOrders([
+      o("web_x", "2026-11-23T10:00:00Z", { customerName: "Ali Raza", nameBy: "counter", deliveryAddress: "House 12, St 4", addressBy: "counter" }),
+      o("web_y", "2026-11-22T10:00:00Z", { customerName: "Ali", deliveryAddress: "Flat 9" }),
+    ]);
+    expect(s?.nameLog.map((e) => [e.value, e.by])).toEqual([
+      ["Ali Raza", "counter"],
+      ["Ali", "web"],
+    ]);
+    expect(s?.addressLog.map((e) => [e.value, e.by])).toEqual([
+      ["House 12, St 4", "counter"],
+      ["Flat 9", "web"],
+    ]);
+  });
   it("same phone: the latest order's name and address lead, the earlier ones stay as history", () => {
     const s = statsFromOrders([
       o("a", "2026-11-21T10:00:00Z", { customerName: "Ali Khan", deliveryAddress: "House 1" }),

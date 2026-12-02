@@ -8,10 +8,8 @@ import {
   WEB_ORDER_ID_RE,
   WEB_ORDER_LIMITS,
   WEB_ORDER_REF_RE,
-  isValidLatLng,
   type DealPick,
   type WebOrderLineInput,
-  type WebOrderLocation,
   type WebOrderType,
 } from "@bravobites/domain";
 
@@ -39,6 +37,17 @@ const RAW_CAP = {
 export const WEB_ORDER_MAX_LINE_PICKS = 20;
 /** A deal's part index — far above any real deal, only stops absurd numbers. */
 const MAX_PICK_PART = 999;
+/**
+ * Different products (lines + their deal picks) one order may name — more than
+ * any menu has. Each one is a Firestore read (made-up ids too), so without it
+ * one body of 300 lines x 20 picks could make ~6,300 reads.
+ */
+export const WEB_ORDER_MAX_PRODUCT_IDS = WEB_ORDER_LIMITS.maxLines;
+
+/** Every different product id an order names (lines and deal picks): one read each. */
+export function webOrderProductIds(lines: readonly WebOrderLineInput[]): string[] {
+  return [...new Set(lines.flatMap((l) => [l.productId, ...(l.picks ?? []).map((p) => p.productId)]))];
+}
 
 /*
  * Largest Place-order body a VALID order can be, worked out from the limits
@@ -67,9 +76,6 @@ const ORDER_FIELDS_BYTES = 4 * 1024 + (RAW_CAP.name + RAW_CAP.phone + RAW_CAP.ad
 /** Largest body POST /api/public/web-order reads: the biggest order the limits allow. */
 export const WEB_ORDER_PLACE_MAX_BODY_BYTES = ORDER_FIELDS_BYTES + WEB_ORDER_LIMITS.maxLines * longestLineBytes;
 
-/** Phone GPS can report thousands of metres indoors; beyond this it is junk. */
-const MAX_ACCURACY_M = 100_000;
-
 export interface PlaceWebOrderInput {
   requestId: string;
   secret: string;
@@ -78,7 +84,6 @@ export interface PlaceWebOrderInput {
   name: string;
   phone: string;
   address: string;
-  location: WebOrderLocation | null;
   note: string;
   lines: WebOrderLineInput[];
   expectedTotal: number;
@@ -95,16 +100,6 @@ const absent = (v: unknown) => v === undefined || v === null;
 function optStr(v: unknown, cap: number): string | null {
   if (absent(v)) return "";
   return typeof v === "string" && v.length <= cap ? v : null;
-}
-
-function parseLocation(v: unknown): WebOrderLocation | null | undefined {
-  if (absent(v)) return null;
-  if (!isObj(v)) return undefined;
-  const { lat, lng, accuracyM } = v;
-  if (!isValidLatLng(lat, lng)) return undefined;
-  if (typeof accuracyM !== "number" || !Number.isFinite(accuracyM)) return undefined;
-  if (accuracyM < 0 || accuracyM > MAX_ACCURACY_M) return undefined;
-  return { lat: lat as number, lng: lng as number, accuracyM };
 }
 
 /**
@@ -155,6 +150,10 @@ function parseLine(v: unknown): WebOrderLineInput | null {
  * POST /api/public/web-order body. Unknown top-level keys are ignored (an
  * older / newer website build may send more). The honeypot ("website") filled
  * in → invalid with no field, so a bot learns nothing.
+ *
+ * `location` is ignored too: the website no longer sends one (no GPS button),
+ * and a hand-made one must not mark an order "Free delivery" / set the
+ * counter's charge to 0. The counter sets the charge at Confirm.
  */
 export function parsePlaceWebOrderBody(raw: unknown): BodyResult<PlaceWebOrderInput> {
   if (!isObj(raw)) return { ok: false };
@@ -178,9 +177,6 @@ export function parsePlaceWebOrderBody(raw: unknown): BodyResult<PlaceWebOrderIn
   if (address === null) return { ok: false, field: "address" };
   const note = optStr(b.note, RAW_CAP.note);
   if (note === null) return { ok: false, field: "note" };
-  const location = parseLocation(b.location);
-  if (location === undefined) return { ok: false, field: "location" };
-
   if (!Array.isArray(b.lines) || b.lines.length === 0 || b.lines.length > WEB_ORDER_LIMITS.maxLines) {
     return { ok: false, field: "lines" };
   }
@@ -190,6 +186,7 @@ export function parsePlaceWebOrderBody(raw: unknown): BodyResult<PlaceWebOrderIn
     if (!line) return { ok: false, field: "lines" };
     lines.push(line);
   }
+  if (webOrderProductIds(lines).length > WEB_ORDER_MAX_PRODUCT_IDS) return { ok: false, field: "lines" };
 
   if (typeof b.expectedTotal !== "number" || !Number.isFinite(b.expectedTotal)) {
     return { ok: false, field: "expectedTotal" };
@@ -207,9 +204,8 @@ export function parsePlaceWebOrderBody(raw: unknown): BodyResult<PlaceWebOrderIn
       orderType: b.orderType,
       name,
       phone,
-      // Pickup has no address / location — never stored.
+      // Pickup has no address — never stored.
       address: b.orderType === "delivery" ? address : "",
-      location: b.orderType === "delivery" ? location : null,
       note,
       lines,
       expectedTotal: b.expectedTotal,
