@@ -161,7 +161,13 @@ export function OrderWatcher() {
         const href = `/orders/${encodeURIComponent(a.id)}`;
         const here = pathname === href;
         return (
-          <div key={a.key} className="wo-toast" data-status={a.status} data-testid="wo-toast">
+          <div
+            key={a.key}
+            className="wo-toast"
+            data-status={a.status}
+            {...(a.kind ? { "data-kind": a.kind } : {})}
+            data-testid="wo-toast"
+          >
             <span className="wo-toast-icon" aria-hidden>
               <ToastIcon status={a.status} />
             </span>

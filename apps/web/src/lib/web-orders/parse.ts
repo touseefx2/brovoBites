@@ -2,13 +2,15 @@
  * `webOrders/{id}` doc → WebOrder. Works for both SDKs (client and Admin):
  * any value with `toDate()` is a Firestore Timestamp.
  */
-import type {
-  CartLine,
-  WebOrder,
-  WebOrderCancelReason,
-  WebOrderDeliveryPay,
-  WebOrderFulfilment,
-  WebOrderLocation,
+import {
+  cleanWebOrderBillLines,
+  type CartLine,
+  type WebOrder,
+  type WebOrderCancelReason,
+  type WebOrderDeliveryPay,
+  type WebOrderFulfilment,
+  type WebOrderLocation,
+  type WebOrderType,
 } from "@bravobites/domain";
 
 type Data = Record<string, unknown>;
@@ -32,6 +34,11 @@ export function tsToIso(v: unknown): string | undefined {
 const str = (v: unknown) => (typeof v === "string" ? v : "");
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
 const optNum = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+/** A money amount of the Confirm snapshot: a number >= 0, else absent. */
+const optAmount = (v: unknown) => {
+  const n = optNum(v);
+  return n != null && n >= 0 ? n : undefined;
+};
 
 function parseLocation(v: unknown): WebOrderLocation | undefined {
   const o = v as Data | null;
@@ -47,6 +54,7 @@ export function parseWebOrder(id: string, d: Data): WebOrder {
   const handledAt = tsToIso(d.handledAt);
   const fulfilledAt = tsToIso(d.fulfilledAt);
   const loc = parseLocation(d.deliveryLocation);
+  const confirmedLines = cleanWebOrderBillLines(d.confirmedLines);
   return {
     id,
     branchId: str(d.branchId),
@@ -79,6 +87,13 @@ export function parseWebOrder(id: string, d: Data): WebOrder {
       ? { deliveryPay: d.deliveryPay as WebOrderDeliveryPay }
       : {}),
     ...(optNum(d.confirmedTotal) != null ? { confirmedTotal: optNum(d.confirmedTotal) } : {}),
+    ...(confirmedLines ? { confirmedLines } : {}),
+    ...(optAmount(d.confirmedSubtotal) != null ? { confirmedSubtotal: optAmount(d.confirmedSubtotal) } : {}),
+    ...(optAmount(d.confirmedTaxAmount) != null ? { confirmedTaxAmount: optAmount(d.confirmedTaxAmount) } : {}),
+    ...(optAmount(d.confirmedDiscount) != null ? { confirmedDiscount: optAmount(d.confirmedDiscount) } : {}),
+    ...(d.confirmedOrderType === "pickup" || d.confirmedOrderType === "delivery"
+      ? { confirmedOrderType: d.confirmedOrderType as WebOrderType }
+      : {}),
     ...(CANCEL_REASONS.has(str(d.cancelReason)) ? { cancelReason: str(d.cancelReason) as WebOrderCancelReason } : {}),
     ...(d.fulfilment === "ready" || d.fulfilment === "out" || d.fulfilment === "done"
       ? { fulfilment: d.fulfilment as WebOrderFulfilment }

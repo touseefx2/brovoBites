@@ -68,11 +68,12 @@ html:has(body .landing) body {
     box-shadow 0.25s var(--bb-ease-out);
 }
 
-/* Near-opaque instead of a backdrop blur: a blurred sticky bar re-rasterises on every
-   scroll frame (and on every Ken Burns frame of the hero behind it). */
+/* Fully opaque (no backdrop blur: a blurred sticky bar re-rasterises on every scroll
+   frame, and on every Ken Burns frame of the hero behind it). Even 3% see-through
+   let prices and photos ghost behind the logo and the chips. */
 .landing-nav-solid {
-  background: rgba(25, 13, 9, 0.97);
-  background: color-mix(in srgb, var(--bb-brown-900) 97%, transparent);
+  background: rgb(25, 13, 9);
+  background: var(--bb-brown-900);
   box-shadow:
     0 1px 0 var(--bb-line-on-dark),
     0 10px 30px rgba(0, 0, 0, 0.35);
@@ -2762,6 +2763,14 @@ html[lang="ur"] .landing-cat-header-meta {
   font-size: 0.875rem;
 }
 
+/* Urdu loses its dots and joins under 13px on cheap screens: the category chips
+   ("ڈیلز", 12px on phones) and the footer's small labels. The chip keeps its
+   40px min-height, so the sticky nav (and the scroll offsets measured from it) stays. */
+html[lang="ur"] .landing-cat-link,
+html[lang="ur"] .landing-footer-social-label {
+  font-size: 0.8125rem;
+}
+
 html[lang="ur"] .landing-section-title,
 html[lang="ur"] .landing-order-title,
 html[lang="ur"] .landing-cat-header-text h3,
@@ -2898,6 +2907,13 @@ html[lang="ur"] .landing-section-copy {
 
   .landing-nav .lang-toggle-label-short {
     display: inline;
+  }
+
+  /* English mode: "EN · اردو" — the customer who reads only Urdu sees their language. */
+  .landing-nav .lang-toggle-label-hint {
+    display: inline;
+    white-space: pre;
+    opacity: 0.85;
   }
 
   .landing-login {
@@ -3167,8 +3183,7 @@ html[lang="ur"] .landing-section-copy {
 }
 
 .landing-deal-qty {
-  display: inline-block;
-  margin-inline-end: 0.3rem;
+  display: inline-block; /* the gap to the name is a real space (LandingPage), same in en and ur */
   font-weight: 800;
   font-variant-numeric: tabular-nums;
   color: var(--bb-cream-100);

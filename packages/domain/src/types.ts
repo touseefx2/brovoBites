@@ -417,6 +417,16 @@ export interface ShopSettings {
   onlineOrderTo: string;
   /** Free delivery within this many km of the branch pin (straight line). */
   freeDeliveryKm: number;
+  /**
+   * Website anti-abuse (Admin → Landing). 0 = no limit. Orders from one
+   * internet connection (IP) still waiting for the counter (not yet confirmed /
+   * cancelled / Missed).
+   */
+  webOrderIpWaitingMax: number;
+  /** Website orders from one internet connection in the last hour. 0 = no limit. */
+  webOrderIpHourMax: number;
+  /** Website orders for one phone number still waiting for the counter. 0 = no limit. */
+  webOrderPhoneWaitingMax: number;
 }
 
 export const DEFAULT_SETTINGS: ShopSettings = {
@@ -444,6 +454,9 @@ export const DEFAULT_SETTINGS: ShopSettings = {
   onlineOrderFrom: "15:00",
   onlineOrderTo: "03:00",
   freeDeliveryKm: 2,
+  webOrderIpWaitingMax: 4,
+  webOrderIpHourMax: 12,
+  webOrderPhoneWaitingMax: 2,
 };
 
 export const DEFAULT_BRANCH_ID = "main";

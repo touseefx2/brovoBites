@@ -166,8 +166,15 @@ html[lang="ur"] .admin-mobile-role {
   padding-block: 0;
 }
 
-.lang-toggle-label-short {
+.lang-toggle-label-short,
+.lang-toggle-label-hint {
   display: none;
+}
+
+/* "اردو" in the menu / pill: the Urdu face (the Latin rule above would hand it to a system font). */
+.lang-toggle-root [lang="ur"] {
+  font-family: var(--font-ur), var(--font-en), system-ui, sans-serif !important;
+  font-size: 1.08em;
 }
 
 .lang-toggle-btn svg {

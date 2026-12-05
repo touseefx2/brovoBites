@@ -5,13 +5,16 @@
  * parts ("Chilled Drink": Cola Next / Fizzup / Water) before it goes in the
  * basket — or, from the basket's "Change", picks again. One section per
  * choice: one to pick → big radio rows (a tap selects); "Pick 2" → − n + per
- * option. The button stays off (and says what is missing) until every choice
- * is picked in full. Only options on the loaded menu are offered; a choice
+ * option. Until every choice is picked in full the button says what is missing
+ * and adds nothing; a tap on it scrolls to that choice, flashes its "Pick N"
+ * and says "Choose … first" (aria-disabled, not disabled: a disabled button
+ * gives no answer to the tap, and keyboard / screen-reader users skip it).
+ * Only options on the loaded menu are offered; a choice
  * left with one option is picked already (see dealChoicePlan).
  * The pick goes in the order linked to the item: it prints on the kitchen slip
  * and that bottle comes off stock.
  */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { formatPkr, WEB_ORDER_LIMITS, type DealChoiceGroup, type DealChoiceOption, type DealPick, type Product } from "@bravobites/domain";
 import { useLocale } from "@/i18n/locale-context";
 import { resolveProductImage } from "@/lib/menu-images";
@@ -67,6 +70,24 @@ export function DealChoiceSheet({
   const plan = useMemo(() => dealChoicePlan(product, byId), [product, byId]);
   const [picks, setPicks] = useState<DealPick[]>(() => startPicks(plan, current));
   const missing = firstMissing(plan, picks);
+  /** A tap on the button while a choice is missing: which group to flash (n restarts the flash). */
+  const [nudge, setNudge] = useState<{ part: number; n: number } | null>(null);
+  const groupsRef = useRef<HTMLDivElement>(null);
+  const nudgeOn = nudge !== null && missing !== null && missing.part === nudge.part;
+
+  useEffect(() => {
+    if (!nudge) return;
+    const id = window.setTimeout(() => setNudge(null), 2600);
+    return () => window.clearTimeout(id);
+  }, [nudge]);
+
+  /** Bring the missing choice into view (it can be below the fold on a big deal) and flash it. */
+  const showMissing = (g: DealChoiceGroup) => {
+    setNudge((cur) => ({ part: g.part, n: (cur?.n ?? 0) + 1 }));
+    const section = groupsRef.current?.querySelector<HTMLElement>(`[data-choice-part="${g.part}"]`);
+    const still = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    section?.scrollIntoView({ block: "nearest", behavior: still ? "auto" : "smooth" });
+  };
 
   const photoOf = (o: DealChoiceOption) => {
     const p = byId.get(o.productId);
@@ -76,12 +97,17 @@ export function DealChoiceSheet({
   const groupHead = (g: DealChoiceGroup) => {
     const got = groupPicked(picks, g.part);
     const done = got === g.qty;
+    const flash = nudgeOn && nudge?.part === g.part;
     return (
       <div className="wo-choice-head">
         <h3 id={`wo-choice-${g.part}`} className="wo-choice-label">
           <bdi>{g.label}</bdi>
         </h3>
-        <span className={`wo-choice-need${done ? " is-done" : ""}`}>
+        <span
+          // A new key per tap restarts the flash.
+          key={flash ? `nudge-${nudge?.n}` : "need"}
+          className={`wo-choice-need${done ? " is-done" : ""}${flash ? " is-nudge" : ""}`}
+        >
           {done ? <CheckIcon /> : null}
           {g.qty > 1 ? (
             <>
@@ -142,7 +168,7 @@ export function DealChoiceSheet({
                   className="wo-stepper-btn"
                   onClick={() => setPicks((cur) => setPickQty(cur, g.part, o, pickedQty(cur, g.part, o) - 1))}
                   disabled={n <= 0}
-                  aria-label={t("woOneLess")}
+                  aria-label={t("woOneLessOf").replace("{name}", o.label)}
                 >
                   <MinusIcon />
                 </button>
@@ -158,7 +184,7 @@ export function DealChoiceSheet({
                     )
                   }
                   disabled={full || n >= WEB_ORDER_LIMITS.maxQty}
-                  aria-label={t("woOneMore")}
+                  aria-label={t("woOneMoreOf").replace("{name}", o.label)}
                 >
                   <PlusIcon />
                 </button>
@@ -175,6 +201,8 @@ export function DealChoiceSheet({
     : mode === "add"
       ? t("woChooseAdd")
       : t("dealChooseSave");
+  // "Choose Dips 1/2": how far a pick-several choice is.
+  const missingGot = missing && missing.qty > 1 ? groupPicked(picks, missing.part) : null;
 
   return (
     <BottomSheet
@@ -188,31 +216,56 @@ export function DealChoiceSheet({
       onClose={onClose}
       className="wo-choice-sheet"
       footer={
-        <button
-          type="button"
-          className="wo-primary"
-          disabled={missing !== null}
-          onClick={(e) => {
-            if (firstMissing(plan, picks)) return;
-            const add = () => onConfirm(picks);
-            if (guard) guard(e.currentTarget, add);
-            else add();
-          }}
-          data-wo-fly={mode === "add" ? product.id : undefined}
-          data-testid="wo-choice-confirm"
-        >
-          <span>{buttonText}</span>
-          {mode === "add" && !missing ? (
-            <span className="wo-choice-price" dir="ltr">
-              · {formatPkr(product.basePrice)}
-            </span>
-          ) : null}
-        </button>
+        <div className="wo-choice-foot">
+          {/* Always there (empty until needed), so a screen reader hears the message when it appears. */}
+          <p className="wo-choice-hint" role="status" data-testid="wo-choice-hint">
+            {nudgeOn && missing ? t("woChooseMissing").replace("{label}", missing.label) : ""}
+          </p>
+          <button
+            type="button"
+            className="wo-primary"
+            aria-disabled={missing !== null ? true : undefined}
+            onClick={(e) => {
+              const gap = firstMissing(plan, picks);
+              if (gap) {
+                showMissing(gap);
+                return;
+              }
+              const add = () => onConfirm(picks);
+              if (guard) guard(e.currentTarget, add);
+              else add();
+            }}
+            // Only a tap that adds flies to the basket.
+            data-wo-fly={mode === "add" && !missing ? product.id : undefined}
+            data-testid="wo-choice-confirm"
+          >
+            <span>{buttonText}</span>
+            {missingGot !== null && missing ? (
+              <span className="wo-choice-count" dir="ltr">
+                {missingGot}/{missing.qty}
+              </span>
+            ) : null}
+            {mode === "add" && !missing ? (
+              <>
+                {/* The dot outside the LTR price: in Urdu it sat at the far edge ("· Rs 1,399 …"). */}
+                <span aria-hidden="true">·</span>
+                <span className="wo-choice-price" dir="ltr">
+                  {formatPkr(product.basePrice)}
+                </span>
+              </>
+            ) : null}
+          </button>
+        </div>
       }
     >
-      <div className="wo-choice-groups">
+      <div className="wo-choice-groups" ref={groupsRef}>
         {plan.ask.map((g) => (
-          <section key={g.part} className="wo-choice-group" aria-labelledby={`wo-choice-${g.part}`}>
+          <section
+            key={g.part}
+            className={`wo-choice-group${nudgeOn && nudge?.part === g.part ? " is-nudge" : ""}`}
+            aria-labelledby={`wo-choice-${g.part}`}
+            data-choice-part={g.part}
+          >
             {groupHead(g)}
             {g.qty > 1 ? multi(g) : single(g)}
           </section>

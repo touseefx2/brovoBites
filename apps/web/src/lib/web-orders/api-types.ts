@@ -3,6 +3,7 @@
  * The browser never sends prices; the server re-prices from the menu.
  */
 import type {
+  WebOrderBillLine,
   WebOrderDeliveryPay,
   WebOrderLineInput,
   WebOrderPublicStatus,
@@ -83,8 +84,12 @@ export interface PublicWebOrderView {
   /** The shop's WhatsApp number (settings), as on the rest of the site; may be empty. */
   whatsappNumber?: string;
   createdAt: string;
-  /** Once the sale (orders/web_<id>) exists: the sale's items; before that, what was sent. */
-  lines: { name: string; size?: string; qty: number; lineTotal: number; note?: string }[];
+  /**
+   * Once the sale (orders/web_<id>) exists: the sale's items; confirmed but the
+   * sale not on the server yet: the snapshot taken at Confirm (confirmedLines);
+   * before that, what was sent. Deal lines carry their contents (`parts`).
+   */
+  lines: WebOrderBillLine[];
   subtotal: number;
   taxAmount: number;
   /** Total without delivery, as placed. */
@@ -102,7 +107,7 @@ export interface PublicWebOrderView {
   /** ISO — confirmed time + ready-in minutes. */
   readyAt?: string;
   cancelReason?: string;
-  /** The sale's items / type differ from what the customer sent (changed at the counter, after a call). */
+  /** The items / type (sale, else the Confirm snapshot) differ from what the customer sent — deal contents included. */
   updatedByRestaurant?: boolean;
 }
 

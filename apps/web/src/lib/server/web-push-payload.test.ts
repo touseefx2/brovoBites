@@ -13,7 +13,14 @@ import {
   readSavedSubscriptions,
   type SavedPushSubscription,
 } from "./web-push-body";
-import { shopClockTime, webOrderPushPayload, webOrderPushTitle } from "./web-push-payload";
+import {
+  WEB_ORDER_UPDATED_TITLE,
+  WEB_ORDER_UPDATED_UR,
+  shopClockTime,
+  webOrderPushPayload,
+  webOrderPushTitle,
+  webPushNews,
+} from "./web-push-payload";
 
 const ID = "abcdEFGH-1234-5678";
 const SECRET = "s".repeat(40);
@@ -159,5 +166,36 @@ describe("saved subscriptions", () => {
     assert.equal(isGonePushStatus(429), false);
     assert.equal(isGonePushStatus(500), false);
     assert.equal(isGonePushStatus(undefined), false);
+  });
+});
+
+describe("'Your order was updated' push", () => {
+  it("English title, the Urdu line in the body, same tag as the status pushes", () => {
+    const p = webOrderPushPayload({ id: ID, status: "ready", orderType: "pickup", branchName: "Main", orderNumber: 41, updated: true });
+    assert.deepEqual(p, {
+      title: WEB_ORDER_UPDATED_TITLE,
+      body: `Brovo Bites Main · Order #41\n${WEB_ORDER_UPDATED_UR}`,
+      url: `/orders/${ID}`,
+      tag: `wo-${ID}`,
+    });
+    assert.equal(WEB_ORDER_UPDATED_TITLE, "Your order was updated");
+  });
+
+  it("nothing to update before Confirm or once cancelled", () => {
+    for (const status of ["waiting", "expired", "cancelled"] as const) {
+      assert.equal(webOrderPushPayload({ id: ID, status, orderType: "pickup", updated: true }), null);
+    }
+  });
+
+  it("webPushNews: a new status wins; same status + another bill = updated; else nothing", () => {
+    assert.equal(webPushNews({ status: "confirmed", billSig: "a" }, undefined, null), "status");
+    assert.equal(webPushNews({ status: "ready", billSig: "b" }, "confirmed", "a"), "status");
+    assert.equal(webPushNews({ status: "confirmed", billSig: "b" }, "confirmed", "a"), "updated");
+    // Repeat call, nothing new: no push (no loop).
+    assert.equal(webPushNews({ status: "confirmed", billSig: "a" }, "confirmed", "a"), null);
+    // No fingerprint kept yet: not news (it just starts being kept).
+    assert.equal(webPushNews({ status: "confirmed", billSig: "b" }, "confirmed", null), null);
+    // No bill (cancelled): only the status counts.
+    assert.equal(webPushNews({ status: "cancelled", billSig: null }, "cancelled", "a"), null);
   });
 });

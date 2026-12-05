@@ -32,12 +32,14 @@ import {
   phoneKey,
   picksFromParts,
   validateWebOrderCustomer,
+  webOrderCustomerIssues,
   WEB_ORDER_LIMITS,
   type CartLine,
   type DealChoiceGroup,
   type DealPick,
   type Product,
   type WebOrderCustomerError,
+  type WebOrderCustomerIssue,
   type WebOrderType,
 } from "@bravobites/domain";
 import { useLocale } from "@/i18n/locale-context";
@@ -105,6 +107,17 @@ const FIELD_ERROR: Record<WebOrderCustomerError, MessageKey> = {
   type: "woErrType",
 };
 
+/** The checkout fields top to bottom (the first bad one gets the focus). */
+const FORM_ORDER: readonly Field[] = ["address", "name", "phone", "note"];
+
+/** A field's message: an empty name just asks for it ("English letters" only when something else was typed). */
+function issueMessage(i: WebOrderCustomerIssue): MessageKey {
+  if (i.reason === "urdu") return "woErrUrdu";
+  if (i.field === "name") return i.reason === "empty" ? "woErrNameEmpty" : "woErrName";
+  if (i.field === "note") return "woErrUrdu";
+  return FIELD_ERROR[i.field];
+}
+
 /* Small line icons (aria-hidden; 24-grid, stroke = currentColor). */
 function Icon({ d, size = 18, children }: { d?: string; size?: number; children?: ReactNode }) {
   return (
@@ -138,6 +151,11 @@ const ArrowIcon = () => (
       <path d="M5 12h14M13 6l6 6-6 6" />
     </Icon>
   </span>
+);
+const CheckIcon = () => (
+  <Icon size={18}>
+    <path d="M5 12.5l4.5 4.5L19 7.5" />
+  </Icon>
 );
 const BackIcon = () => (
   <span className="wo-arrow-icon">
@@ -256,12 +274,13 @@ export default function CheckoutSheet({
     if (placedRef.current) return;
     writeCheckoutDraft({ orderType, name, phone, address, note, contactOpen, basePhone: customer?.phone ?? "" });
   }, [orderType, name, phone, address, note, contactOpen, customer?.phone]);
-  const [fieldErr, setFieldErr] = useState<WebOrderCustomerError | null>(null);
+  /** The fields marked red after Place order (all bad ones at once), with their message. */
+  const [fieldErrs, setFieldErrs] = useState<Partial<Record<Field, MessageKey>>>({});
   const [submitError, setSubmitError] = useState<SubmitError | null>(null);
   const [busy, setBusy] = useState(false);
   /** Place order will ask for notifications (once per browser): a one-line heads-up under it. */
   const [asksAlerts, setAsksAlerts] = useState(false);
-  /** Deal lines whose "+ Add choices" was tapped (the field shows while open or filled). */
+  /** Deal lines whose "+ Add a note" was tapped (the field shows while open or filled). */
   const [choicesOpen, setChoicesOpen] = useState<ReadonlySet<string>>(() => new Set());
   /** Deal lines showing their full contents (tap the line). */
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
@@ -370,7 +389,7 @@ export default function CheckoutSheet({
         setName("");
         setPhone("");
         setAddress("");
-        setFieldErr(null);
+        setFieldErrs({});
         setSubmitError(null);
         setContactOpen(true);
       }),
@@ -407,17 +426,36 @@ export default function CheckoutSheet({
     return null;
   }
 
-  function showFieldError(err: WebOrderCustomerError) {
-    setFieldErr(err);
-    const f = fieldOf(err);
-    // Name / number behind the "Ordering as" card: open it first, then focus the field.
+  /** Focus a field (opening the "Ordering as" card first for name / number) and scroll to it. */
+  function focusField(f: Field) {
     if ((f === "name" || f === "phone") && contactCollapsed) {
       openContactAndFocus(f, true);
       return;
     }
-    const el = f ? fieldRefs.current[f] : null;
+    const el = fieldRefs.current[f];
     el?.focus();
     el?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }
+
+  /** The server's answer for one field (its own validator). */
+  function showFieldError(err: WebOrderCustomerError) {
+    const f = fieldOf(err);
+    setFieldErrs(f ? { [f]: FIELD_ERROR[err] } : {});
+    if (f) focusField(f);
+  }
+
+  /** Every bad field at once, red, with its own message; focus lands on the first one in the form. */
+  function showFieldIssues(issues: WebOrderCustomerIssue[]) {
+    const marks: Partial<Record<Field, MessageKey>> = {};
+    for (const i of issues) {
+      if (i.field === "type") continue;
+      marks[i.field] = issueMessage(i);
+    }
+    setFieldErrs(marks);
+    // A bad name / number behind the "Ordering as" card: open it so the red field shows.
+    if ((marks.name || marks.phone) && contactCollapsed) setContactOpen(true);
+    const first = FORM_ORDER.find((f) => marks[f]);
+    if (first) focusField(first);
   }
 
   async function placeOrder(e?: FormEvent) {
@@ -438,6 +476,13 @@ export default function CheckoutSheet({
       setSubmitError(closedError(opensAt, true));
       return;
     }
+    // Every field to fix is marked at once (the server checks again with validateWebOrderCustomer).
+    const issues = webOrderCustomerIssues({ name, phone, orderType, address, note });
+    if (issues.length) {
+      showFieldIssues(issues);
+      setSubmitError({ message: t(issues.length === 1 ? issueMessage(issues[0]) : "woErrFields"), whatsapp: false });
+      return;
+    }
     const v = validateWebOrderCustomer({ name, phone, orderType, address, note });
     if (!v.ok) {
       showFieldError(v.field);
@@ -449,7 +494,7 @@ export default function CheckoutSheet({
       setSubmitError({ message: t("woErrUrdu"), whatsapp: false });
       return;
     }
-    setFieldErr(null);
+    setFieldErrs({});
     // Order alerts: asked on this tap (a prompt needs the gesture), so before any
     // await; the order is sent at the same time, not after the answer.
     askPushOnPlace();
@@ -597,21 +642,31 @@ export default function CheckoutSheet({
   const newNumber =
     customer != null && customer.phone !== "" && isMobileKey(typedKey) && typedKey !== phoneKey(customer.phone);
 
+  /** A field's red mark goes once it is edited (the others stay until theirs are). */
+  const dropFieldErr = (f: Field) => {
+    if (!fieldErrs[f]) return;
+    setFieldErrs((m) => {
+      const next = { ...m };
+      delete next[f];
+      return next;
+    });
+  };
+
   const errFor = (f: Field): string | null => {
     const value = f === "name" ? name : f === "phone" ? phone : f === "address" ? address : note;
     if (f !== "phone" && urduIn(value)) return t("woErrUrdu");
-    if (fieldErr && fieldErr !== "urdu" && fieldErr === f) return t(FIELD_ERROR[fieldErr]);
-    return null;
+    const key = fieldErrs[f];
+    return key && key !== "woErrUrdu" ? t(key) : null;
   };
 
   const clearErr = (f: Field) => {
-    if (fieldErr === f || fieldErr === "urdu") setFieldErr(null);
+    dropFieldErr(f);
     setSubmitError(null);
   };
 
   const itemsLabel = priced.count === 1 ? t("woItemsOne") : t("woItems").replace("{n}", String(priced.count));
 
-  /** The bill: Subtotal only when something sits between it and Total; a Delivery row (charge confirmed by the restaurant) on the details step. */
+  /** The bill: Subtotal only when something sits between it and Total; with delivery, a Delivery row (free within the km, further: the restaurant's charge) and "Total (before delivery)". */
   function bill(withDelivery: boolean) {
     const taxRow = priced.taxAmount > 0;
     if (!taxRow && !withDelivery && !onDetails) {
@@ -637,13 +692,17 @@ export default function CheckoutSheet({
           </div>
         ) : null}
         {withDelivery ? (
-          <div>
+          // Free within the km; further away the restaurant sets the charge (rider fare or a
+          // delivery amount), so the Total doesn't claim to be final.
+          <div className="wo-delivery-row">
             <dt>{t("woDeliveryRow")}</dt>
-            <dd className="wo-muted">{t("woByRestaurant")}</dd>
+            <dd className="wo-muted" data-testid="wo-delivery-charge">
+              {freeKm > 0 ? t("woDeliveryFreeWithin").replace("{km}", String(freeKm)) : t("woByRestaurant")}
+            </dd>
           </div>
         ) : null}
         <div className="wo-total-row">
-          <dt>{t("woTotal")}</dt>
+          <dt>{withDelivery ? t("woTotalBeforeDelivery") : t("woTotal")}</dt>
           <dd dir="ltr">{formatPkr(priced.total)}</dd>
         </div>
       </dl>
@@ -674,12 +733,19 @@ export default function CheckoutSheet({
   const footer = empty ? null : onDetails ? (
     <>
       {errorBox}
-      {asksAlerts && !shownError ? (
-        <p className="wo-cta-note" data-testid="wo-alerts-note">
-          {t("woAlertsAskNote")}
+      {!shownError ? (
+        // How to pay and what happens after the tap; the notifications heads-up in the same line.
+        <p className="wo-cta-note">
+          <span data-testid="wo-pay-note">{t(isDelivery ? "woPayNoteDelivery" : "woPayNotePickup")}</span>
+          {asksAlerts ? (
+            <>
+              {" "}
+              <span data-testid="wo-alerts-note">{t("woAlertsAskNote")}</span>
+            </>
+          ) : null}
         </p>
       ) : null}
-      <button type="submit" form="wo-checkout-form" className="wo-primary wo-cta-btn" disabled={busy}>
+      <button type="submit" form="wo-checkout-form" className="wo-primary wo-cta-btn is-place" disabled={busy}>
         {busy ? (
           t("woPlacing")
         ) : (
@@ -688,8 +754,9 @@ export default function CheckoutSheet({
             <span className="wo-cta-total" dir="ltr">
               {formatPkr(priced.total)}
             </span>
+            {/* A tick, not Continue's arrow: this tap sends the order. */}
             <span className="wo-cta-arrow">
-              <ArrowIcon />
+              <CheckIcon />
             </span>
           </>
         )}
@@ -868,14 +935,19 @@ export default function CheckoutSheet({
           const rawPicks = raw?.picks;
           const rawQty = raw?.qty ?? l.qty;
           const choices = lineChoices(l, product, menuByIdMap);
+          const picked = (l.parts ?? []).filter((p) => p.choiceOf && p.qty > 0);
+          // The picks show as chips under the line: the grey line then lists only the rest.
+          const showPicks = choices != null && picked.length > 0;
           // What is in the deal as sold: the picks in place of their choice ("Fizzup 350ml").
           const contents =
             isDeal && product
               ? l.parts?.length
-                ? l.parts.map((p) => (p.qty > 1 ? `${p.qty}× ${p.label}` : p.label)).join(" · ")
+                ? l.parts
+                    .filter((p) => !(showPicks && p.choiceOf))
+                    .map((p) => (p.qty > 1 ? `${p.qty}× ${p.label}` : p.label))
+                    .join(" · ")
                 : product.dealItems.map((d) => (d.qty > 1 && !d.pieces ? `${d.qty}× ${d.label}` : d.label)).join(" · ")
               : "";
-          const picked = (l.parts ?? []).filter((p) => p.choiceOf && p.qty > 0);
           const sub = [l.variationLabel, contents].filter(Boolean).join(" · ");
           const photo = product
             ? resolveProductImage(product.imageUrl, product.name, categoryName.get(product.categoryId))
@@ -936,7 +1008,7 @@ export default function CheckoutSheet({
                         type="button"
                         className="wo-pill-btn"
                         onClick={() => setCartQty(l.productId, l.variationId, rawQty - 1, rawPicks)}
-                        aria-label={t("woOneLess")}
+                        aria-label={t("woOneLessOf").replace("{name}", lineName)}
                       >
                         <MinusIcon size={14} />
                       </button>
@@ -952,13 +1024,13 @@ export default function CheckoutSheet({
                         else nudgeClosed(e.currentTarget);
                       }}
                       disabled={atMax}
-                      aria-label={t("woOneMore")}
+                      aria-label={t("woOneMoreOf").replace("{name}", lineName)}
                     >
                       <PlusIcon size={14} />
                     </button>
                   </div>
                 </div>
-                {choices && (picked.length > 0 || choices.missing.length > 0) ? (
+                {choices && (showPicks || choices.missing.length > 0) ? (
                   // The deal's picks (its drink…) with Change; a choice still to pick asks for it.
                   <div className="wo-line-picks">
                     {picked.map((p, i) => (
@@ -1084,7 +1156,7 @@ export default function CheckoutSheet({
               onClick={() => {
                 setOrderType(type);
                 setSubmitError(null);
-                if (fieldErr === "address" || fieldErr === "type") setFieldErr(null);
+                dropFieldErr("address");
               }}
             >
               {type === "pickup" ? <BagIcon /> : <ScooterIcon />}
@@ -1207,11 +1279,13 @@ export default function CheckoutSheet({
                 enterKeyHint="next"
                 required
                 aria-invalid={errFor("name") ? true : undefined}
-                aria-describedby="wo-english-hint"
+                aria-describedby={errFor("name") ? "wo-name-error" : "wo-english-hint"}
                 dir="auto"
               />
               {errFor("name") ? (
-                <span className="wo-field-error">{errFor("name")}</span>
+                <span id="wo-name-error" className="wo-field-error">
+                  {errFor("name")}
+                </span>
               ) : (
                 <span id="wo-english-hint" className="wo-field-help">
                   {t("woEnglishHint")}

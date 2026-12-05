@@ -4,7 +4,8 @@
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { WebOrder } from "@bravobites/domain";
+import { CUSTOM_DEAL_ID, type CartLine, type WebOrder } from "@bravobites/domain";
+import { publicLinesFromItems } from "@/lib/web-orders/bill-lines";
 import { branchPlace, secretMatches, sha256Hex, toPublicView, webOrderStatusWithSale } from "./web-order-view";
 
 const NOW = new Date("2026-11-30T12:00:00.000Z");
@@ -235,6 +236,183 @@ describe("toPublicView", () => {
   it("fulfilment shows ready / out", () => {
     const o = order({ status: "confirmed", handledAt: minsAgo(30), readyInMin: 20, fulfilment: "out", fulfilledAt: minsAgo(1) });
     assert.equal(view(o).status, "out");
+  });
+});
+
+describe("toPublicView — deal contents and the Confirm snapshot", () => {
+  /** A menu deal as the website sends it (addToCart: parts snapshot, the drink picked). */
+  const deal = (drink = "Fizzup 350ml", over: Partial<CartLine> = {}): CartLine => ({
+    key: "d1",
+    productId: "d1",
+    productName: "Deal 1",
+    unitPrice: 900,
+    qty: 1,
+    parts: [
+      { productId: "p1", label: "Zinger", qty: 1 },
+      { productId: "p3", label: "Fries", qty: 1 },
+      { productId: drink === "Fizzup 350ml" ? "c1" : "c2", label: drink, qty: 1, choiceOf: "Chilled Drink" },
+    ],
+    ...over,
+  });
+  const confirmedAt = { status: "confirmed" as const, handledAt: minsAgo(2), readyInMin: 20 };
+  const saleItem = (l: CartLine, over: Record<string, unknown> = {}) => ({
+    productId: l.productId,
+    productName: l.productName,
+    unitPrice: l.unitPrice,
+    qty: l.qty,
+    lineTotal: l.unitPrice * l.qty,
+    ...(l.parts ? { parts: l.parts, changed: false } : {}),
+    ...over,
+  });
+
+  it("before Confirm a deal shows what is inside, the pick included", () => {
+    const v = view(order({ lines: [deal()], subtotal: 900, total: 900 }));
+    assert.deepEqual(v.lines, [{ name: "Deal 1", qty: 1, lineTotal: 900, parts: ["1x Zinger", "1x Fries", "1x Fizzup 350ml"] }]);
+  });
+
+  it("a sale with a changed deal and a custom deal: contents, 'No …', custom flag; the web note stays off", () => {
+    const o = order({ ...confirmedAt, lines: [deal()], subtotal: 900, total: 900 });
+    const v = view(o, {
+      status: "completed",
+      orderType: "delivery",
+      subtotal: 1500,
+      total: 1500,
+      items: [
+        {
+          productId: "d1",
+          productName: "Deal 1",
+          unitPrice: 1000,
+          qty: 1,
+          lineTotal: 1000,
+          note: "Web note: Ring twice",
+          changed: true,
+          parts: [
+            { productId: "p1", label: "Zinger", qty: 1 },
+            { productId: "p3", label: "Fries", qty: 0 },
+            { productId: "p4", label: "Nuggets (3 pcs)", qty: 1, pieces: 3, pack: 6, price: 100 },
+            { productId: "c1", label: "Fizzup 350ml", qty: 1, choiceOf: "Chilled Drink" },
+          ],
+        },
+        {
+          productId: CUSTOM_DEAL_ID,
+          productName: "Custom Deal",
+          unitPrice: 500,
+          qty: 1,
+          lineTotal: 500,
+          changed: true,
+          parts: [
+            { productId: "p1", label: "Zinger", qty: 1, price: 400 },
+            { productId: "c1", label: "Fizzup 350ml", qty: 1, price: 100 },
+          ],
+        },
+      ],
+    });
+    assert.deepEqual(v.lines, [
+      { name: "Deal 1", qty: 1, lineTotal: 1000, parts: ["1x Zinger", "No Fries", "Nuggets (3 pcs)", "1x Fizzup 350ml"], custom: true },
+      { name: "Custom Deal", qty: 1, lineTotal: 500, parts: ["1x Zinger", "1x Fizzup 350ml"], custom: true },
+    ]);
+    assert.equal(v.updatedByRestaurant, true);
+    assert.equal(JSON.stringify(v).includes("Web note"), false);
+  });
+
+  it("a drink swapped at the same price is an update; the same deal as sent is not", () => {
+    const o = order({ ...confirmedAt, lines: [deal()], subtotal: 900, total: 900 });
+    const sale = (l: CartLine) => ({ status: "completed", orderType: "delivery", subtotal: 900, total: 900, items: [saleItem(l)] });
+    const swapped = view(o, sale(deal("Cola 345ml")));
+    assert.equal(swapped.updatedByRestaurant, true);
+    assert.deepEqual(swapped.lines[0]!.parts, ["1x Zinger", "1x Fries", "1x Cola 345ml"]);
+    // The sale's parts went through cleanParts (no undefined, noStock kept): still the same deal.
+    const same = view(o, {
+      ...sale(deal()),
+      items: [saleItem(deal(), { parts: deal().parts!.map((p) => ({ ...p, noStock: p.choiceOf ? undefined : false })) })],
+    });
+    assert.equal(same.updatedByRestaurant, undefined);
+    assert.equal(same.lines[0]!.custom, undefined);
+  });
+
+  it("confirmed, sale not on the server yet: the Confirm snapshot is the bill and adds up", () => {
+    const sent = [deal()];
+    const o = order({
+      ...confirmedAt,
+      orderType: "delivery",
+      lines: sent,
+      subtotal: 900,
+      total: 900,
+      confirmedDeliveryCharges: 150,
+      confirmedTotal: 1250,
+      confirmedLines: [
+        { name: "Deal 1", qty: 1, lineTotal: 1000, parts: ["1x Zinger", "No Fries", "1x Cola 345ml"], custom: true },
+        { name: "Fries", size: "Large", qty: 1, lineTotal: 300 },
+      ],
+      confirmedSubtotal: 1300,
+      confirmedTaxAmount: 0,
+      confirmedDiscount: 200,
+      confirmedOrderType: "delivery",
+    });
+    const v = view(o);
+    assert.deepEqual(v.lines, o.confirmedLines);
+    assert.equal(v.subtotal, 1300);
+    assert.equal(v.taxAmount, 0);
+    assert.equal(v.discountAmount, 200);
+    assert.equal(v.deliveryCharges, 150);
+    assert.equal(v.confirmedTotal, 1250);
+    assert.equal(v.subtotal + v.taxAmount + v.deliveryCharges! - v.discountAmount!, v.confirmedTotal);
+    assert.equal(v.orderType, "delivery");
+    assert.equal(v.updatedByRestaurant, true);
+    // A sale that has no total yet (half-written) doesn't count: still the snapshot.
+    assert.deepEqual(view(o, { status: "completed" }).lines, o.confirmedLines);
+  });
+
+  it("a snapshot equal to what was sent is not an update; only the type changed is", () => {
+    const sent = [deal(), { key: "p3", productId: "p3", productName: "Fries", unitPrice: 200, qty: 2, note: "Crispy" }];
+    const base = order({ ...confirmedAt, orderType: "pickup", lines: sent, subtotal: 1300, total: 1300, confirmedTotal: 1300 });
+    // The POS builds the snapshot from its sale lines: the web note on line 1 is not shown.
+    const saleLines = [{ ...sent[0]!, note: "Web note: Ring twice" }, sent[1]!];
+    const same = view({ ...base, confirmedLines: publicLinesFromItems(saleLines), confirmedSubtotal: 1300, confirmedOrderType: "pickup" });
+    assert.equal(same.updatedByRestaurant, undefined);
+    assert.equal(same.lines[0]!.note, undefined);
+    assert.equal(same.lines[1]!.note, "Crispy");
+    const typed = view({ ...base, confirmedLines: publicLinesFromItems(sent), confirmedOrderType: "delivery" });
+    assert.equal(typed.orderType, "delivery");
+    assert.equal(typed.updatedByRestaurant, true);
+    // No snapshot subtotal: the lines' sum.
+    assert.equal(view({ ...base, confirmedLines: publicLinesFromItems(sent) }).subtotal, 1300);
+  });
+
+  it("the sale on the server wins over the snapshot (later edits show)", () => {
+    const o = order({
+      ...confirmedAt,
+      lines: [deal()],
+      subtotal: 900,
+      total: 900,
+      confirmedTotal: 1000,
+      confirmedLines: [{ name: "Deal 1", qty: 1, lineTotal: 1000, parts: ["1x Zinger"], custom: true }],
+      confirmedSubtotal: 1000,
+      confirmedDiscount: 50,
+      confirmedOrderType: "pickup",
+    });
+    const v = view(o, {
+      status: "completed",
+      orderType: "delivery",
+      subtotal: 1800,
+      total: 1800,
+      items: [saleItem(deal(), { qty: 2, lineTotal: 1800 })],
+    });
+    assert.equal(v.lines[0]!.qty, 2);
+    assert.equal(v.subtotal, 1800);
+    assert.equal(v.confirmedTotal, 1800);
+    assert.equal(v.discountAmount, undefined);
+    assert.equal(v.orderType, "delivery");
+  });
+
+  it("a waiting order ignores any snapshot; a confirmed one without a snapshot shows what was sent", () => {
+    const snap = { confirmedLines: [{ name: "X", qty: 1, lineTotal: 1 }], confirmedSubtotal: 1, confirmedDiscount: 5 };
+    const waiting = view(order(snap));
+    assert.equal(waiting.lines.length, 2);
+    assert.equal(waiting.discountAmount, undefined);
+    const old = view(order({ ...confirmedAt, confirmedTotal: 2200 }));
+    assert.deepEqual(old.lines.map((l) => l.name), ["Zinger", "Pizza"]);
+    assert.equal(old.updatedByRestaurant, undefined);
   });
 });
 

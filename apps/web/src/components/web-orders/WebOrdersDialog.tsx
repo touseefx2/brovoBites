@@ -24,6 +24,7 @@ import {
   type AppUser,
   type Customer,
   type Order,
+  type Category,
   type Product,
   type ShopSettings,
   type WebOrder,
@@ -67,6 +68,8 @@ type Props = {
   profile: AppUser;
   settings: ShopSettings | null;
   products: Product[];
+  /** The POS's active categories (menu order + the deal editor's tabs). */
+  categories?: Category[];
   customers: Customer[];
   counterReady: boolean;
   notReadyReason?: string | null;
@@ -478,6 +481,7 @@ export function WebOrdersDialog(props: Props) {
           posBranchName={props.branchName}
           settings={settings}
           products={props.products}
+          categories={props.categories}
           customers={props.customers}
           counterReady={props.counterReady}
           notReadyReason={props.notReadyReason}
@@ -485,6 +489,7 @@ export function WebOrdersDialog(props: Props) {
           onPrintCopiesChange={props.onPrintCopiesChange}
           needsFinish={needsFinishIds.has(openOrder.id)}
           saleCancelled={saleCancelledIds.has(openOrder.id)}
+          sale={localSales.get(openOrder.id)}
           onOpenSale={props.onOpenSale ? (o) => void openSale(o) : undefined}
           onClose={() => setOpened(null)}
         />

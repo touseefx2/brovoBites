@@ -3,6 +3,7 @@
  * origin, caller IP, and a per-instance rate bucket. No Firebase, no Next —
  * unit-tested in web-order-http.test.ts.
  */
+import { createHash } from "node:crypto";
 import { WEB_ORDER_MAX_BODY_BYTES } from "./web-order-body";
 
 type HeaderSource = Pick<Headers, "get">;
@@ -54,6 +55,25 @@ export function ipRateKey(rawIp: string): string {
   ip = ip.replace(/%.*$/, "");
   const groups = ipv6Groups(ip);
   return groups ? `${groups.slice(0, 4).join(":")}::/64` : ip || "unknown";
+}
+
+/** This machine itself (127.x / ::1) or no address — what a local dev / e2e server sees. */
+export function isLoopbackIp(rawIp: string): boolean {
+  const ip = rawIp.trim().toLowerCase().replace(/^\[|\](:\d+)?$/g, "");
+  if (!ip || ip === "localhost" || ip === "::1" || ip === "0:0:0:0:0:0:0:1") return true;
+  return /^(?:::ffff:)?127\.\d{1,3}\.\d{1,3}\.\d{1,3}(?::\d+)?$/.test(ip);
+}
+
+/**
+ * What the per-connection order limits count by, stored on each web order as
+ * `ipHash`: a hash of ipRateKey (IPv4, or IPv6 /64), never the address itself.
+ * null = don't count (no address; or a local server — e2e places many orders
+ * from this machine; on Vercel the address is always the caller's).
+ */
+export function connectionHash(rawIp: string, onVercel = Boolean(process.env.VERCEL)): string | null {
+  if (!rawIp.trim()) return null;
+  if (!onVercel && isLoopbackIp(rawIp)) return null;
+  return createHash("sha256").update(`brovo-web-order-ip|${ipRateKey(rawIp)}`).digest("hex").slice(0, 32);
 }
 
 /**

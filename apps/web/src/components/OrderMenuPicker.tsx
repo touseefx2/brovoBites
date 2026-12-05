@@ -7,10 +7,9 @@ import { useLocale } from "@/i18n/locale-context";
 import { MenuMediaImage } from "@/components/MenuMediaImage";
 import { resolveProductImage } from "@/lib/menu-images";
 
-/** "1× Burger" · a choice part: "1× Chilled Drink (Cola Next / Fizzup / Water)". */
+/** "1× Burger" · a choice part by its name only: "1× Chilled Drink" (options show when picking). */
 function dealItemText(d: DealLineItem): string {
-  const base = d.pieces ? d.label : `${d.qty}× ${d.label}`;
-  return isChoicePart(d) ? `${base} (${d.choices!.map((o) => o.label).join(" / ")})` : base;
+  return d.pieces ? d.label : `${d.qty}× ${d.label}`;
 }
 
 /**

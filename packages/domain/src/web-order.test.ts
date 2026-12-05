@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { isWithinDailyWindow } from "./time";
 import type { Product } from "./types";
+import { DEFAULT_SETTINGS } from "./types";
 import {
+  cleanWebOrderBillLines,
+  WEB_ORDER_BILL_LIMITS,
+  webOrderBillTooBig,
+  cleanWebOrderLimit,
+  WEB_ORDER_ABUSE_LIMIT_MAX,
+  type WebOrderAbuseLimits,
   webOrderRef,
   cleanWebText,
   deliveryDistance,
@@ -16,6 +23,7 @@ import {
   webOrderLinesTooBig,
   readyInParts,
   validateWebOrderCustomer,
+  webOrderCustomerIssues,
   webOrderClientId,
   webOrderPublicStatus,
   webOrderReadyAt,
@@ -24,6 +32,7 @@ import {
   WEB_ORDER_READY_MIN,
   WEB_ORDER_READY_MINUTES,
   WEB_ORDER_STAFF_CANCEL_REASONS,
+  webOrderAbuseRefusal,
 } from "./web-order";
 
 const product = (p: Partial<Product> & Pick<Product, "id" | "name">): Product => ({
@@ -133,6 +142,37 @@ describe("validateWebOrderCustomer", () => {
     expect(validateWebOrderCustomer({ name: "علی", phone: "03001234567", orderType: "pickup" })).toEqual({ ok: false, field: "urdu" });
     expect(validateWebOrderCustomer({ name: "A", phone: "03001234567", orderType: "pickup" })).toEqual({ ok: false, field: "name" });
     expect(validateWebOrderCustomer({ name: "Ali", phone: "03001234567", orderType: "dine-in" })).toEqual({ ok: false, field: "type" });
+  });
+  it("webOrderCustomerIssues: every bad field at once, empty vs not accepted, same verdict as the validator", () => {
+    expect(webOrderCustomerIssues({ name: "", phone: "", orderType: "delivery", address: "" })).toEqual([
+      { field: "name", reason: "empty" },
+      { field: "phone", reason: "empty" },
+      { field: "address", reason: "empty" },
+    ]);
+    expect(webOrderCustomerIssues({ name: "A", phone: "0511234567", orderType: "pickup", address: "" })).toEqual([
+      { field: "name", reason: "invalid" },
+      { field: "phone", reason: "invalid" },
+    ]);
+    expect(webOrderCustomerIssues({ name: "علی", phone: "03001234567", orderType: "delivery", address: "گلی 5", note: "نوٹ" })).toEqual([
+      { field: "name", reason: "urdu" },
+      { field: "address", reason: "urdu" },
+      { field: "note", reason: "urdu" },
+    ]);
+    expect(webOrderCustomerIssues({ name: "Ali", phone: "03001234567", orderType: "dine-in" })).toEqual([
+      { field: "type", reason: "invalid" },
+    ]);
+    const cases = [
+      { name: "  Ali   Khan ", phone: "+92 300 1234567", orderType: "pickup" },
+      { name: "Ali", phone: "03001234567", orderType: "delivery" },
+      { name: "Ali", phone: "03001234567", orderType: "delivery", address: "H 12" },
+      { name: "Ali", phone: "03001234567", orderType: "delivery", address: "House 12" },
+      { name: "12", phone: "03001234567", orderType: "pickup" },
+      { name: "Ali", phone: "03001234567", orderType: "pickup", address: "گلی" },
+      { name: "Ali", phone: "03001234567", orderType: "pickup", note: "کم مرچ" },
+    ];
+    for (const c of cases) {
+      expect(webOrderCustomerIssues(c).length === 0).toBe(validateWebOrderCustomer(c).ok);
+    }
   });
   it("strips newlines and direction marks", () => {
     expect(cleanWebText("a\n\tb‮c", 10)).toBe("a b c");
@@ -273,5 +313,125 @@ describe("webOrderRef", () => {
     expect(webOrderRef("abc123")).toBe(webOrderRef("abc123"));
     const refs = new Set(Array.from({ length: 200 }, (_, i) => webOrderRef(`order-${i}-x`)));
     expect(refs.size).toBeGreaterThan(190);
+  });
+});
+
+describe("webOrderAbuseRefusal", () => {
+  const L: WebOrderAbuseLimits = {
+    webOrderIpWaitingMax: DEFAULT_SETTINGS.webOrderIpWaitingMax,
+    webOrderIpHourMax: DEFAULT_SETTINGS.webOrderIpHourMax,
+    webOrderPhoneWaitingMax: DEFAULT_SETTINGS.webOrderPhoneWaitingMax,
+  };
+  const ok = { ipWaiting: 0, ipLastHour: 0, phoneWaiting: 0 };
+
+  it("lets an order in under every limit", () => {
+    expect(webOrderAbuseRefusal(ok, L)).toBeNull();
+    expect(
+      webOrderAbuseRefusal(
+        { ipWaiting: L.webOrderIpWaitingMax - 1, ipLastHour: L.webOrderIpHourMax - 1, phoneWaiting: L.webOrderPhoneWaitingMax - 1 },
+        L,
+      ),
+    ).toBeNull();
+  });
+
+  it("refuses a phone that already has orders waiting", () => {
+    expect(webOrderAbuseRefusal({ ...ok, phoneWaiting: L.webOrderPhoneWaitingMax }, L)).toBe("phone");
+  });
+
+  it("refuses a connection with too many waiting or too many this hour", () => {
+    expect(webOrderAbuseRefusal({ ...ok, ipWaiting: L.webOrderIpWaitingMax }, L)).toBe("ip");
+    expect(webOrderAbuseRefusal({ ...ok, ipLastHour: L.webOrderIpHourMax }, L)).toBe("ip");
+  });
+
+  it("skips the IP checks when the connection is unknown", () => {
+    expect(webOrderAbuseRefusal({ ipWaiting: null, ipLastHour: null, phoneWaiting: 0 }, L)).toBeNull();
+  });
+
+  it("a limit of 0 is off", () => {
+    const off = { webOrderIpWaitingMax: 0, webOrderIpHourMax: 0, webOrderPhoneWaitingMax: 0 };
+    expect(webOrderAbuseRefusal({ ipWaiting: 99, ipLastHour: 99, phoneWaiting: 99 }, off)).toBeNull();
+  });
+
+  it("follows the owner's numbers", () => {
+    const strict = { webOrderIpWaitingMax: 1, webOrderIpHourMax: 2, webOrderPhoneWaitingMax: 1 };
+    expect(webOrderAbuseRefusal({ ...ok, phoneWaiting: 1 }, strict)).toBe("phone");
+    expect(webOrderAbuseRefusal({ ...ok, ipWaiting: 1 }, strict)).toBe("ip");
+  });
+
+  it("defaults leave room for several customers behind one mobile-data IP", () => {
+    expect(L.webOrderIpWaitingMax).toBeGreaterThan(L.webOrderPhoneWaitingMax);
+    expect(L.webOrderIpHourMax).toBeGreaterThan(L.webOrderIpWaitingMax);
+  });
+});
+
+describe("cleanWebOrderLimit", () => {
+  it("keeps whole numbers 0…max", () => {
+    expect(cleanWebOrderLimit(0, "webOrderPhoneWaitingMax")).toBe(0);
+    expect(cleanWebOrderLimit(3, "webOrderPhoneWaitingMax")).toBe(3);
+    expect(cleanWebOrderLimit("7", "webOrderIpWaitingMax")).toBe(7);
+    expect(cleanWebOrderLimit(2.6, "webOrderIpWaitingMax")).toBe(3);
+  });
+
+  it("caps at the max (bounded reads per order)", () => {
+    expect(cleanWebOrderLimit(10_000, "webOrderIpHourMax")).toBe(WEB_ORDER_ABUSE_LIMIT_MAX.webOrderIpHourMax);
+  });
+
+  it("missing or junk → the default (old settings docs keep today's limits)", () => {
+    for (const v of [undefined, null, "", "abc", -1, NaN]) {
+      expect(cleanWebOrderLimit(v, "webOrderIpWaitingMax")).toBe(DEFAULT_SETTINGS.webOrderIpWaitingMax);
+    }
+  });
+});
+
+describe("cleanWebOrderBillLines (claim snapshot / customer bill lines)", () => {
+  it("keeps a good line as is, leaves empty fields out", () => {
+    const lines = [
+      { name: "Deal 1", qty: 2, lineTotal: 1800, parts: ["1x Zinger", "No Fries", "1x Fizzup 350ml"], custom: true },
+      { name: "Pizza", size: "Large", qty: 1, lineTotal: 1200, note: "Extra cheese" },
+      { name: "Fries", size: "", qty: 1, lineTotal: 200, note: "", parts: [] },
+    ];
+    expect(cleanWebOrderBillLines(lines)).toEqual([
+      lines[0],
+      lines[1],
+      { name: "Fries", qty: 1, lineTotal: 200 },
+    ]);
+  });
+
+  it("not a list → undefined; junk entries dropped; numbers coerced", () => {
+    expect(cleanWebOrderBillLines(undefined)).toBeUndefined();
+    expect(cleanWebOrderBillLines({ 0: { name: "x" } })).toBeUndefined();
+    expect(
+      cleanWebOrderBillLines([null, "x", 5, ["a"], { name: "Zinger", qty: "2", lineTotal: -5, custom: "yes", parts: [1, " Cola ", ""] }]),
+    ).toEqual([{ name: "Zinger", qty: 0, lineTotal: 0, parts: ["Cola"] }]);
+    expect(cleanWebOrderBillLines([{ name: "A", qty: 2.7, lineTotal: 99.6 }])).toEqual([{ name: "A", qty: 2, lineTotal: 100 }]);
+  });
+
+  it("caps lines, parts and text; strips control / direction marks", () => {
+    const many = Array.from({ length: 400 }, (_, i) => ({ name: `L${i}`, qty: 1, lineTotal: 1 }));
+    expect(cleanWebOrderBillLines(many)).toHaveLength(WEB_ORDER_BILL_LIMITS.maxLines);
+    const [line] = cleanWebOrderBillLines([
+      {
+        name: "N".repeat(500),
+        size: "S".repeat(500),
+        note: "a\u202Eb\nc",
+        qty: 1,
+        lineTotal: 1,
+        parts: Array.from({ length: 50 }, () => "P".repeat(200)),
+      },
+    ])!;
+    expect(line!.name).toHaveLength(WEB_ORDER_BILL_LIMITS.nameMax);
+    expect(line!.size).toHaveLength(WEB_ORDER_BILL_LIMITS.sizeMax);
+    expect(line!.note).toBe("a b c");
+    expect(line!.parts).toHaveLength(WEB_ORDER_BILL_LIMITS.maxParts);
+    expect(line!.parts![0]).toHaveLength(WEB_ORDER_BILL_LIMITS.partMax);
+  });
+});
+
+describe("webOrderBillTooBig", () => {
+  it("only far past any real order", () => {
+    const line = { name: "Deal", qty: 1, lineTotal: 1000, parts: ["1x Zinger", "1x Fries", "1x Cola"] };
+    expect(webOrderBillTooBig(Array.from({ length: 300 }, () => line))).toBe(false);
+    const huge = { ...line, parts: Array.from({ length: 30 }, () => "P".repeat(80)) };
+    expect(webOrderBillTooBig(Array.from({ length: 300 }, () => huge))).toBe(true);
   });
 });

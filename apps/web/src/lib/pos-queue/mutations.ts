@@ -178,13 +178,18 @@ export async function enqueueOrderEdit(input: LocalEditInput): Promise<Order> {
   const recipes = await cachedStockRecipes();
   const items = withEditStockUse(order.items, input.items, recipes && stockRecipeMap(recipes));
   const orderAfter = buildEditedOrder({ ...input, items, order });
-  await enqueueMutation({
+  const row = await enqueueMutation({
     kind: "edit",
     orderId: order.id,
     orderBefore: order,
     orderAfter,
     user: input.user,
   });
+  // A web order's sale changed (after a call): its customer's page shows the new
+  // bill, and the server pushes "Your order was updated" once if the bill changed.
+  if (isWebSale(order)) {
+    notifyWebCustomerWhenSynced(row.mutationId, order.id.slice(WEB_SALE_PREFIX.length));
+  }
   return orderAfter;
 }
 
@@ -221,8 +226,9 @@ export async function enqueueOrderCancel(params: {
 const WEB_SALE_PREFIX = WEB_ORDER_CLIENT_ID_PREFIX;
 
 /**
- * A web order's sale was cancelled (or restored): tell the customer (push) once
- * the change is on the server — the notify route reads the sale there. Watches this PC's
+ * A web order's sale was cancelled, restored or edited: tell the customer (push)
+ * once the change is on the server — the notify route reads the sale there (an
+ * edit that leaves the bill as it was pushes nothing). Watches this PC's
  * queue row while the tab is open (up to 30 min); a dropped cancel tells nobody.
  */
 function notifyWebCustomerWhenSynced(mutationId: string, webOrderId: string): void {

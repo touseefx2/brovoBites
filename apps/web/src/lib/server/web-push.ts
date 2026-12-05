@@ -11,8 +11,9 @@ import {
   type SavedPushSubscription,
   type StoredPushSubscription,
 } from "./web-push-body";
-import { webOrderPushPayload } from "./web-push-payload";
-import { saleNumber, saleWebOrderType, secretMatches, webOrderStatusWithSale } from "./web-order-view";
+import { webOrderPushPayload, webPushNews } from "./web-push-payload";
+import { billSignature } from "@/lib/web-orders/bill-lines";
+import { saleNumber, saleWebOrderType, secretMatches, toPublicView, webOrderStatusWithSale } from "./web-order-view";
 
 /**
  * Web Push for web orders: the customer's browser is told when the counter
@@ -22,7 +23,10 @@ import { saleNumber, saleWebOrderType, secretMatches, webOrderStatusWithSale } f
  * - VAPID keys: made on first use and kept in serverState/webPushVapid (Admin
  *   SDK only — clients can't read it). DEV and LIVE are separate Firebase
  *   projects, so each world has its own keys. No env vars.
- * - Subscriptions: webOrderPush/{orderId} = { subs: [...], lastStatus } (Admin only).
+ * - Subscriptions: webOrderPush/{orderId} = { subs: [...], lastStatus,
+ *   lastSaleSig } (Admin only). lastSaleSig = the bill's fingerprint at the
+ *   last push (billSignature), so an edit after Confirm (same status, other
+ *   items / total) is pushed once as "Your order was updated".
  */
 
 const VAPID_REF = { collection: "serverState", doc: "webPushVapid" } as const;
@@ -96,8 +100,16 @@ export async function saveWebPushSubscription(
 interface OrderNow {
   branchId: string;
   status: WebOrderPublicStatus;
+  /** The status push (null = nothing to tell for this status). */
   payload: ReturnType<typeof webOrderPushPayload>;
+  /** "Your order was updated" (null when the status has no bill to change). */
+  updatedPayload: ReturnType<typeof webOrderPushPayload>;
+  /** The bill's fingerprint as the customer's page shows it (null before Confirm / once cancelled). */
+  billSig: string | null;
 }
+
+/** Statuses with a confirmed bill the counter can still change (the sale's edits). */
+const BILL_STATUSES: ReadonlySet<WebOrderPublicStatus> = new Set(["confirmed", "ready", "out", "completed"]);
 
 /** The order as the customer would see it now (null = no such order). */
 async function readOrderNow(db: Firestore, id: string, now: Date): Promise<OrderNow | null> {
@@ -107,19 +119,26 @@ async function readOrderNow(db: Firestore, id: string, now: Date): Promise<Order
   const sale =
     o.status === "confirmed" ? (await db.collection("orders").doc(webOrderClientId(o.id)).get()).data() : undefined;
   const status = webOrderStatusWithSale(o, sale, now);
+  const info = {
+    id: o.id,
+    status,
+    orderType: saleWebOrderType(o, sale),
+    readyAt: status === "confirmed" ? webOrderReadyAt(o) : null,
+    branchName: o.branchName,
+    orderNumber: o.status === "confirmed" ? saleNumber(sale) : undefined,
+  };
+  // The same bill the customer's page shows (the sale, else the Confirm snapshot).
+  const view = BILL_STATUSES.has(status) ? toPublicView(o, { now, branchPhone: "", sale }) : null;
   return {
     branchId: o.branchId,
     status,
-    payload: webOrderPushPayload({
-      id: o.id,
-      status,
-      orderType: saleWebOrderType(o, sale),
-      readyAt: status === "confirmed" ? webOrderReadyAt(o) : null,
-      branchName: o.branchName,
-      orderNumber: o.status === "confirmed" ? saleNumber(sale) : undefined,
-    }),
+    payload: webOrderPushPayload(info),
+    updatedPayload: view ? webOrderPushPayload({ ...info, updated: true }) : null,
+    billSig: view ? billSignature(view.lines, view.confirmedTotal ?? view.total, view.orderType) : null,
   };
 }
+
+const storedSig = (v: unknown): string | null => (typeof v === "string" && v ? v : null);
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -127,6 +146,8 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * Push the order's current status to every saved browser (POST
  * /api/web-order/notify, called by the POS after it changed the order).
  * Each status is pushed once: a repeat call with nothing new sends nothing.
+ * Same status but another bill (the sale was edited after Confirm): one
+ * "Your order was updated" push per change of the bill.
  * When the status still looks unchanged, it is read again a couple of times —
  * a change the POS just made (a sale cancel going through its queue) may land a
  * moment after the call. Dead subscriptions (404 / 410) are removed.
@@ -149,26 +170,40 @@ export async function sendWebOrderPush(
 
   let current = first;
   const lastStatus = pushSnap.get("lastStatus");
+  const lastSig = storedSig(pushSnap.get("lastSaleSig"));
   for (const delay of opts.recheckDelaysMs ?? [3000, 4000]) {
-    if (current.status !== lastStatus) break;
+    if (webPushNews(current, lastStatus, lastSig)) break;
     await wait(delay);
     current = (await readOrderNow(db, id, new Date())) ?? current;
   }
-  const { status, payload } = current;
-  if (!payload) return { sent: 0 };
+  const { status, billSig } = current;
+  if (!current.payload && !current.updatedPayload) return { sent: 0 };
 
-  // Claim this status (two notify calls at once push it only once).
+  // Claim this news (two notify calls at once push it only once).
   const claim = await db.runTransaction(async (tx) => {
     const snap = await tx.get(pushRef);
-    if (!snap.exists || snap.get("lastStatus") === status) return null;
-    tx.update(pushRef, { lastStatus: status, lastSentAt: FieldValue.serverTimestamp() });
-    return { subs: readSavedSubscriptions(snap.get("subs")), prev: (snap.get("lastStatus") as unknown) ?? null };
+    if (!snap.exists) return null;
+    const prev = (snap.get("lastStatus") as unknown) ?? null;
+    const prevSig = storedSig(snap.get("lastSaleSig"));
+    const news = webPushNews(current, prev, prevSig);
+    const payload = news === "status" ? current.payload : news === "updated" ? current.updatedPayload : null;
+    if (!payload) {
+      // No fingerprint kept yet for this status: start now (nothing to tell).
+      if (!news && billSig && !prevSig) tx.update(pushRef, { lastSaleSig: billSig });
+      return null;
+    }
+    tx.update(pushRef, {
+      lastStatus: status,
+      ...(billSig ? { lastSaleSig: billSig } : {}),
+      lastSentAt: FieldValue.serverTimestamp(),
+    });
+    return { subs: readSavedSubscriptions(snap.get("subs")), prev, prevSig, payload };
   });
   const subs: SavedPushSubscription[] = claim?.subs ?? [];
   if (!claim || subs.length === 0) return { sent: 0 };
 
   const vapid = await getVapidKeys(db);
-  const body = JSON.stringify(payload);
+  const body = JSON.stringify(claim.payload);
   const results = await Promise.allSettled(
     subs.map((s) =>
       sendNotification({ endpoint: s.endpoint, keys: s.keys } satisfies PushSubscription, body, {
@@ -189,10 +224,10 @@ export async function sendWebOrderPush(
   });
 
   // Nothing got through and not because the browsers are gone (push service
-  // down / timeout): un-claim, so the POS's retry can push this status again.
+  // down / timeout): un-claim, so the POS's retry can push this news again.
   if (sent === 0 && gone.size < subs.length) {
     await pushRef
-      .update({ lastStatus: claim.prev ?? FieldValue.delete() })
+      .update({ lastStatus: claim.prev ?? FieldValue.delete(), lastSaleSig: claim.prevSig ?? FieldValue.delete() })
       .catch((err) => console.warn("[web-push] un-claim failed:", err instanceof Error ? err.message : err));
   }
 

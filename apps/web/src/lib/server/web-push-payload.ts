@@ -1,7 +1,8 @@
 /**
  * The text of a web-order push notification (pure; unit-tested in
  * web-push-payload.test.ts). English and short: it shows on a lock screen,
- * where the site's Urdu toggle doesn't reach.
+ * where the site's Urdu toggle doesn't reach. "Your order was updated" also
+ * carries its Urdu line in the body (the customer may need to look again).
  */
 import { SHOP_TIMEZONE, type WebOrderPublicStatus, type WebOrderType } from "@bravobites/domain";
 import type { WebOrderPushPayload } from "@/lib/web-orders/api-types";
@@ -44,6 +45,13 @@ export function webOrderPushTitle(
   }
 }
 
+/** The counter changed a confirmed order's items / total (its status stayed). */
+export const WEB_ORDER_UPDATED_TITLE = "Your order was updated";
+export const WEB_ORDER_UPDATED_UR = "آپ کا آرڈر اپڈیٹ ہو گیا";
+
+/** Statuses whose bill can still be changed at the counter. */
+const UPDATABLE: ReadonlySet<WebOrderPublicStatus> = new Set(["confirmed", "ready", "out", "completed"]);
+
 export function webOrderPushPayload(o: {
   id: string;
   status: WebOrderPublicStatus;
@@ -51,8 +59,14 @@ export function webOrderPushPayload(o: {
   readyAt?: string | null;
   branchName?: string;
   orderNumber?: number;
+  /** The bill changed, not the status: "Your order was updated". */
+  updated?: boolean;
 }): WebOrderPushPayload | null {
-  const title = webOrderPushTitle(o.status, o.orderType, o.readyAt);
+  const title = o.updated
+    ? UPDATABLE.has(o.status)
+      ? WEB_ORDER_UPDATED_TITLE
+      : null
+    : webOrderPushTitle(o.status, o.orderType, o.readyAt);
   if (!title) return null;
   const branch = (o.branchName ?? "").trim();
   // "Brovo Bites Main"; a branch already named "Brovo Bites …" as it is.
@@ -60,5 +74,29 @@ export function webOrderPushPayload(o: {
   const body = [shop, o.orderNumber ? `Order #${o.orderNumber}` : ""]
     .filter(Boolean)
     .join(" · ");
-  return { title, body, url: `/orders/${encodeURIComponent(o.id)}`, tag: `wo-${o.id}` };
+  return {
+    title,
+    body: o.updated ? `${body}\n${WEB_ORDER_UPDATED_UR}` : body,
+    url: `/orders/${encodeURIComponent(o.id)}`,
+    tag: `wo-${o.id}`,
+  };
+}
+
+/** A push's news: "status" (a new status), "updated" (same status, another bill) or null (nothing new). */
+export type WebPushNews = "status" | "updated" | null;
+
+/**
+ * What is new since the last push (webOrderPush lastStatus / lastSaleSig). A
+ * new status wins (one push; its bill is remembered with it). Same status: only
+ * a bill other than the one remembered is news — never without a remembered
+ * one (an order pushed before fingerprints were kept just starts keeping one).
+ */
+export function webPushNews(
+  now: { status: WebOrderPublicStatus; billSig: string | null },
+  lastStatus: unknown,
+  lastSig: string | null,
+): WebPushNews {
+  if (now.status !== lastStatus) return "status";
+  if (now.billSig && lastSig && now.billSig !== lastSig) return "updated";
+  return null;
 }

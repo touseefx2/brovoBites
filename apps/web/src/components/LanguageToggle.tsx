@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useLocale } from "@/i18n/locale-context";
 import type { Locale } from "@/i18n/dictionaries";
 
@@ -43,11 +43,25 @@ function ChevronIcon({ open }: { open: boolean }) {
   );
 }
 
-/** Both labels in English so layout stays LTR and aligned. */
+/**
+ * Each language in its own script: a customer who reads only Urdu must find
+ * "اردو" (not the Latin word "Urdu"). The menu itself stays LTR and aligned.
+ */
 const OPTIONS: { id: Locale; label: string }[] = [
   { id: "en", label: "English" },
-  { id: "ur", label: "Urdu" },
+  { id: "ur", label: "اردو" },
 ];
+
+/** A label in its language: Urdu isolated right-to-left in the Urdu face (see 01-base.css). */
+function LangName({ id, label }: { id: Locale; label: string }) {
+  return id === "ur" ? (
+    <bdi lang="ur" dir="rtl">
+      {label}
+    </bdi>
+  ) : (
+    <>{label}</>
+  );
+}
 
 export function LanguageToggle({
   className = "",
@@ -62,6 +76,7 @@ export function LanguageToggle({
   const { locale, setLocale, t } = useLocale();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
   const fullWidth = /\bw-full\b/.test(className);
 
   useEffect(() => {
@@ -79,6 +94,24 @@ export function LanguageToggle({
     setOpen(false);
   }
 
+  /** Escape closes the menu and gives focus back to the button. */
+  function onKeyDown(e: ReactKeyboardEvent<HTMLDivElement>) {
+    if (e.key !== "Escape" || !open) return;
+    e.stopPropagation();
+    setOpen(false);
+    buttonRef.current?.focus();
+  }
+
+  /**
+   * Focus moved to something outside (Tab away): close. A null relatedTarget
+   * (Safari doesn't focus a clicked button) is left to the outside-click handler,
+   * or a tap on an option would close the menu before its click lands.
+   */
+  function onBlur(e: ReactFocusEvent<HTMLDivElement>) {
+    const next = e.relatedTarget as Node | null;
+    if (next && !rootRef.current?.contains(next)) setOpen(false);
+  }
+
   const current = OPTIONS.find((o) => o.id === locale) ?? OPTIONS[0];
 
   return (
@@ -87,9 +120,12 @@ export function LanguageToggle({
       className={`lang-toggle-root relative z-30 inline-block ${className}`}
       dir="ltr"
       lang="en"
+      onKeyDown={onKeyDown}
+      onBlur={onBlur}
     >
       {iconOnly ? (
         <button
+          ref={buttonRef}
           type="button"
           onClick={() => setOpen((v) => !v)}
           className="pos-icon-btn"
@@ -115,6 +151,7 @@ export function LanguageToggle({
         </button>
       ) : (
       <button
+        ref={buttonRef}
         type="button"
         onClick={() => setOpen((v) => !v)}
         className={`lang-toggle-btn inline-flex h-11 items-center gap-2 rounded-xl border border-[var(--border-strong)] bg-white px-3 text-sm font-semibold leading-none text-[var(--ink)] shadow-sm transition hover:border-[var(--gold)] hover:bg-[#fff4e8] ${
@@ -127,10 +164,19 @@ export function LanguageToggle({
       >
         <GlobeIcon className="lang-toggle-icon text-[var(--gold-deep)]" />
         <span className="lang-toggle-label whitespace-nowrap">
-          <span className="lang-toggle-label-full">{current.label}</span>
-          <span className="lang-toggle-label-short" aria-hidden>
-            {current.id === "en" ? "EN" : "UR"}
+          <span className="lang-toggle-label-full">
+            <LangName id={current.id} label={current.label} />
           </span>
+          <span className="lang-toggle-label-short" aria-hidden>
+            {current.id === "en" ? "EN" : <LangName id="ur" label="اردو" />}
+          </span>
+          {/* Customer header on phones only (05-landing.css): "EN · اردو", so Urdu readers see their language. */}
+          {current.id === "en" ? (
+            <span className="lang-toggle-label-hint" aria-hidden>
+              {" · "}
+              <LangName id="ur" label="اردو" />
+            </span>
+          ) : null}
         </span>
         <ChevronIcon open={open} />
       </button>
@@ -149,7 +195,7 @@ export function LanguageToggle({
           {OPTIONS.map((opt) => {
             const selected = locale === opt.id;
             return (
-              <li key={opt.id}>
+              <li key={opt.id} role="presentation">
                 <button
                   type="button"
                   role="option"
@@ -161,7 +207,9 @@ export function LanguageToggle({
                   }`}
                   onClick={() => pick(opt.id)}
                 >
-                  <span className="whitespace-nowrap">{opt.label}</span>
+                  <span className="whitespace-nowrap">
+                    <LangName id={opt.id} label={opt.label} />
+                  </span>
                   {selected ? (
                     <svg
                       className="ms-auto size-3.5 shrink-0"

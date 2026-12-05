@@ -3,12 +3,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   DEFAULT_SETTINGS,
+  cleanWebOrderLimit,
   coerceBusinessTime,
   isValidBusinessTime,
+  WEB_ORDER_ABUSE_LIMIT_MAX,
   normalizeBusinessDayHours,
   toOrderItems,
   type ReceiptPaper,
   type ReviewMessageLang,
+  type WebOrderAbuseLimits,
 } from "@bravobites/domain";
 import { useLocale } from "@/i18n/locale-context";
 import { fetchSettings, saveSettings } from "@/lib/firestore";
@@ -40,6 +43,26 @@ const CUSTOMER_SITE =
   process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID === SHOP_FIREBASE_PROJECTS[1]
     ? "brovobites.com"
     : "dev.brovobites.com";
+
+/** The three website anti-abuse limits, in the order they are shown. */
+const ORDER_LIMIT_FIELDS = [
+  { key: "webOrderIpWaitingMax", label: "woAdminLimitIpWaitingLabel", hint: "woAdminLimitIpWaitingHint" },
+  { key: "webOrderIpHourMax", label: "woAdminLimitIpHourLabel", hint: "woAdminLimitIpHourHint" },
+  { key: "webOrderPhoneWaitingMax", label: "woAdminLimitPhoneLabel", hint: "woAdminLimitPhoneHint" },
+] as const;
+
+const defaultOrderLimits = (): WebOrderAbuseLimits => ({
+  webOrderIpWaitingMax: DEFAULT_SETTINGS.webOrderIpWaitingMax,
+  webOrderIpHourMax: DEFAULT_SETTINGS.webOrderIpHourMax,
+  webOrderPhoneWaitingMax: DEFAULT_SETTINGS.webOrderPhoneWaitingMax,
+});
+
+/** Typed limits → what is saved (whole numbers 0…max; an empty box → the default). */
+const cleanOrderLimits = (l: WebOrderAbuseLimits): WebOrderAbuseLimits => ({
+  webOrderIpWaitingMax: cleanWebOrderLimit(l.webOrderIpWaitingMax, "webOrderIpWaitingMax"),
+  webOrderIpHourMax: cleanWebOrderLimit(l.webOrderIpHourMax, "webOrderIpHourMax"),
+  webOrderPhoneWaitingMax: cleanWebOrderLimit(l.webOrderPhoneWaitingMax, "webOrderPhoneWaitingMax"),
+});
 
 type SlideEntry = { type: "remote"; url: string } | { type: "pending"; file: File; preview: string };
 
@@ -98,6 +121,7 @@ export default function LandingPageSettings() {
   const [onlineOrderFrom, setOnlineOrderFrom] = useState(DEFAULT_SETTINGS.onlineOrderFrom);
   const [onlineOrderTo, setOnlineOrderTo] = useState(DEFAULT_SETTINGS.onlineOrderTo);
   const [freeDeliveryKm, setFreeDeliveryKm] = useState(DEFAULT_SETTINGS.freeDeliveryKm);
+  const [orderLimits, setOrderLimits] = useState<WebOrderAbuseLimits>(defaultOrderLimits);
   const [logoUrl, setLogoUrl] = useState("");
   const [logoPending, setLogoPending] = useState<File | null>(null);
 
@@ -135,6 +159,7 @@ export default function LandingPageSettings() {
         setOnlineOrderFrom(s.onlineOrderFrom);
         setOnlineOrderTo(s.onlineOrderTo);
         setFreeDeliveryKm(s.freeDeliveryKm);
+        setOrderLimits(cleanOrderLimits(s));
         setLogoUrl(s.logoUrl);
         setSlides((s.heroSlides ?? []).map((url) => ({ type: "remote" as const, url })));
       })
@@ -198,6 +223,7 @@ export default function LandingPageSettings() {
         return;
       }
       const freeKm = cleanFreeKm(freeDeliveryKm);
+      const limits = cleanOrderLimits(orderLimits);
 
       let finalLogoUrl = logoUrl;
       if (logoPending) {
@@ -240,6 +266,7 @@ export default function LandingPageSettings() {
         onlineOrderFrom: orderFrom,
         onlineOrderTo: orderTo,
         freeDeliveryKm: freeKm,
+        ...limits,
         logoUrl: finalLogoUrl,
         heroSlides: finalSlides,
       });
@@ -250,6 +277,7 @@ export default function LandingPageSettings() {
       setOnlineOrderFrom(orderFrom);
       setOnlineOrderTo(orderTo);
       setFreeDeliveryKm(freeKm);
+      setOrderLimits(limits);
       setLogoUrl(finalLogoUrl);
       setSlides(newEntries);
       showToast("success", t("settingsSaved"));
@@ -692,6 +720,42 @@ export default function LandingPageSettings() {
                 dir="ltr"
               />
               <p className="mt-1 text-xs text-[var(--muted)]">{t("woAdminFreeKmHint")}</p>
+            </div>
+
+            <div data-testid="wo-admin-limits">
+              <p className="block text-sm font-semibold text-[var(--ink)]">{t("woAdminLimitsLabel")}</p>
+              <p className="mb-3 text-xs text-[var(--muted)]">{t("woAdminLimitsHint")}</p>
+              <div className="grid gap-4 sm:grid-cols-3">
+                {ORDER_LIMIT_FIELDS.map(({ key, label, hint }) => (
+                  <div key={key}>
+                    <label
+                      htmlFor={`wo-limit-${key}`}
+                      className="block text-xs font-semibold text-[var(--muted)] uppercase tracking-wide mb-1.5"
+                    >
+                      {t(label)}
+                    </label>
+                    <input
+                      id={`wo-limit-${key}`}
+                      type="number"
+                      inputMode="numeric"
+                      min="0"
+                      max={WEB_ORDER_ABUSE_LIMIT_MAX[key]}
+                      step="1"
+                      className="input w-full"
+                      value={Number.isFinite(orderLimits[key]) ? orderLimits[key] : ""}
+                      onChange={(e) =>
+                        setOrderLimits((l) => ({ ...l, [key]: e.target.value === "" ? NaN : Number(e.target.value) }))
+                      }
+                      onBlur={() => setOrderLimits((l) => ({ ...l, [key]: cleanWebOrderLimit(l[key], key) }))}
+                      disabled={saving}
+                      dir="ltr"
+                    />
+                    <p className="mt-1 text-xs text-[var(--muted)]">
+                      {orderLimits[key] === 0 ? t("woAdminLimitOff") : t(hint)}
+                    </p>
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
         </SectionCard>

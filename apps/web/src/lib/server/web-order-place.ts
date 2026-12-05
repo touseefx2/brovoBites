@@ -1,19 +1,30 @@
 import "server-only";
 
-import { FieldValue, Timestamp, type DocumentData, type Firestore } from "firebase-admin/firestore";
+import {
+  FieldValue,
+  Timestamp,
+  type DocumentData,
+  type Firestore,
+  type Query,
+  type QueryDocumentSnapshot,
+} from "firebase-admin/firestore";
 import {
   DEFAULT_SETTINGS,
   WEB_ORDER_LIMITS,
   hasArabicScript,
   priceWebOrder,
+  webOrderAbuseRefusal,
   webOrderLinesTooBig,
   validateWebOrderCustomer,
   type Product,
+  type WebOrderAbuseCounts,
+  type WebOrderAbuseLimits,
 } from "@bravobites/domain";
 import { asCategory, asProduct, parseShopSettings } from "@/lib/firestore-parse";
 import type { PlaceWebOrderResponse } from "@/lib/web-orders/api-types";
 import { webOrderProductIds, type PlaceWebOrderInput } from "./web-order-body";
 import { webOrderHoursRefusal } from "./web-order-hours";
+import { connectionHash } from "./web-order-http";
 import { secretMatches, sha256Hex } from "./web-order-view";
 
 /**
@@ -26,9 +37,10 @@ import { secretMatches, sha256Hex } from "./web-order-view";
 const BRANCH_WAITING_CAP = 15;
 /** Only for a project without the (branchId, status, createdAtServer) index yet: "new" docs scanned. */
 const BRANCH_SCAN_LIMIT = 50;
-// No per-connection / per-phone order limits (owner's choice, 30 Nov 2026):
-// mobile data in Pakistan puts many phones behind one public IP. The branch
-// cap above and the counter's "NEW customer — call to confirm" are the guard.
+// Per connection / per phone (owner asked, 4 Dec 2026; the numbers are set in
+// Admin → Landing, ShopSettings.webOrder*Max): mobile data in Pakistan puts
+// many phones behind one public IP, so these count orders still WAITING plus a
+// loose hourly cap per connection — see ordersLimitCounts.
 /** The customer's total may differ from ours by rounding only. */
 const PRICE_TOLERANCE = 0.5;
 
@@ -80,10 +92,73 @@ async function waitingAtBranch(db: Firestore, branchId: string, missedBefore: nu
   }
 }
 
+/** Up to `max` docs of `primary`; without its index, `fallback` (equality only) filtered here. */
+async function countUpTo(
+  primary: Query,
+  fallback: Query,
+  keep: (d: QueryDocumentSnapshot) => boolean,
+  max: number,
+): Promise<number> {
+  try {
+    return (await primary.limit(max).get()).size;
+  } catch (err) {
+    if (!isMissingIndex(err)) throw err;
+    const snap = await fallback.limit(BRANCH_SCAN_LIMIT).get();
+    return Math.min(max, snap.docs.filter(keep).length);
+  }
+}
+
+const createdAtMs = (d: QueryDocumentSnapshot): number => {
+  const at = d.get("createdAtServer");
+  return at instanceof Timestamp ? at.toMillis() : Number.POSITIVE_INFINITY; // a write still landing counts
+};
+
+/**
+ * Orders from this connection (ipHash) / for this phone that are still waiting
+ * (status new, not yet Missed), and from this connection in the last hour —
+ * each counted only up to its limit (a few reads). Soft, like the branch cap:
+ * runs outside the placement transaction.
+ */
+async function ordersLimitCounts(
+  db: Firestore,
+  ipHash: string | null,
+  phone: string,
+  limits: WebOrderAbuseLimits,
+  missedBefore: number,
+  nowMs: number,
+): Promise<WebOrderAbuseCounts> {
+  const col = db.collection("webOrders");
+  // A limit of 0 is off: nothing read for it.
+  const waiting = (field: "ipHash" | "customerPhone", value: string | null, max: number) => {
+    if (!value || max <= 0) return null;
+    const base = col.where(field, "==", value);
+    return countUpTo(
+      base.where("status", "==", "new").where("createdAtServer", ">=", Timestamp.fromMillis(missedBefore)),
+      base,
+      (d) => d.get("status") === "new" && createdAtMs(d) >= missedBefore,
+      max,
+    );
+  };
+  const hourAgo = nowMs - 60 * 60_000;
+  const [phoneWaiting, ipWaiting, ipLastHour] = await Promise.all([
+    waiting("customerPhone", phone, limits.webOrderPhoneWaitingMax),
+    waiting("ipHash", ipHash, limits.webOrderIpWaitingMax),
+    ipHash && limits.webOrderIpHourMax > 0
+      ? countUpTo(
+          col.where("ipHash", "==", ipHash).where("createdAtServer", ">=", Timestamp.fromMillis(hourAgo)),
+          col.where("ipHash", "==", ipHash),
+          (d) => createdAtMs(d) >= hourAgo,
+          limits.webOrderIpHourMax,
+        )
+      : null,
+  ]);
+  return { phoneWaiting, ipWaiting, ipLastHour };
+}
+
 export async function placeWebOrder(
   db: Firestore,
   input: PlaceWebOrderInput,
-  _ip: string,
+  ip: string,
   now: Date = new Date(),
 ): Promise<PlaceResult> {
   const orderRef = db.collection("webOrders").doc(input.requestId);
@@ -126,6 +201,12 @@ export async function placeWebOrder(
   // cleared don't count, so they can't block the branch forever.
   const missedBefore = nowMs - WEB_ORDER_LIMITS.expireMinutes * 60_000;
   if ((await waitingAtBranch(db, input.branchId, missedBefore)) >= BRANCH_WAITING_CAP) return fail(429, { code: "busy" });
+
+  // Too many from this connection / phone (a prankster filling the counter).
+  const ipHash = connectionHash(ip);
+  if (webOrderAbuseRefusal(await ordersLimitCounts(db, ipHash, c.phone, settings, missedBefore, nowMs), settings)) {
+    return fail(429, { code: "rate" });
+  }
 
   // i. Menu: a product is on sale only when it and its category are both active.
   // The picked items of deals too (a drink picked for a deal is checked like a line).
@@ -185,6 +266,8 @@ export async function placeWebOrder(
     taxAmount,
     total,
     secretHash: sha256Hex(input.secret),
+    // The connection, hashed (never the address): the per-connection limits count by it.
+    ...(ipHash ? { ipHash } : {}),
   });
   doc.createdAtServer = FieldValue.serverTimestamp();
 

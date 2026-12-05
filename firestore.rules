@@ -951,6 +951,8 @@ service cloud.firestore {
           'status', 'orderId', 'handledBy', 'handledByName', 'handledDeviceId',
           'handledAt', 'readyInMin', 'confirmedDeliveryCharges', 'deliveryPay',
           'confirmedTotal',
+          'confirmedLines', 'confirmedSubtotal', 'confirmedTaxAmount',
+          'confirmedDiscount', 'confirmedOrderType',
         ])
         && d.orderId == 'web_' + id
         && webOrderHandledNow()
@@ -958,7 +960,22 @@ service cloud.firestore {
         && d.readyInMin is int
         && d.readyInMin >= 5
         && d.readyInMin <= 720
-        && (!('deliveryPay' in d) || d.deliveryPay in ['bill', 'rider']);
+        && (!('deliveryPay' in d) || d.deliveryPay in ['bill', 'rider'])
+        && webOrderSnapshotOk(d);
+    }
+
+    // The bill as sold at Confirm (optional; the customer's page shows it until
+    // the sale reaches the server). Lines are read back through
+    // cleanWebOrderBillLines (packages/domain/src/web-order.ts); here only the
+    // shape: at most 300 lines (WEB_ORDER_BILL_LIMITS.maxLines, like a sale's
+    // items), amounts >= 0, a web order type.
+    function webOrderSnapshotOk(d) {
+      return (!('confirmedLines' in d)
+          || (d.confirmedLines is list && d.confirmedLines.size() <= 300))
+        && (!('confirmedSubtotal' in d) || (d.confirmedSubtotal is number && d.confirmedSubtotal >= 0))
+        && (!('confirmedTaxAmount' in d) || (d.confirmedTaxAmount is number && d.confirmedTaxAmount >= 0))
+        && (!('confirmedDiscount' in d) || (d.confirmedDiscount is number && d.confirmedDiscount >= 0))
+        && (!('confirmedOrderType' in d) || d.confirmedOrderType in ['pickup', 'delivery']);
     }
 
     function webOrderCancel() {

@@ -9,6 +9,24 @@
   gap: 0.5rem;
 }
 
+/* Phones (2-column grid): Add / − n + takes the card's full width under the price,
+   like the deal cards — an easier target than a 76px button at one edge. Also the
+   sized items' Add (SizedAddButton). */
+@media (max-width: 767px) {
+  .landing .wo-foot > .wo-add,
+  .landing .wo-foot > .wo-add-slot {
+    flex: 1 1 100%;
+  }
+  .landing .wo-foot > .wo-add-slot > .wo-stepper {
+    display: flex;
+    width: 100%;
+    justify-content: space-between;
+  }
+  .landing .wo-foot > .wo-add-slot .wo-stepper-btn {
+    width: 44px;
+  }
+}
+
 .landing .wo-add {
   display: inline-flex;
   align-items: center;
@@ -870,7 +888,8 @@ html[dir="rtl"] .landing .wo-logout-icon {
   padding-block: 1.5rem;
 }
 
-/* ───────────── Floating basket (bottom-end corner) ───────────── */
+/* ───────────── Floating basket (bottom-end corner; a bottom bar on phones with items) ───────────── */
+/* Room under the footer so the basket / the phones' bar never covers its last line. */
 .landing .wo-basket-spacer {
   height: calc(88px + env(safe-area-inset-bottom, 0px));
   background: var(--bb-brown-950);
@@ -893,14 +912,16 @@ html[dir="rtl"] .landing .wo-basket-wrap {
   z-index: 90;
 }
 
-/* The button: the round basket, with room under it for the price tag (always, so nothing jumps). */
+/* The button: the round basket, with room under it for the price tag (always, so nothing jumps).
+   Only the bucket and the tag take taps: the empty room around them (the tag's
+   space while empty, the box's corners) lets a tap through to the Add under it. */
 .landing .wo-basket {
   --wo-basket-size: 62px;
-  pointer-events: auto;
+  pointer-events: none;
   position: relative;
   display: grid;
   justify-items: center;
-  padding: 0 0 20px;
+  padding: 0 0 22px;
   border: 0;
   background: none;
   color: inherit;
@@ -921,6 +942,7 @@ html[dir="rtl"] .landing .wo-basket-wrap {
 
 /* The basket: our round BB logo as its face, a mustard handle arching over it. */
 .landing .wo-basket-circle {
+  pointer-events: auto;
   position: relative;
   display: grid;
   place-items: center;
@@ -1000,23 +1022,30 @@ html[dir="rtl"] .landing .wo-basket-wrap {
 
 /* Price: a small dark tag under the bucket. */
 .landing .wo-basket-total {
+  pointer-events: auto;
   position: absolute;
   z-index: 2;
   bottom: 0;
   left: 50%;
   transform: translateX(-50%);
-  padding: 0 7px;
-  height: 20px;
+  padding: 0 8px;
+  height: 22px;
   border-radius: var(--bb-radius-pill);
   border: 1px solid color-mix(in srgb, var(--bb-mustard-500) 45%, transparent);
   background: var(--bb-brown-950);
   color: var(--bb-mustard-400);
-  font-size: 0.71875rem;
+  font-size: 0.8125rem;
   font-weight: 800;
-  line-height: 18px;
+  line-height: 20px;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
   box-shadow: 0 3px 8px rgba(0, 0, 0, 0.45);
+}
+
+/* "View basket" and the arrow: only in the phones' bar (below). */
+.landing .wo-basket-bar-label,
+.landing .wo-basket-bar-arrow {
+  display: none;
 }
 
 @media (min-width: 768px) {
@@ -1031,21 +1060,136 @@ html[dir="rtl"] .landing .wo-basket-wrap {
     --wo-basket-size: 66px;
   }
   .landing .wo-basket-total {
-    font-size: 0.75rem;
+    font-size: 0.875rem;
   }
 }
 
-/* Phones: over the size sheet the basket sits beside its Done button. */
+/* Phones. Empty (and over the size sheet) the basket is a smaller bucket in the
+   corner: the first Add flies into it, and outside the order hours the item
+   bounces off it. Over the size sheet it sits beside the shortened Done button. */
 @media (max-width: 767px) {
+  .landing .wo-basket {
+    --wo-basket-size: 52px;
+  }
   .landing .wo-size-sheet .wo-sheet-foot {
-    padding-inline-end: calc(1.1rem + 76px);
+    padding-inline-end: calc(1.1rem + 64px);
+  }
+  /* (There the count on the bucket is enough: a wide price tag would reach the Done button.) */
+  .landing .wo-basket-wrap.is-raised .wo-basket-total {
+    display: none;
+  }
+
+  /* With items: a full-width bar at the bottom — [bucket + count] View basket … Rs total →
+     (mirrored in Urdu; the total is its own LTR run). Opaque, and the whole strip
+     takes taps, so nothing under it is tapped by mistake. */
+  .landing .wo-basket-wrap.has-items:not(.is-raised) {
+    inset-inline: 0;
+    bottom: 0;
+    padding: 0.5rem max(0.75rem, env(safe-area-inset-right, 0px)) calc(0.5rem + env(safe-area-inset-bottom, 0px))
+      max(0.75rem, env(safe-area-inset-left, 0px));
+    border-top: 1px solid var(--landing-cream-14);
+    background: var(--bb-brown-950);
+    box-shadow: 0 -10px 24px rgba(0, 0, 0, 0.35);
+    pointer-events: auto;
+    /* Opacity only: the first Add's flight aims at the bucket as the bar appears. */
+    animation: wo-fade 0.2s var(--bb-ease-out) both;
+  }
+  .landing .wo-basket-wrap.has-items:not(.is-raised) .wo-basket {
+    --wo-basket-size: 44px;
+    pointer-events: auto;
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    width: 100%;
+    min-height: 56px;
+    padding-block: 0.375rem;
+    padding-inline: 0.375rem 1rem;
+    border-radius: 14px;
+    background: var(--bb-primary);
+    color: var(--bb-on-primary);
+    box-shadow: var(--bb-sticker-shadow);
+    animation: none;
+    transition: background-color 0.15s var(--bb-ease-out);
+  }
+  .landing .wo-basket-wrap.has-items:not(.is-raised) .wo-basket:hover {
+    background: var(--bb-primary-hover);
+  }
+  .landing .wo-basket-wrap.has-items:not(.is-raised) .wo-basket:focus-visible {
+    outline: 3px solid var(--bb-mustard-400);
+    outline-offset: 2px;
+  }
+  .landing .wo-basket-wrap.has-items:not(.is-raised) .wo-basket:focus-visible .wo-basket-circle {
+    outline: none;
+  }
+  /* The bucket on a dark disc, so the red bucket reads on the red bar. */
+  .landing .wo-basket-wrap.has-items:not(.is-raised) .wo-basket-circle {
+    flex: none;
+    border-radius: 50%;
+    background: var(--bb-brown-950);
+  }
+  .landing .wo-basket-wrap.has-items:not(.is-raised) .wo-basket-art {
+    inset: 3px 4px 5px;
+    width: auto;
+    height: auto;
+    filter: none;
+  }
+  .landing .wo-basket-wrap.has-items:not(.is-raised) .wo-basket-disc {
+    top: 62%;
+    width: 50%;
+  }
+  .landing .wo-basket-wrap.has-items:not(.is-raised) .wo-basket-count {
+    font-size: 0.875rem;
+  }
+  .landing .wo-basket-wrap.has-items:not(.is-raised) .wo-basket-bar-label {
+    display: block;
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-align: start;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 1rem;
+    font-weight: 800;
+    line-height: 1.3;
+  }
+  .landing .wo-basket-wrap.has-items:not(.is-raised) .wo-basket-total {
+    position: static;
+    flex: none;
+    transform: none;
+    height: auto;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+    color: inherit;
+    font-size: 1rem;
+    font-weight: 900;
+    line-height: 1.3;
+  }
+  .landing .wo-basket-wrap.has-items:not(.is-raised) .wo-basket-bar-arrow {
+    display: block;
+    flex: none;
+    width: 20px;
+    height: 20px;
+  }
+  html[dir="rtl"] .landing .wo-basket-wrap.has-items:not(.is-raised) .wo-basket-bar-arrow {
+    transform: scaleX(-1);
   }
 }
 
-/* Phones: lift the hero's buttons above the basket corner (same on/off as ordering, so no jump). */
+/* Phones / small tablets: lift the hero's buttons above the basket (same on/off as
+   ordering — not gated on items, so the hero doesn't jump once the saved basket loads). */
 @media (max-width: 899px) {
   .landing.wo-has-basket .landing-hero-inner {
     padding-bottom: max(6rem, calc(env(safe-area-inset-bottom, 0px) + 5.25rem));
+  }
+}
+
+/* Small tablets: the full-size bucket and its tag are taller than on phones. */
+@media (min-width: 768px) and (max-width: 899px) {
+  .landing.wo-has-basket .landing-hero-inner {
+    padding-bottom: max(7rem, calc(env(safe-area-inset-bottom, 0px) + 6.25rem));
   }
 }
 
@@ -1308,7 +1452,8 @@ html[dir="rtl"] .landing .wo-basket-wrap {
 @media (prefers-reduced-motion: reduce) {
   .landing .wo-sheet,
   .landing .wo-sheet-backdrop,
-  .landing .wo-basket {
+  .landing .wo-basket,
+  .landing .wo-basket-wrap {
     animation: none;
   }
   .landing .wo-basket-circle {
@@ -2220,22 +2365,25 @@ html[dir="rtl"] .landing .wo-step[data-dir="back"] {
   font-variant-numeric: tabular-nums;
 }
 
-/* The compact pill stepper. */
+/* The compact pill stepper: 40px tall; each button's tap area reaches 46px
+   upward and downward only (never sideways, so bin and + never overlap and the
+   pill stays narrow enough for the price column at 320–360px). */
 .landing .wo-pill {
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
-  height: 34px;
+  height: 40px;
   border-radius: var(--bb-radius-pill);
   border: 1px solid var(--landing-cream-24);
   background: var(--bb-brown-950);
 }
 
 .landing .wo-pill-btn {
+  position: relative;
   display: inline-grid;
   place-items: center;
-  width: 34px;
-  height: 32px;
+  width: 36px;
+  height: 38px;
   border: 0;
   border-radius: var(--bb-radius-pill);
   background: none;
@@ -2244,6 +2392,12 @@ html[dir="rtl"] .landing .wo-step[data-dir="back"] {
   transition:
     background-color 0.15s ease,
     color 0.15s ease;
+}
+
+.landing .wo-pill-btn::after {
+  content: "";
+  position: absolute;
+  inset: -4px 0;
 }
 
 .landing .wo-pill-btn:hover:not(:disabled) {
@@ -2278,15 +2432,18 @@ html[dir="rtl"] .landing .wo-step[data-dir="back"] {
   color: var(--bb-cream-100);
 }
 
-/* Deal choices: a small "+ Add choices" link, then a slim field. */
+/* A deal's kitchen note: a "+ Add a note" link (44px tall tap area; the
+   negative margin keeps its text in line with the line above), then a slim field. */
 .landing .wo-add-choices {
   align-self: flex-start;
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
-  min-height: 28px;
-  margin-top: 0.05rem;
-  padding: 0;
+  min-height: 44px;
+  margin: 0 0 -0.4rem;
+  margin-inline-start: -0.6rem;
+  padding: 0 0.6rem;
+  border-radius: 10px;
   border: 0;
   background: none;
   color: var(--bb-mustard-400);
@@ -2379,6 +2536,20 @@ html[dir="rtl"] .landing .wo-step[data-dir="back"] {
   border: 0;
 }
 
+/* "Free within 2 km · further: confirmed by the restaurant": may wrap to two lines. */
+.landing .wo-checkout .wo-totals .wo-delivery-row {
+  align-items: baseline;
+}
+
+.landing .wo-checkout .wo-totals .wo-delivery-row dt {
+  flex-shrink: 0;
+}
+
+.landing .wo-checkout .wo-totals .wo-delivery-row dd {
+  font-size: 0.8125rem;
+  line-height: 1.35;
+}
+
 /* Step 2: "2 items · Rs 998 · Edit" */
 .landing .wo-review {
   display: flex;
@@ -2426,8 +2597,8 @@ html[dir="rtl"] .landing .wo-step[data-dir="back"] {
 
 .landing .wo-review-edit {
   flex-shrink: 0;
-  min-height: 34px;
-  padding: 0 0.8rem;
+  min-height: 44px;
+  padding: 0 0.9rem;
   border-radius: var(--bb-radius-pill);
   border: 1px solid var(--landing-cream-24);
   background: none;
@@ -2540,9 +2711,10 @@ html[dir="rtl"] .landing .wo-contact-kicker {
 }
 
 .landing .wo-checkout .wo-not-you {
-  min-height: 36px;
+  min-height: 44px;
   margin: 0;
-  padding: 0;
+  margin-inline-start: -0.6rem;
+  padding: 0 0.6rem;
   color: var(--bb-muted-on-dark);
   font-size: 0.8125rem;
   text-decoration: none;
@@ -2608,6 +2780,13 @@ html[dir="rtl"] .landing .wo-contact-kicker {
   font-size: 0.75rem;
   line-height: 1.35;
   color: var(--bb-muted-on-dark);
+}
+
+/* Urdu loses its dots and joins at 12px on cheap screens, and this hint ("write in
+   English letters") is an instruction the customer must read. */
+html[lang="ur"] .landing .wo-field-help {
+  font-size: 0.8125rem;
+  line-height: 1.6;
 }
 
 /* Delivery: the free-delivery rule under the address box. */
@@ -2681,11 +2860,17 @@ html[dir="rtl"] .landing .wo-contact-kicker {
   background: rgba(255, 255, 255, 0.18);
 }
 
-/* "We'll ask to send you updates": a quiet heads-up before the browser's prompt. */
+/* Place order sends the order: a tick on a light tile, not Continue's arrow. */
+.landing .wo-cta-btn.is-place .wo-cta-arrow {
+  background: var(--bb-cream-100);
+  color: var(--bb-red-500);
+}
+
+/* Over Place order: how to pay + what happens next (and the notifications heads-up). */
 .landing .wo-cta-note {
   margin: 0;
   font-size: 0.75rem;
-  line-height: 1.35;
+  line-height: 1.4;
   text-align: center;
   color: var(--bb-muted-on-dark);
 }
@@ -3408,10 +3593,62 @@ html[dir="rtl"] .landing .wo-back-arrow {
   overflow-wrap: anywhere;
 }
 
+/* The line's amount: "Rs 730" never splits, a long deal name wraps instead. */
+.landing .wo-bill-lines li > span:last-child {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 .landing .wo-bill-note {
   display: block;
   font-size: 0.8125rem;
   color: var(--bb-muted-on-dark);
+}
+
+/* A deal's contents as made ("1x Zinger · No Fries · 1x Fizzup 350ml"):
+   small and muted under the item; each part is its own <bdi>, so on the Urdu
+   (RTL) page the parts follow right to left while each English name reads
+   normally. 13–14px keeps the Nastaliq fallback legible. */
+.landing .wo-bill-parts {
+  display: block;
+  margin-top: 0.15rem;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  color: var(--bb-muted-on-dark);
+  text-align: start;
+}
+
+/* One part stays in one piece: on the RTL page a part that wrapped would put
+   "No" at the end of one line and "Regular Bottle" at the start of the next. */
+.landing .wo-bill-parts > bdi {
+  display: inline-block;
+  max-width: 100%;
+}
+
+html[lang="ur"] .landing .wo-bill-parts,
+html[lang="ur"] .landing .wo-bill-note {
+  font-size: 0.875rem;
+  line-height: 1.9;
+}
+
+/* "Customised" tag on a deal the counter changed (or made up) for this order. */
+.landing .wo-bill-tag {
+  display: inline-block;
+  margin-inline-start: 0.4rem;
+  padding: 0 0.45rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, #f0b028 16%, transparent);
+  color: var(--bb-mustard-300);
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1.6;
+  vertical-align: 0.1em;
+  white-space: nowrap;
+}
+
+html[lang="ur"] .landing .wo-bill-tag {
+  font-size: 0.8125rem;
+  line-height: 1.9;
 }
 
 /* My orders list */
@@ -3928,12 +4165,6 @@ html[dir="rtl"] .landing .wo-place-maps svg {
 
 /* ───────────── Deal choices ("Chilled Drink": Cola / Fizzup / Water) ───────────── */
 
-/* Menu card: the options after a choice part, quieter than the part itself. */
-.landing .landing-deal-options {
-  color: var(--bb-muted-on-dark);
-  font-weight: 500;
-}
-
 /* The choose sheet (DealChoiceSheet): one section per choice. */
 .landing .wo-choice-groups {
   display: flex;
@@ -4074,6 +4305,73 @@ html[dir="rtl"] .landing .wo-place-maps svg {
   font-variant-numeric: tabular-nums;
 }
 
+/* "Pick 2" in Urdu: 13px, the same pill (still one line at 320px). */
+html[lang="ur"] .landing .wo-choice-need {
+  font-size: 0.8125rem;
+}
+
+/* Something still to pick: the button reads as an instruction ("Choose Chilled Drink"),
+   not as broken — solid, readable, dashed edge. A tap on it shows what is missing
+   (DealChoiceSheet). Only this sheet: the checkout's busy button keeps its fade. */
+.landing .wo-choice-sheet .wo-primary[aria-disabled="true"],
+.landing .wo-choice-sheet .wo-primary[aria-disabled="true"]:hover {
+  opacity: 1;
+  background: var(--bb-brown-800);
+  border: 1.5px dashed var(--bb-mustard-500);
+  color: var(--bb-cream-100);
+  box-shadow: none;
+}
+
+.landing .wo-choice-foot {
+  display: flex;
+  flex-direction: column;
+}
+
+/* "Choose Chilled Drink first" — empty (no height) until the button is tapped too soon. */
+.landing .wo-choice-hint {
+  margin: 0 0 0.55rem;
+  font-size: 0.875rem;
+  font-weight: 700;
+  line-height: 1.4;
+  text-align: center;
+  color: var(--bb-mustard-400);
+}
+
+.landing .wo-choice-hint:empty {
+  margin: 0;
+}
+
+html[lang="ur"] .landing .wo-choice-hint {
+  line-height: 1.7;
+}
+
+/* The missing choice: its "Pick N" lights up and pulses twice. */
+.landing .wo-choice-need.is-nudge {
+  background: var(--bb-mustard-500);
+  color: var(--bb-brown-950);
+  animation: wo-choice-nudge 0.45s var(--bb-ease-out) 2;
+}
+
+.landing .wo-choice-group.is-nudge .wo-choice-label {
+  color: var(--bb-mustard-400);
+}
+
+@keyframes wo-choice-nudge {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  45% {
+    transform: scale(1.12);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landing .wo-choice-need.is-nudge {
+    animation: none;
+  }
+}
+
 /* Basket line: the deal's picks, Change, or "Choose Chilled Drink". */
 .landing .wo-line-picks {
   display: flex;
@@ -4118,21 +4416,31 @@ html[dir="rtl"] .landing .wo-place-maps svg {
   background: color-mix(in srgb, var(--bb-mustard-500) 24%, transparent);
 }
 
+/* Change: an outlined chip like the picks (36px; its tap area reaches 44px up and down). */
 .landing .wo-line-pick-change {
-  min-height: 32px;
-  padding: 0 0.35rem;
-  border: 0;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 0 0.8rem;
+  border: 1px solid var(--bb-mustard-500);
+  border-radius: 999px;
   background: none;
   color: var(--bb-mustard-400);
   font: inherit;
   font-size: 0.8125rem;
   font-weight: 800;
-  text-decoration: underline;
-  text-underline-offset: 3px;
   cursor: pointer;
 }
 
+.landing .wo-line-pick-change::after {
+  content: "";
+  position: absolute;
+  inset: -4px 0;
+}
+
 .landing .wo-line-pick-change:hover {
+  background: color-mix(in srgb, var(--bb-mustard-500) 14%, transparent);
   color: var(--bb-mustard-300);
 }
 

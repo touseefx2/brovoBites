@@ -241,14 +241,35 @@ test.describe("deal choices", () => {
       await expect(addBtn).toBeEnabled({ timeout: 45_000 });
       await addBtn.click();
 
-      // The choose sheet: Add stays off until a drink is picked.
+      // The choose sheet: Add adds nothing until a drink is picked (aria-disabled, so a
+      // tap still answers): it says what is missing and the basket stays empty.
       const confirm = page.getByTestId("wo-choice-confirm");
       await expect(confirm).toBeVisible();
-      await expect(confirm).toBeDisabled();
+      await expect(confirm).toHaveAttribute("aria-disabled", "true");
+      await expect(confirm).toContainText("Choose Chilled Drink");
+      await confirm.click({ force: true });
+      await expect(page.getByTestId("wo-choice-hint")).toHaveText("Choose Chilled Drink first");
+      await expect(confirm).toBeVisible();
+      await expect(page.getByTestId("wo-basket")).toHaveAttribute("data-count", "0");
       await page.getByRole("radio", { name: re("Half Litre") }).click();
+      await expect(page.getByTestId("wo-choice-hint")).toHaveText("");
       await expect(confirm).toBeEnabled();
       await confirm.click();
       await expect(confirm).toBeHidden();
+      await expect(page.getByTestId("wo-basket-count")).toHaveText("1");
+
+      // The card's "+" never copies the drink silently: the sheet opens with it already
+      // picked, one tap adds the same again (the same basket line), "−" takes it back.
+      const cardStepper = page.getByRole("group", { name: DEAL, exact: true }).first();
+      await cardStepper.getByRole("button", { name: `One more ${DEAL}`, exact: true }).click();
+      await expect(confirm).toBeVisible();
+      await expect(page.getByRole("radio", { name: re("Half Litre") })).toHaveAttribute("aria-checked", "true");
+      await expect(confirm).not.toHaveAttribute("aria-disabled", "true");
+      await confirm.click();
+      await expect(confirm).toBeHidden();
+      await expect(page.getByTestId("wo-basket-count")).toHaveText("2");
+      await expect(cardStepper.locator(".wo-stepper-qty")).toHaveText("2");
+      await cardStepper.getByRole("button", { name: `One less ${DEAL}`, exact: true }).click();
       await expect(page.getByTestId("wo-basket-count")).toHaveText("1");
 
       await page.getByTestId("wo-basket").click();

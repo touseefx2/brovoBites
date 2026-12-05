@@ -10,7 +10,7 @@
  * watcher (toast, chime, notification). While the order still waits, the
  * customer can cancel it; after that, a call / WhatsApp does it.
  */
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { formatPkr, WEB_ORDER_LIMITS, type WebOrderPublicStatus, webOrderRef } from "@bravobites/domain";
@@ -385,7 +385,28 @@ export default function WebOrderStatusPage() {
                     <bdi>{l.size}</bdi>
                   </>
                 ) : null}
-                {l.note ? <span className="wo-bill-note">{l.note}</span> : null}
+                {l.custom ? (
+                  <span className="wo-bill-tag" data-testid="wo-bill-custom">
+                    {t("woBillCustom")}
+                  </span>
+                ) : null}
+                {/* What is inside a deal, as made (picks, "No …", extras). Each part
+                    isolated: English item names keep their order on the Urdu page. */}
+                {l.parts?.length ? (
+                  <span className="wo-bill-parts" data-testid="wo-bill-parts">
+                    {l.parts.map((p, j) => (
+                      <Fragment key={j}>
+                        {j > 0 ? " · " : null}
+                        <bdi>{p}</bdi>
+                      </Fragment>
+                    ))}
+                  </span>
+                ) : null}
+                {l.note ? (
+                  <span className="wo-bill-note">
+                    <bdi>{l.note}</bdi>
+                  </span>
+                ) : null}
               </span>
               <span dir="ltr">{formatPkr(l.lineTotal)}</span>
             </li>

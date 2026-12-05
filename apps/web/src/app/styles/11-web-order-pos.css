@@ -996,6 +996,121 @@ html[data-pos-theme="dark"] .modal-dark-head .wo-edit-label {
   color: #d9bfa6;
 }
 
+/* Edit order: customise a deal / custom deal / order discount (like the POS cart) */
+.wo-deal-chip {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  border-radius: 999px;
+  padding: 0.05rem 0.5rem;
+  background: rgba(240, 176, 40, 0.2);
+  color: var(--bb-brown-800);
+  font-size: 0.6875rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.wo-edit-customise,
+.wo-edit-custom-deal {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  min-height: 36px;
+  flex-shrink: 0;
+  border: 1px solid var(--bb-mustard-500, #f0b028);
+  border-radius: 999px;
+  padding: 0 0.7rem;
+  background: rgba(240, 176, 40, 0.12);
+  color: var(--ink);
+  font-size: 0.75rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+.wo-edit-custom-deal .wo-edit-plus {
+  width: 20px;
+  height: 20px;
+  font-size: 0.875rem;
+}
+.wo-edit-customise:hover:not(:disabled),
+.wo-edit-custom-deal:hover:not(:disabled) {
+  background: rgba(240, 176, 40, 0.26);
+}
+.wo-edit-customise:disabled,
+.wo-edit-custom-deal:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.wo-edit-customise:focus-visible,
+.wo-edit-custom-deal:focus-visible,
+.wo-disc-seg-btn:focus-visible {
+  outline: 2px solid #f0b028;
+  outline-offset: 2px;
+}
+.wo-disc-seg {
+  display: inline-grid;
+  grid-template-columns: 1fr 1fr;
+  flex-shrink: 0;
+  gap: 2px;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  padding: 2px;
+  background: #ffffff;
+}
+.wo-disc-seg-btn {
+  min-width: 2.75rem;
+  min-height: 2.5rem;
+  border: 0;
+  border-radius: 0.6rem;
+  background: transparent;
+  color: var(--bb-muted);
+  font-size: 0.875rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+.wo-disc-seg-btn.is-on {
+  background: linear-gradient(180deg, var(--bb-brown-800) 0%, var(--bb-brown-900) 100%);
+  color: var(--bb-mustard-500);
+}
+.wo-disc-seg-btn:disabled {
+  cursor: default;
+}
+.wo-disc-amount {
+  margin: 0.25rem 0 0;
+  text-align: end;
+  font-size: 0.8125rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  color: var(--gold-deep);
+}
+@media (pointer: coarse) {
+  .wo-edit-customise,
+  .wo-edit-custom-deal {
+    min-height: 44px;
+  }
+}
+html[data-pos-theme="dark"] .wo-deal-chip {
+  background: rgba(240, 176, 40, 0.18);
+  color: var(--bb-mustard-500, #f0b028);
+}
+html[data-pos-theme="dark"] .wo-edit-customise,
+html[data-pos-theme="dark"] .wo-edit-custom-deal {
+  background: rgba(240, 176, 40, 0.14);
+  color: var(--pd-ink-2);
+}
+html[data-pos-theme="dark"] .wo-disc-seg {
+  border-color: var(--pd-line-strong);
+  background: var(--pd-surface);
+}
+html[data-pos-theme="dark"] .wo-disc-seg-btn {
+  color: var(--pd-faint);
+}
+html[data-pos-theme="dark"] .wo-disc-seg-btn.is-on {
+  background: #f0b028;
+  color: #2a140e;
+}
+html[data-pos-theme="dark"] .wo-disc-amount {
+  color: var(--bb-mustard-500, #f0b028);
+}
+
 /* ── Counter alert tools (Web orders dialog head — dark in both themes) ── */
 .wo-alert-tools {
   display: flex;

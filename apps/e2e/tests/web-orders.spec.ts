@@ -172,7 +172,7 @@ async function customerContext(
   return { context, page };
 }
 
-/** The floating basket button (bottom-end corner). */
+/** The floating basket button (bottom-end corner; on phones with items, a full-width bar at the bottom). */
 function basket(page: Page): Locator {
   return page.getByTestId("wo-basket");
 }
@@ -409,6 +409,16 @@ async function openWebOrder(page: Page, customer: string): Promise<Locator> {
   return confirm;
 }
 
+/** DealEditorSheet (Customise / Custom deal) — its own dialog, over the web order or the sale sheet. */
+function dealEditor(page: Page): Locator {
+  return page.locator('[role="dialog"][aria-labelledby="deal-editor-title"]');
+}
+
+/** A menu tile in the deal editor, by its exact name. */
+function editorTile(ed: Locator, name: string): Locator {
+  return ed.locator(".pos-deal-tile", { has: ed.page().locator(".pos-deal-tile-name", { hasText: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) }) });
+}
+
 async function waitSale(id: string, timeout = 60_000): Promise<FsDoc> {
   const path = `orders/web_${id}`;
   let doc: FsDoc | null = null;
@@ -499,6 +509,137 @@ test.describe("web orders", () => {
     }
   });
 
+  /* 1a ────────────────────────────────────────────────────────── */
+  test("abuse limits: one connection gets 4 waiting orders, the 5th is refused (rate); one phone gets 2 waiting, the 3rd is refused; the IP is stored only as a hash", async ({
+    request,
+  }) => {
+    const [product] = await queryDocs("products", { name: SIMPLE });
+    const run = Date.now().toString(36);
+    const placed: string[] = [];
+    const place = (label: string, phone: string, ip: string) => {
+      const requestId = `e2e-lim-${run}-${label}`;
+      return request
+        .post("/api/public/web-order", {
+          headers: { Origin: BASE_URL, "Content-Type": "application/json", "x-forwarded-for": ip },
+          data: {
+            requestId,
+            secret: "z".repeat(40),
+            branchId: BRANCH_ID,
+            orderType: "pickup",
+            name: "Limit Test",
+            phone,
+            lines: [{ productId: product!.id, qty: 1 }],
+            expectedTotal: 400,
+            website: "",
+          },
+        })
+        .then(async (res) => {
+          const body = await res.json();
+          if (res.ok()) placed.push(requestId);
+          return { status: res.status(), body };
+        });
+    };
+    // A documentation-range address (never a real caller), fresh per run.
+    const ip = `203.0.113.${Math.floor(1 + Math.random() * 250)}`;
+    try {
+      // One connection (think: one bad actor on one Wi-Fi), a new phone each time.
+      for (let i = 0; i < 4; i++) {
+        const r = await place(`ip${i}`, freshPhone(), ip);
+        expect(r.status, JSON.stringify(r.body)).toBe(200);
+      }
+      const fifth = await place("ip4", freshPhone(), ip);
+      expect(fifth.status).toBe(429);
+      expect(fifth.body).toMatchObject({ ok: false, code: "rate" });
+
+      const doc = await getDoc(`webOrders/${placed[0]}`);
+      expect(doc?.data.ipHash).toMatch(/^[0-9a-f]{32}$/);
+      expect(JSON.stringify(doc?.data)).not.toContain("203.0.113");
+
+      // Another connection is not affected — but one phone gets at most 2 waiting.
+      const phone = freshPhone();
+      const ip2 = `198.51.100.${Math.floor(1 + Math.random() * 250)}`;
+      expect((await place("ph0", phone, ip2)).status).toBe(200);
+      expect((await place("ph1", phone, `${ip2.replace(/\d+$/, "")}${(Number(ip2.split(".")[3]) % 250) + 1}`)).status).toBe(200);
+      const third = await place("ph2", phone, `192.0.2.${Math.floor(1 + Math.random() * 250)}`);
+      expect(third.status).toBe(429);
+      expect(third.body).toMatchObject({ ok: false, code: "rate" });
+    } finally {
+      if (placed.length) await commitAdmin(placed.map((id) => deleteWrite(`webOrders/${id}`)));
+    }
+  });
+
+  /* 1a2 ───────────────────────────────────────────────────────── */
+  test("abuse limits from Admin → Landing: the owner sets 1 per phone and turns the connection limit off (0) → the server follows at once", async ({
+    browser,
+    request,
+  }) => {
+    const LIMIT_KEYS = ["webOrderIpWaitingMax", "webOrderIpHourMax", "webOrderPhoneWaitingMax"];
+    const [product] = await queryDocs("products", { name: SIMPLE });
+    const run = Date.now().toString(36);
+    const placed: string[] = [];
+    const place = async (label: string, phone: string, ip: string) => {
+      const requestId = `e2e-lim2-${run}-${label}`;
+      const res = await request.post("/api/public/web-order", {
+        headers: { Origin: BASE_URL, "Content-Type": "application/json", "x-forwarded-for": ip },
+        data: {
+          requestId,
+          secret: "w".repeat(40),
+          branchId: BRANCH_ID,
+          orderType: "pickup",
+          name: "Limit Admin",
+          phone,
+          lines: [{ productId: product!.id, qty: 1 }],
+          expectedTotal: 400,
+          website: "",
+        },
+      });
+      if (res.ok()) placed.push(requestId);
+      return { status: res.status(), body: await res.json() };
+    };
+    const { context, page } = await newSession(browser, "owner");
+    try {
+      await page.goto("/admin/landing");
+      const box = page.getByTestId("wo-admin-limits");
+      await expect(box).toBeVisible({ timeout: 30_000 });
+      const ipWaiting = box.getByLabel("Waiting per connection");
+      const ipHour = box.getByLabel("Per connection per hour");
+      const perPhone = box.getByLabel("Waiting per phone number");
+      // Old settings docs (no fields yet) show today's defaults.
+      await expect(ipWaiting).toHaveValue("4");
+      await expect(ipHour).toHaveValue("12");
+      await expect(perPhone).toHaveValue("2");
+
+      await ipWaiting.fill("0");
+      await expect(box).toContainText("No limit.");
+      await ipHour.fill("0");
+      await perPhone.fill("1");
+      await box.evaluate((el) => el.scrollIntoView({ block: "center" }));
+      await page.screenshot({ path: shot("0-admin-order-limits") });
+      await page.getByRole("button", { name: "Save", exact: true }).click();
+      await expect(page.getByText("Settings saved")).toBeVisible({ timeout: 30_000 });
+      const saved = (await getDoc("settings/shop"))?.data;
+      expect(saved).toMatchObject({ webOrderIpWaitingMax: 0, webOrderIpHourMax: 0, webOrderPhoneWaitingMax: 1 });
+
+      // Connection limit off: one connection places 5 waiting orders (default would stop at 4).
+      const ip = `203.0.113.${Math.floor(1 + Math.random() * 250)}`;
+      for (let i = 0; i < 5; i++) {
+        const r = await place(`ip${i}`, freshPhone(), ip);
+        expect(r.status, JSON.stringify(r.body)).toBe(200);
+      }
+      // 1 per phone: the 2nd waiting order for the same number is refused.
+      const phone = freshPhone();
+      expect((await place("ph0", phone, `198.51.100.${Math.floor(1 + Math.random() * 250)}`)).status).toBe(200);
+      const second = await place("ph1", phone, `192.0.2.${Math.floor(1 + Math.random() * 250)}`);
+      expect(second.status).toBe(429);
+      expect(second.body).toMatchObject({ ok: false, code: "rate" });
+    } finally {
+      await context.close().catch(() => {});
+      // Back to "not set" (= the defaults) for the rest of the suite.
+      await commitAdmin([updateWrite("settings/shop", {}, { mask: LIMIT_KEYS })]);
+      if (placed.length) await commitAdmin(placed.map((id) => deleteWrite(`webOrders/${id}`)));
+    }
+  });
+
   /* 1b ────────────────────────────────────────────────────────── */
   test("floating basket: count 1 → 2, a photo flies in and is removed; menu + checkout show the pickup place", async ({
     browser,
@@ -512,6 +653,8 @@ test.describe("web orders", () => {
       await expect(b).toHaveAttribute("data-count", "0");
       await expect(page.getByTestId("wo-basket-count")).toHaveCount(0);
       await expect(page.getByTestId("wo-basket-total")).toHaveCount(0);
+      // Empty, it is a bucket in the corner on phones too (the first Add flies into it).
+      expect((await b.boundingBox())!.width).toBeLessThan(100);
       await page.waitForTimeout(500); // the basket's entrance
       await page.screenshot({ path: basketShot(`${view}-1-landing-empty`) });
 
@@ -578,6 +721,16 @@ test.describe("web orders", () => {
       expect(await flyersSeen(page)).toBe(1);
       await expect(b).toHaveAttribute("aria-label", "Basket, 2 items");
       await expect(page.getByTestId("wo-basket-total")).toContainText("980");
+      if (view === "mobile") {
+        // Phones with items: a full-width bar at the bottom — bucket + count, "View basket", the total (16px).
+        expect((await b.boundingBox())!.width).toBeGreaterThan(page.viewportSize()!.width * 0.85);
+        await expect(b.locator(".wo-basket-bar-label")).toHaveText("View basket");
+        await expect(page.getByTestId("wo-basket-total")).toHaveCSS("font-size", "16px");
+      } else {
+        // Wide screens keep the bucket with its price tag.
+        await expect(b.locator(".wo-basket-bar-label")).toBeHidden();
+        expect((await b.boundingBox())!.width).toBeLessThan(100);
+      }
       await page.screenshot({ path: basketShot(`${view}-2-landing-2-items-menu`) });
       await page.evaluate(() => window.scrollTo(0, 0));
       await page.waitForTimeout(300);
@@ -620,7 +773,7 @@ test.describe("web orders", () => {
   });
 
   /* 1c ────────────────────────────────────────────────────────── */
-  test("floating basket: reduced motion → no flight, the count still goes up; Urdu puts it on the left", async ({
+  test("floating basket: reduced motion → no flight, the count still goes up; Urdu mirrors it", async ({
     browser,
   }) => {
     test.setTimeout(180_000);
@@ -688,7 +841,19 @@ test.describe("web orders", () => {
       await expect(page.getByTestId("wo-basket-count")).toHaveText("1", { timeout: 5_000 });
       await page.waitForTimeout(800);
       const box = (await basket(page).boundingBox())!;
-      expect(box.x + box.width / 2).toBeLessThan(page.viewportSize()!.width / 2);
+      const vw = page.viewportSize()!.width;
+      if (view === "mobile") {
+        // Phones: the bar, mirrored — the bucket with the count on the right, the total on the left.
+        expect(box.width).toBeGreaterThan(vw * 0.85);
+        await expect(basket(page).locator(".wo-basket-bar-label")).toHaveText("ٹوکری دیکھیں");
+        const bucket = (await basket(page).locator(".wo-basket-circle").boundingBox())!;
+        const total = (await page.getByTestId("wo-basket-total").boundingBox())!;
+        expect(bucket.x).toBeGreaterThan(vw / 2);
+        expect(total.x + total.width).toBeLessThan(vw / 2);
+      } else {
+        // Wide screens: the bucket, in the bottom-left corner.
+        expect(box.x + box.width / 2).toBeLessThan(vw / 2);
+      }
       await page.screenshot({ path: basketShot(`${view}-7-urdu-rtl-menu`) });
       await page.evaluate(() => window.scrollTo(0, 0));
       await page.waitForTimeout(300);
@@ -746,7 +911,7 @@ test.describe("web orders", () => {
 
       const sheet = await openCart(page);
       await sheet.getByTestId("wo-add-choices").click();
-      await sheet.getByLabel("Your choices (optional)").fill("Drink: Pepsi, Dip: garlic");
+      await sheet.getByLabel("Note for this deal (optional)").fill("No mayo, extra spicy");
       await fillDetails(sheet, { type: "Pickup", name, phone, note: "Extra ketchup" });
       // Pickup: where to collect it, with a Google Maps link.
       const place = sheet.getByTestId("wo-pickup-place");
@@ -776,7 +941,7 @@ test.describe("web orders", () => {
         branchId: BRANCH_ID,
       });
       expect(web?.data.secretHash).toMatch(/^[0-9a-f]{64}$/);
-      expect(JSON.stringify(web?.data.lines)).toContain("Drink: Pepsi, Dip: garlic");
+      expect(JSON.stringify(web?.data.lines)).toContain("No mayo, extra spicy");
 
       // ── 3. The counter ──
       const { page: posP, pos } = await posPage(browser);
@@ -818,7 +983,7 @@ test.describe("web orders", () => {
       const items = sale.data.items as Json[];
       expect(items).toHaveLength(2);
       expect(String(items[0]!.note ?? "")).toContain("Web note: Extra ketchup");
-      expect(JSON.stringify(items)).toContain("Drink: Pepsi, Dip: garlic");
+      expect(JSON.stringify(items)).toContain("No mayo, extra spicy");
       expect(await queryDocs("orders", { customerName: name })).toHaveLength(1);
       expect(await queryDocs("orders", { customerKey: phone })).toHaveLength(1);
 
@@ -920,13 +1085,35 @@ test.describe("web orders", () => {
     await openLanding(page);
     await addToCart(page, SIMPLE);
     const sheet = await openCart(page);
-    await fillDetails(sheet, { type: "Delivery", name, phone, address: "House 12, Street 4, G-11" });
+    await toDetails(sheet);
+    await sheet.getByRole("radio", { name: "Delivery", exact: true }).click();
+    // Place order with nothing typed: every field to fix turns red at once (not one per tap),
+    // an empty name just asks for it, and focus lands on the first one (the address).
+    await sheet.getByRole("button", { name: /^Place order/ }).click();
+    await expect(sheet.getByTestId("wo-submit-error")).toHaveText("Please fix the fields marked in red.");
+    for (const label of ["Delivery address", "Name", "Mobile number"]) {
+      await expect(sheet.getByLabel(label, { exact: true })).toHaveAttribute("aria-invalid", "true");
+    }
+    await expect(sheet.getByLabel("Name", { exact: true })).toHaveAccessibleDescription("Please enter your name.");
+    await expect(sheet.getByLabel("Delivery address", { exact: true })).toBeFocused();
+    await expect(sheet.getByTestId("wo-pay-note")).toHaveCount(0);
+    await sheet.getByLabel("Delivery address", { exact: true }).fill("House 12, Street 4, G-11");
+    await sheet.getByLabel("Name", { exact: true }).fill(name);
+    // Only the field still empty stays red.
+    await expect(sheet.getByLabel("Name", { exact: true })).not.toHaveAttribute("aria-invalid", "true");
+    await expect(sheet.getByLabel("Mobile number", { exact: true })).toHaveAttribute("aria-invalid", "true");
+    await sheet.getByLabel("Mobile number", { exact: true }).fill(phone);
     // No location button: the customer writes the address; the rule is one line under it.
     await expect(sheet.getByRole("button", { name: /location/i })).toHaveCount(0);
     await expect(sheet.getByTestId("wo-free-within")).toHaveText(
       "Free delivery within 2 km of the restaurant. Further than 2 km, you pay the rider (Bykea) fare.",
     );
-    await expect(sheet.locator(".wo-totals")).toContainText("Confirmed by the restaurant");
+    // The total isn't final beyond the free km; how to pay and what comes next sit over Place order.
+    await expect(sheet.getByTestId("wo-delivery-charge")).toHaveText("Free within 2 km · further: confirmed by the restaurant");
+    await expect(sheet.locator(".wo-totals .wo-total-row dt")).toHaveText("Total (before delivery)");
+    await expect(sheet.getByTestId("wo-pay-note")).toHaveText(
+      "Pay cash on delivery, no online payment. The restaurant confirms your order on the next page.",
+    );
     const id = await placeOrder(page, sheet);
 
     const web = await getDoc(`webOrders/${id}`);
@@ -1183,6 +1370,299 @@ test.describe("web orders", () => {
     await cust.close();
   });
 
+  /* 6b ────────────────────────────────────────────────────────── */
+  test("customise a deal and add a custom deal before Confirm: kept on reopen → the sale, the claim snapshot and the customer page show them", async ({
+    browser,
+  }) => {
+    test.setTimeout(300_000);
+    const [deal] = await queryDocs("products", { name: DEAL });
+    const [simple] = await queryDocs("products", { name: SIMPLE });
+    expect(deal && simple, "seeded menu items").toBeTruthy();
+
+    const name = freshName("Web Custom");
+    const phone = freshPhone();
+    const COMBO = "Phone Combo";
+
+    // ── The customer: SIMPLE + DEAL, pickup (980) ──
+    const { context: cust, page } = await customerContext(browser);
+    await openLanding(page);
+    await addToCart(page, SIMPLE);
+    await addToCart(page, DEAL);
+    const sheet = await openCart(page);
+    await fillDetails(sheet, { type: "Pickup", name, phone });
+    const id = await placeOrder(page, sheet);
+    expect((await getDoc(`webOrders/${id}`))?.data).toMatchObject({ orderType: "pickup", total: 980 });
+
+    // ── The counter: Edit order ──
+    const { page: posP } = await posPage(browser);
+    let dlg = await openWebOrder(posP, name);
+    await dlg.getByTestId("wo-edit-toggle").click();
+    await expect(dlg.getByTestId("wo-edit-panel")).toBeVisible();
+    const lines = dlg.locator('[data-testid^="wo-edit-line-"]');
+    const line = (text: string) => lines.filter({ hasText: text });
+    await expect(lines).toHaveCount(2);
+    // Only the deal can be customised.
+    await expect(line(SIMPLE).getByTestId("wo-edit-customise")).toHaveCount(0);
+
+    // Customise the deal: the bottle out, Fries (Half) in, the deal price down to 550 → Rs 730.
+    await line(DEAL).getByTestId("wo-edit-customise").click();
+    let ed = dealEditor(posP);
+    await expect(ed).toBeVisible();
+    const bottle = ed.locator(".pos-deal-row", { hasText: "Regular Bottle" });
+    await bottle.getByRole("button", { name: "−" }).click();
+    await expect(bottle).toContainText("Removed");
+    await editorTile(ed, "Fries").click();
+    const fries = ed.locator(".pos-deal-row.is-added", { has: posP.locator(".pos-deal-row-print", { hasText: /^Fries \(/ }) });
+    await expect(fries.locator(".pos-deal-money input")).toHaveValue("180");
+    await ed.locator(".pos-deal-row", { hasText: "Deal price" }).locator(".pos-deal-money input").fill("550");
+    await expect(ed.locator(".pos-deal-blocked")).toHaveCount(0);
+    await expect(ed.locator(".pos-deal-foot .pos-cart-total-amount")).toHaveText("Rs 730");
+    await ed.getByRole("button", { name: /Save changes/ }).click();
+    await expect(ed).toBeHidden();
+    await expect(lines).toHaveCount(2);
+    await expect(line(DEAL).getByTestId("wo-edit-customised-chip")).toBeVisible();
+    await expect(line(DEAL)).toContainText("No Regular Bottle");
+    await expect(line(DEAL)).toContainText("1x Fries (Half)");
+    await expect(dlg.getByTestId("wo-edited-chip")).toBeVisible();
+
+    // A custom deal: Classic Zinger + Mexican Sandwich, the sandwich at 320 → Rs 700.
+    await dlg.getByTestId("wo-edit-custom-deal").click();
+    ed = dealEditor(posP);
+    await expect(ed).toBeVisible();
+    await ed.locator("#deal-editor-title").fill(COMBO);
+    await editorTile(ed, POS_ITEM).click();
+    await editorTile(ed, SIMPLE).click();
+    const added = ed.locator(".pos-deal-row.is-added");
+    await expect(added).toHaveCount(2);
+    await added.nth(1).locator(".pos-deal-money input").fill("320");
+    await expect(ed.locator(".pos-deal-foot .pos-cart-total-amount")).toHaveText("Rs 700");
+    await ed.getByRole("button", { name: /Add to order/ }).click();
+    await expect(ed).toBeHidden();
+    await expect(lines).toHaveCount(3);
+    await expect(line(COMBO).getByTestId("wo-edit-custom-chip")).toBeVisible();
+    await expect(line(COMBO)).toContainText(POS_ITEM);
+
+    // Order discount: Rs 100 → 400 + 730 + 700 − 100.
+    await dlg.getByTestId("wo-edit-discount-fixed").click();
+    await dlg.getByTestId("wo-edit-discount").fill("100");
+    await expect(dlg.getByTestId("wo-discount-amount")).toHaveText("−Rs 100");
+    await expect(dlg.locator(".pos-foot-total")).toHaveText("Rs 1,730");
+    const receipt = dlg.frameLocator("iframe").locator(".receipt").first();
+    await expect(receipt).toContainText("Discount");
+    await expect(receipt).toContainText("1,730");
+    await expect(receipt).toContainText("No Regular Bottle");
+    await posP.waitForTimeout(400); // autosave debounce (300 ms)
+    await posP.screenshot({ path: editShot("4-pos-customised") });
+
+    // Close and reopen: the edits are kept on this PC.
+    await dlg.locator(".pos-foot").getByRole("button", { name: "Close", exact: true }).click();
+    await expect(dlg).toBeHidden();
+    expect(await posP.evaluate((k) => localStorage.getItem(k), `pos:webEdit:${id}`)).not.toBeNull();
+    await closeWebOrders(posP);
+    dlg = await openWebOrder(posP, name);
+    await expect(dlg.getByTestId("wo-edited-chip")).toBeVisible();
+    await expect(dlg.locator(".pos-foot-total")).toHaveText("Rs 1,730");
+    await dlg.getByTestId("wo-edit-toggle").click();
+    await expect(lines).toHaveCount(3);
+    await expect(line(DEAL).getByTestId("wo-edit-customised-chip")).toBeVisible();
+    await expect(line(DEAL)).toContainText("No Regular Bottle");
+    await expect(line(COMBO).getByTestId("wo-edit-custom-chip")).toBeVisible();
+    await expect(dlg.getByTestId("wo-edit-discount-fixed")).toHaveAttribute("aria-checked", "true");
+    await expect(dlg.getByTestId("wo-edit-discount")).toHaveValue("100");
+    await expect(dlg.getByTestId("wo-discount-amount")).toHaveText("−Rs 100");
+
+    // Confirm.
+    await dlg.getByRole("button", { name: "20 min", exact: true }).click();
+    await dlg.getByTestId("wo-confirm").click();
+    await expect(dlg).toBeHidden({ timeout: 30_000 });
+    expect(await posP.evaluate((k) => localStorage.getItem(k), `pos:webEdit:${id}`)).toBeNull();
+
+    type Part = { label: string; qty: number; price?: number };
+    type Item = { productId: string; productName: string; unitPrice: number; qty: number; changed?: boolean; parts?: Part[] };
+    const sale = await waitSale(id);
+    expect(sale.data).toMatchObject({
+      orderType: "pickup",
+      subtotal: 1830,
+      discountType: "fixed",
+      discountValue: 100,
+      discountAmount: 100,
+      total: 1730,
+    });
+    const items = sale.data.items as Item[];
+    expect(items).toHaveLength(3);
+    expect(items[0]).toMatchObject({ productId: simple!.id, qty: 1, unitPrice: 400 });
+    const dealItem = items.find((it) => it.productId === deal!.id)!;
+    expect(dealItem).toMatchObject({ qty: 1, unitPrice: 730, changed: true });
+    const dealParts = new Map(dealItem.parts!.map((p) => [p.label, p]));
+    expect(dealParts.get("Regular Bottle")?.qty).toBe(0);
+    expect(dealParts.get("Fries (Half)")).toMatchObject({ qty: 1, price: 180 });
+    const customItem = items.find((it) => it.productId === "custom-deal")!;
+    expect(customItem).toMatchObject({ productName: COMBO, qty: 1, unitPrice: 700, changed: true });
+    expect(customItem.parts!.map((p) => p.label)).toEqual([POS_ITEM, SIMPLE]);
+
+    // The claim: total + the bill snapshot, the same as the sale.
+    const web = (await getDoc(`webOrders/${id}`))!.data;
+    expect(web).toMatchObject({
+      status: "confirmed",
+      orderId: `web_${id}`,
+      confirmedTotal: sale.data.total,
+      confirmedSubtotal: 1830,
+      confirmedTaxAmount: 0,
+      confirmedDiscount: 100,
+      confirmedOrderType: "pickup",
+      // What the customer sent stays as sent.
+      total: 980,
+    });
+    type BillLine = { name: string; qty: number; lineTotal: number; parts?: string[]; custom?: boolean };
+    const snap = web.confirmedLines as BillLine[];
+    expect(snap.map((l) => [l.name, l.qty, l.lineTotal, l.custom ?? false])).toEqual([
+      [SIMPLE, 1, 400, false],
+      [DEAL, 1, 730, true],
+      [COMBO, 1, 700, true],
+    ]);
+    expect(snap[1]!.parts).toEqual(expect.arrayContaining(["No Regular Bottle", "1x Fries (Half)"]));
+    expect(snap[2]!.parts).toEqual([`1x ${POS_ITEM}`, `1x ${SIMPLE}`]);
+    expect(
+      Number(web.confirmedSubtotal) + Number(web.confirmedTaxAmount) + Number(web.confirmedDeliveryCharges ?? 0) - Number(web.confirmedDiscount),
+    ).toBe(web.confirmedTotal);
+
+    // ── The customer's page: the deal as made, Customised tags, the bill adds up ──
+    await expect(async () => {
+      await page.reload();
+      await expect(page.getByTestId("wo-updated-note")).toBeVisible({ timeout: 5_000 });
+    }).toPass({ timeout: 60_000, intervals: [2_000, 4_000] });
+    const bill = page.locator(".wo-bill-lines");
+    await expect(bill.locator("li")).toHaveCount(3);
+    const billLine = (text: string) => bill.locator("li", { hasText: text });
+    await expect(billLine(DEAL).getByTestId("wo-bill-parts")).toContainText("No Regular Bottle");
+    await expect(billLine(DEAL).getByTestId("wo-bill-parts")).toContainText("1x Fries (Half)");
+    await expect(billLine(DEAL).getByTestId("wo-bill-custom")).toBeVisible();
+    await expect(billLine(COMBO).getByTestId("wo-bill-parts")).toContainText(POS_ITEM);
+    await expect(billLine(COMBO).getByTestId("wo-bill-custom")).toBeVisible();
+    // The plain line (first; the combo's parts mention SIMPLE too) is not tagged.
+    await expect(bill.locator("li").first().locator(".wo-bill-name > bdi")).toHaveText(SIMPLE);
+    await expect(bill.locator("li").first().getByTestId("wo-bill-custom")).toHaveCount(0);
+    const totalsBox = page.locator(".wo-totals");
+    await expect(totalsBox).toContainText("Rs 1,830");
+    await expect(totalsBox).toContainText("−Rs 100");
+    await expect(totalsBox.locator(".wo-total-row")).toContainText("Rs 1,730");
+    // Every row adds up: Σ lines = subtotal; subtotal − discount = total.
+    const rupees = (s: string) => Number(s.replace(/[^\d.]/g, ""));
+    const lineSums = await bill.locator("li > span:last-child").allInnerTexts();
+    expect(lineSums.map(rupees).reduce((a, b) => a + b, 0)).toBe(1830);
+
+    // 390 px screenshots, English and Urdu.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await billLine(DEAL).scrollIntoViewIfNeeded();
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: editShot("5-status-custom-390-en"), fullPage: true });
+    await page.evaluate(() => localStorage.setItem("bravobites-locale", "ur"));
+    await page.reload();
+    await expect(page.locator("html")).toHaveAttribute("lang", "ur");
+    await expect(page.getByTestId("wo-updated-note")).toBeVisible({ timeout: 30_000 });
+    await expect(bill.getByTestId("wo-bill-custom").first()).toHaveText("حسبِ فرمائش");
+    await expect(billLine(DEAL).getByTestId("wo-bill-parts")).toContainText("No Regular Bottle");
+    await billLine(DEAL).scrollIntoViewIfNeeded();
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: editShot("6-status-custom-390-ur"), fullPage: true });
+    await page.evaluate(() => localStorage.setItem("bravobites-locale", "en"));
+    await cust.close();
+  });
+
+  /* 6c ────────────────────────────────────────────────────────── */
+  test("Change order on a confirmed web order: add an item and a custom deal in the sale sheet → the customer page shows them and the new total", async ({
+    browser,
+  }) => {
+    test.setTimeout(300_000);
+    const name = freshName("Web Change");
+    const EXTRA = "Mint Margarita"; // Rs 200
+    const { context: cust, page } = await customerContext(browser);
+    const id = await quickOrder(page, { type: "Pickup", name, phone: freshPhone() });
+
+    const { page: posP } = await posPage(browser);
+    let dlg = await openWebOrder(posP, name);
+    await dlg.getByRole("button", { name: "15 min", exact: true }).click();
+    await dlg.getByTestId("wo-confirm").click();
+    await expect(dlg).toBeHidden({ timeout: 30_000 });
+    const sale = await waitSale(id);
+    expect(sale.data.total).toBe(400);
+    await expect(async () => {
+      await page.reload();
+      await expect(statusChip(page)).toHaveText("Confirmed", { timeout: 5_000 });
+    }).toPass({ timeout: 60_000, intervals: [2_000, 4_000] });
+    await expect(page.getByTestId("wo-updated-note")).toHaveCount(0);
+
+    // Today → the order → Change order → the sale's own sheet.
+    const list = await openWebOrders(posP);
+    await list.getByRole("tab", { name: /^Today/ }).click();
+    await list.locator(".wo-card", { hasText: name }).locator(".wo-card-main").click();
+    dlg = posP.getByTestId("web-order-confirm");
+    await expect(dlg).toBeVisible();
+    await expect(dlg.getByTestId("wo-cancel-sale")).toBeVisible();
+    await dlg.getByTestId("wo-change-sale").click();
+    const sheet = orderSheet(posP);
+    await expect(sheet).toBeVisible({ timeout: 30_000 });
+    await expect(sheet.locator("header h3.font-mono")).toContainText(String(sale.data.orderNumber).padStart(4, "0"));
+
+    // An item from the menu.
+    if (await sheet.getByTestId("order-add-items").isVisible()) await sheet.getByTestId("order-add-items").click();
+    const menu = sheet.getByTestId("order-menu-picker");
+    await expect(menu).toBeVisible();
+    await menu.getByTestId("order-menu-search").fill(EXTRA);
+    await menu.getByTestId("order-menu-item").filter({ hasText: EXTRA }).click();
+    await expect(menu.getByTestId("order-menu-item").filter({ hasText: EXTRA })).toContainText("×1");
+    if (await menu.getByTestId("order-menu-done").isVisible()) await menu.getByTestId("order-menu-done").click();
+
+    // A custom deal: Classic Zinger at 350.
+    await sheet.getByTestId("order-add-custom-deal").click();
+    const ed = dealEditor(posP);
+    await expect(ed).toBeVisible();
+    await ed.locator("#deal-editor-title").fill("Call Combo");
+    await editorTile(ed, POS_ITEM).click();
+    await ed.locator(".pos-deal-row.is-added").first().locator(".pos-deal-money input").fill("350");
+    await expect(ed.locator(".pos-deal-foot .pos-cart-total-amount")).toHaveText("Rs 350");
+    await ed.getByRole("button", { name: /Add to order/ }).click();
+    await expect(ed).toBeHidden();
+    await expect(sheet).toContainText("Call Combo");
+    await expect(sheet).toContainText(`1x ${POS_ITEM}`);
+    await expect(sheet.locator("footer")).toContainText("Rs 950"); // 400 + 200 + 350
+    await posP.screenshot({ path: editShot("7-pos-change-order") });
+    await sheet.getByRole("button", { name: "Save changes" }).click();
+    await confirmAlert(posP, "Save order changes?");
+    await acknowledgeSuccess(posP, "Order updated");
+
+    type Item = { productId: string; productName: string; unitPrice: number; qty: number; changed?: boolean; parts?: { label: string }[] };
+    await expect
+      .poll(async () => {
+        const d = (await getDoc(`orders/web_${id}`))?.data;
+        return d && isTimestamp(d.syncedAtServer) ? d.total : null;
+      }, { timeout: 60_000, intervals: [500, 1000, 2000] })
+      .toBe(950);
+    const items = (await getDoc(`orders/web_${id}`))!.data.items as Item[];
+    expect(items.find((it) => it.productId === "custom-deal")).toMatchObject({
+      productName: "Call Combo",
+      unitPrice: 350,
+      qty: 1,
+      changed: true,
+      parts: [expect.objectContaining({ label: POS_ITEM })],
+    });
+    expect(items.some((it) => it.productName === EXTRA)).toBe(true);
+    await closeWebOrders(posP);
+
+    // The customer's page (left open): an "updated" toast, then the new bill.
+    await expect(page.getByTestId("wo-toast").and(page.locator('[data-kind="updated"]'))).toHaveCount(1, { timeout: 75_000 });
+    await page.reload();
+    await expect(page.getByTestId("wo-updated-note")).toBeVisible({ timeout: 30_000 });
+    const bill = page.locator(".wo-bill-lines");
+    await expect(bill.locator("li")).toHaveCount(3);
+    await expect(bill).toContainText(`1× ${EXTRA}`);
+    await expect(bill.locator("li", { hasText: "Call Combo" }).getByTestId("wo-bill-custom")).toBeVisible();
+    await expect(bill.locator("li", { hasText: "Call Combo" }).getByTestId("wo-bill-parts")).toContainText(POS_ITEM);
+    await expect(page.locator(".wo-totals .wo-total-row")).toContainText("Rs 950");
+    await page.screenshot({ path: editShot("8-status-changed"), fullPage: true });
+    await cust.close();
+  });
+
   /* 7 ─────────────────────────────────────────────────────────── */
   test("outside the order hours: Add adds nothing (the item bounces off the basket), the 1st tap slides to the closed strip, later taps show the closed alert, a sized Add opens no sheet; in the cart + stays and − works, Place order explains and sends nothing; API answers closed", async ({
     browser,
@@ -1328,7 +1808,7 @@ test.describe("web orders", () => {
       await menuStepper.scrollIntoViewIfNeeded();
       await expect(menuStepper.locator(".wo-stepper-qty")).toHaveText("2");
       await watchFlyers(p2);
-      await menuStepper.getByRole("button", { name: "One more", exact: true }).click();
+      await menuStepper.getByRole("button", { name: `One more ${SIMPLE}`, exact: true }).click();
       await expect.poll(() => rejectsSeen(p2), { timeout: 3_000 }).toBeGreaterThan(0);
       await expect(p2.getByTestId("wo-closed-menu")).toHaveAttribute("data-attention", "on", { timeout: 5_000 });
       await expect(menuStepper.locator(".wo-stepper-qty")).toHaveText("2");
@@ -1351,14 +1831,14 @@ test.describe("web orders", () => {
       const simpleLine = sheet.locator(".wo-line", { hasText: SIMPLE });
       const simpleQty = simpleLine.locator(".wo-pill-qty");
       await expect(simpleQty).toHaveText("2");
-      const plus = simpleLine.getByRole("button", { name: "One more", exact: true });
+      const plus = simpleLine.getByRole("button", { name: `One more ${SIMPLE}`, exact: true });
       await expect(plus).toBeEnabled();
       await plus.click();
       await expect(alert).toHaveAttribute("data-nudge", "on");
       await p2.waitForTimeout(300);
       await expect(simpleQty).toHaveText("2");
       await expect(b2).toHaveAttribute("data-count", "3");
-      await simpleLine.getByRole("button", { name: "One less", exact: true }).click();
+      await simpleLine.getByRole("button", { name: `One less ${SIMPLE}`, exact: true }).click();
       await expect(simpleQty).toHaveText("1");
       await expect(b2).toHaveAttribute("data-count", "2");
 

@@ -83,7 +83,8 @@ import { resolveProductImage } from "@/lib/menu-images";
 import { OrderMenuPicker } from "@/components/OrderMenuPicker";
 import { autoPicks, DealChoiceSheet, missingChoices } from "@/components/DealChoiceSheet";
 import { useStockLookup } from "@/lib/use-stock-lookup";
-import { cdnImageLoader, isServedByImageKit } from "@/lib/image-cdn";
+import { cdnImageLoader, cdnThumb, isServedByImageKit } from "@/lib/image-cdn";
+import { appendCustomDealItem } from "@/lib/cart-deal-edit";
 
 /** Same breakpoint as Tailwind's lg: the menu sits beside the bill. */
 const WIDE_QUERY = "(min-width: 1024px)";
@@ -568,7 +569,30 @@ export function OrderDetailSheet({
 
   /* ── Change a deal on a saved order (same editor as the POS cart) ── */
   const [dealEditIndex, setDealEditIndex] = useState<number | null>(null);
+  /** "Custom deal": a new deal made from menu items at the counter's price (e.g. a web customer's call). */
+  const [customDealOpen, setCustomDealOpen] = useState(false);
   const productById = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
+  const categoryNameById = useMemo(() => new Map(menuCategories.map((c) => [c.id, c.name])), [menuCategories]);
+  /** The editor's photos: ImageKit-resized (never full photos, never Vercel's optimizer). */
+  function dealEditorImage(productId: string | undefined, name: string): string {
+    const p = productId ? productById.get(productId) : undefined;
+    return cdnThumb(resolveProductImage(p?.imageUrl, p?.name ?? name, p ? categoryNameById.get(p.categoryId) : undefined), 320);
+  }
+
+  function openCustomDeal() {
+    setDealEditIndex(null);
+    setCustomDealOpen(true);
+    void loadProducts();
+  }
+
+  function addCustomDeal(result: DealEditResult) {
+    setCustomDealOpen(false);
+    const next = appendCustomDealItem(draft, result);
+    if (next === draft) return;
+    setDraft(next);
+    // Show the cashier where it went.
+    setFlash((f) => ({ index: next.length - 1, n: (f?.n ?? 0) + 1 }));
+  }
 
   /** A deal line the editor can open: a custom deal, or a menu deal still on the menu. */
   function canCustomizeItem(item: OrderItem): boolean {
@@ -1548,19 +1572,37 @@ export function OrderDetailSheet({
                 </ul>
               )}
 
-              {allowEdit && !isCancelled && !isWide ? (
-                <button
-                  type="button"
-                  data-testid="order-add-items"
-                  className="mt-2 inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-2xl border border-dashed border-[var(--gold)]/50 bg-white/60 text-sm font-semibold text-[var(--gold-deep)] transition hover:border-[var(--gold)] hover:bg-white disabled:opacity-50"
-                  onClick={openPicker}
-                  disabled={busy}
-                >
-                  <svg className="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden>
-                    <path d="M12 5v14M5 12h14" strokeLinecap="round" />
-                  </svg>
-                  {t("addItems")}
-                </button>
+              {allowEdit && !isCancelled ? (
+                <div className="mt-2 flex gap-2">
+                  {!isWide ? (
+                    <button
+                      type="button"
+                      data-testid="order-add-items"
+                      className="inline-flex min-h-11 flex-[3] items-center justify-center gap-1.5 rounded-2xl border border-dashed border-[var(--gold)]/50 bg-white/60 text-sm font-semibold text-[var(--gold-deep)] transition hover:border-[var(--gold)] hover:bg-white disabled:opacity-50"
+                      onClick={openPicker}
+                      disabled={busy}
+                    >
+                      <svg className="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden>
+                        <path d="M12 5v14M5 12h14" strokeLinecap="round" />
+                      </svg>
+                      {t("addItems")}
+                    </button>
+                  ) : null}
+                  {/* A deal made at the counter (e.g. a web customer called: "add a burger and fries for Rs X"). */}
+                  <button
+                    type="button"
+                    data-testid="order-add-custom-deal"
+                    className="inline-flex min-h-11 flex-[2] items-center justify-center gap-1.5 rounded-2xl border border-dashed border-[var(--gold)]/50 bg-white/60 px-3 text-sm font-semibold text-[var(--gold-deep)] transition hover:border-[var(--gold)] hover:bg-white disabled:opacity-50"
+                    onClick={openCustomDeal}
+                    disabled={busy}
+                  >
+                    <svg className="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden>
+                      <path d="M12 20h9" strokeLinecap="round" />
+                      <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                    {t("customDeal")}
+                  </button>
+                </div>
               ) : null}
 
             </section>
@@ -2427,7 +2469,6 @@ export function OrderDetailSheet({
         const custom = item.productId === CUSTOM_DEAL_ID;
         const product = custom ? undefined : productById.get(item.productId);
         if (!custom && !product) return null;
-        const catName = new Map((catalogCategories ?? []).map((c) => [c.id, c.name]));
         return (
           <DealEditorSheet
             key={`${dealEditIndex}-${item.productId}`}
@@ -2435,17 +2476,27 @@ export function OrderDetailSheet({
             product={product}
             line={item}
             menu={products}
-            categories={catalogCategories ?? []}
-            imageOf={(productId, name) => {
-              const p = productId ? productById.get(productId) : undefined;
-              return resolveProductImage(p?.imageUrl, p?.name ?? name, p ? catName.get(p.categoryId) : undefined);
-            }}
+            categories={menuCategories}
+            imageOf={dealEditorImage}
             canLowerPrices={canApplyDiscount(user.role, "fixed", 1, user.permissions)}
             onSave={applyOrderDealEdit}
             onClose={() => setDealEditIndex(null)}
           />
         );
       })() : null}
+
+      {customDealOpen && allowEdit && !isCancelled ? (
+        <DealEditorSheet
+          key="custom-new"
+          mode="custom"
+          menu={products}
+          categories={menuCategories}
+          imageOf={dealEditorImage}
+          canLowerPrices={canApplyDiscount(user.role, "fixed", 1, user.permissions)}
+          onSave={addCustomDeal}
+          onClose={() => setCustomDealOpen(false)}
+        />
+      ) : null}
     </>
   );
 }

@@ -10,7 +10,14 @@
 import type { WebOrderPublicStatus } from "@bravobites/domain";
 import type { MessageKey } from "@/i18n/dictionaries";
 import type { PublicWebOrderView } from "@/lib/web-orders/api-types";
-import { readSeenStatuses, writeSeenStatuses, type MyWebOrder } from "@/lib/web-orders/cart";
+import { billSignature } from "@/lib/web-orders/bill-lines";
+import {
+  readSeenBills,
+  readSeenStatuses,
+  writeSeenBills,
+  writeSeenStatuses,
+  type MyWebOrder,
+} from "@/lib/web-orders/cart";
 import { readyClock } from "@/lib/web-orders/ready-time";
 
 type T = (key: MessageKey) => string;
@@ -27,6 +34,8 @@ export interface OrderAlert {
   id: string;
   status: WebOrderPublicStatus;
   text: string;
+  /** "updated": the same status, another bill (the restaurant changed the order). */
+  kind?: "updated";
 }
 
 export type OrderEvent =
@@ -108,6 +117,38 @@ export function alertText(t: T, v: PublicWebOrderView): string | null {
   return text.replace("{order}", ref);
 }
 
+/** Statuses with a confirmed bill the restaurant can still change (its sale). */
+const BILL_STATUSES: ReadonlySet<WebOrderPublicStatus> = new Set(["confirmed", "ready", "out", "completed"]);
+
+/**
+ * The bill as this page shows it (lines, total, type) — null before Confirm or
+ * once cancelled. Same fingerprint as the push server's (billSignature).
+ */
+export function billMark(v: PublicWebOrderView): string | null {
+  if (!BILL_STATUSES.has(v.status)) return null;
+  return billSignature(v.lines, v.confirmedTotal ?? v.total, v.orderType);
+}
+
+/**
+ * "The restaurant updated your order": the status is the same as last time
+ * but the bill is not (an edit after Confirm). A new status is its own alert;
+ * a bill never seen before is only remembered.
+ */
+export function isBillNews(
+  prevStatus: string | undefined,
+  nextStatus: string,
+  prevMark: string | undefined,
+  mark: string | null,
+): boolean {
+  return prevStatus === nextStatus && Boolean(mark) && Boolean(prevMark) && mark !== prevMark;
+}
+
+/** "Order #12 was updated by the restaurant — see the new bill". */
+export function updatedAlertText(t: T, v: PublicWebOrderView): string {
+  const ref = v.orderNumber ? t("woOrderNumber").replace("{n}", String(v.orderNumber)) : t("woSiteYourOrder");
+  return t("woSiteAlertUpdated").replace("{order}", ref);
+}
+
 /** Remember a status without announcing it (e.g. the customer's own cancel). */
 export function markSeen(id: string, status: string) {
   const seen = readSeenStatuses();
@@ -125,14 +166,28 @@ export function reportStatuses(views: readonly PublicWebOrderView[], asked: read
   const now = Date.now();
   for (const id of asked) checkedAt.set(id, now);
   const seen = readSeenStatuses();
+  const bills = readSeenBills();
   const byId = new Map(views.map((v) => [v.id, v]));
   const alerts: OrderAlert[] = [];
   let changed = false;
+  let billsChanged = false;
   for (const id of asked) {
     const v = byId.get(id);
     const next = v ? v.status : "gone";
     const prev = seen[id];
-    if (prev === next) continue;
+    // The bill too: an edit after Confirm keeps the status but changes the bill.
+    const mark = v ? billMark(v) : null;
+    const prevMark = bills[id];
+    if (mark && mark !== prevMark) {
+      bills[id] = mark;
+      billsChanged = true;
+    }
+    if (prev === next) {
+      if (v && isBillNews(prev, next, prevMark, mark)) {
+        alerts.push({ key: ++seq, id, status: v.status, text: updatedAlertText(t, v), kind: "updated" });
+      }
+      continue;
+    }
     seen[id] = next;
     changed = true;
     if (prev === undefined || !v) continue; // first sight: remember only
@@ -140,6 +195,7 @@ export function reportStatuses(views: readonly PublicWebOrderView[], asked: read
     if (text) alerts.push({ key: ++seq, id, status: v.status, text });
   }
   if (changed) writeSeenStatuses(seen);
+  if (billsChanged) writeSeenBills(bills);
   if (views.length) emit({ type: "views", views: [...views] });
   if (alerts.length) {
     alerts.forEach((alert) => emit({ type: "alert", alert }));

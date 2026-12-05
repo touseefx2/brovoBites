@@ -9,8 +9,8 @@
 import { addToCart, checkDealPicks, dealLineKey } from "./cart";
 import { isMobileKey, phoneKey } from "./customers";
 import { computeOrderTotals } from "./totals";
-import type { CartLine, DealPick, Order, Product } from "./types";
-import { CUSTOM_DEAL_ID } from "./types";
+import type { CartLine, DealPick, Order, Product, ShopSettings } from "./types";
+import { CUSTOM_DEAL_ID, DEFAULT_SETTINGS } from "./types";
 
 export type WebOrderStatus = "new" | "confirmed" | "cancelled";
 /** "pickup" = ordered ahead, collected at the counter; confirmed as its own "pickup" sale (not takeaway). */
@@ -76,6 +76,55 @@ export const WEB_ORDER_LIMITS = {
   /** Location fixes worse than this (metres) are not used for the free radius. */
   maxLocationAccuracyM: 150,
 } as const;
+
+/**
+ * Anti-abuse, per internet connection (IP) and per phone number — the owner
+ * sets them in Admin → Landing (ShopSettings.webOrder*Max; defaults 4 / 12 / 2).
+ * Mobile data in Pakistan puts many phones behind one public IP, so the IP
+ * limits count orders still WAITING for the restaurant (not yet confirmed /
+ * cancelled / Missed) plus a loose hourly cap. 0 = no limit.
+ */
+export type WebOrderAbuseLimits = Pick<
+  ShopSettings,
+  "webOrderIpWaitingMax" | "webOrderIpHourMax" | "webOrderPhoneWaitingMax"
+>;
+
+/** Highest value each limit takes: every order reads up to this many docs per check. */
+export const WEB_ORDER_ABUSE_LIMIT_MAX: WebOrderAbuseLimits = {
+  webOrderIpWaitingMax: 50,
+  webOrderIpHourMax: 100,
+  webOrderPhoneWaitingMax: 20,
+};
+
+/** A stored / typed limit as the server uses it: a whole number 0…max; junk → the default. */
+export function cleanWebOrderLimit(value: unknown, key: keyof WebOrderAbuseLimits): number {
+  const n = typeof value === "string" && value.trim() === "" ? NaN : Number(value);
+  if (value == null || !Number.isFinite(n) || n < 0) return DEFAULT_SETTINGS[key];
+  return Math.min(WEB_ORDER_ABUSE_LIMIT_MAX[key], Math.round(n));
+}
+
+/** What the per-connection / per-phone check counted (each count stops at its limit). */
+export interface WebOrderAbuseCounts {
+  /** Orders from this connection still waiting (null: not checked — IP unknown, or no limit). */
+  ipWaiting: number | null;
+  /** Orders from this connection in the last hour (null: not checked). */
+  ipLastHour: number | null;
+  /** Orders for this phone number still waiting (null: not checked — no limit). */
+  phoneWaiting: number | null;
+}
+
+/**
+ * Which limit a new order would break, or null when it may go in. "phone":
+ * this number already has orders waiting; "ip": this connection has too many
+ * waiting or placed too many in the last hour. A limit of 0 is off.
+ */
+export function webOrderAbuseRefusal(c: WebOrderAbuseCounts, limits: WebOrderAbuseLimits): "phone" | "ip" | null {
+  const over = (count: number | null, max: number) => max > 0 && count != null && count >= max;
+  if (over(c.phoneWaiting, limits.webOrderPhoneWaitingMax)) return "phone";
+  if (over(c.ipWaiting, limits.webOrderIpWaitingMax)) return "ip";
+  if (over(c.ipLastHour, limits.webOrderIpHourMax)) return "ip";
+  return null;
+}
 
 /**
  * Firestore keeps at most 1 MiB in one document. A web order's lines (and the
@@ -165,10 +214,97 @@ export interface WebOrder {
   confirmedDeliveryCharges?: number;
   deliveryPay?: WebOrderDeliveryPay;
   confirmedTotal?: number;
+  /*
+   * Snapshot of what was sold at Confirm (written in the claim, see
+   * WebOrderBillLine): the customer's page shows it until the sale itself
+   * (orders/web_<id>) reaches the server. All optional — older orders and a
+   * claim whose snapshot was too big have none.
+   */
+  confirmedLines?: WebOrderBillLine[];
+  confirmedSubtotal?: number;
+  confirmedTaxAmount?: number;
+  /** Money off given at Confirm (0 / absent = none). */
+  confirmedDiscount?: number;
+  confirmedOrderType?: WebOrderType;
   cancelReason?: WebOrderCancelReason;
   fulfilment?: WebOrderFulfilment;
   fulfilledAt?: string;
   fulfilledByName?: string;
+}
+
+/**
+ * One bill line as the customer's page shows it — also the shape of the claim
+ * snapshot `confirmedLines`. No ids, no staff fields: only what the customer
+ * may read.
+ */
+export interface WebOrderBillLine {
+  name: string;
+  size?: string;
+  qty: number;
+  lineTotal: number;
+  /** The line's own note (the order's "Web note: …" is never here). */
+  note?: string;
+  /** What is inside a deal, as made: "1x Fries", "No Cold Drink", "Nuggets (3 pcs)". */
+  parts?: string[];
+  /** The counter changed this deal's contents, or made it up (custom deal). */
+  custom?: true;
+}
+
+/** Caps of a bill line (each text trimmed to these; extra lines / parts dropped). */
+export const WEB_ORDER_BILL_LIMITS = {
+  /** Same as a sale's items (firestore.rules: orders items <= 300, webOrders confirmedLines <= 300). */
+  maxLines: 300,
+  maxParts: 30,
+  partMax: 80,
+  nameMax: 120,
+  sizeMax: 60,
+  noteMax: 200,
+  /** The claim leaves `confirmedLines` out above this (JSON bytes): the web order doc has lines too. */
+  maxBytes: 200_000,
+} as const;
+
+const billNum = (v: unknown) => {
+  const n = typeof v === "number" ? v : Number.NaN;
+  return Number.isFinite(n) && n > 0 ? n : 0;
+};
+
+/**
+ * Bill lines read back (or built): every field coerced and capped, empty
+ * fields left out, so a tampered doc can't put markup, huge text or
+ * non-numbers on the customer's page. Not a list → undefined.
+ */
+export function cleanWebOrderBillLines(raw: unknown): WebOrderBillLine[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const L = WEB_ORDER_BILL_LIMITS;
+  return raw
+    .slice(0, L.maxLines)
+    .filter((x): x is Record<string, unknown> => Boolean(x) && typeof x === "object" && !Array.isArray(x))
+    .map((x) => {
+      const size = cleanWebText(x.size ?? "", L.sizeMax);
+      const note = cleanWebText(x.note ?? "", L.noteMax);
+      const parts = Array.isArray(x.parts)
+        ? x.parts
+            .filter((p): p is string => typeof p === "string")
+            .map((p) => cleanWebText(p, L.partMax))
+            .filter(Boolean)
+            .slice(0, L.maxParts)
+        : [];
+      const line: WebOrderBillLine = {
+        name: cleanWebText(x.name ?? "", L.nameMax),
+        qty: Math.floor(billNum(x.qty)),
+        lineTotal: Math.round(billNum(x.lineTotal)),
+      };
+      if (size) line.size = size;
+      if (note) line.note = note;
+      if (parts.length) line.parts = parts;
+      if (x.custom === true) line.custom = true;
+      return line;
+    });
+}
+
+/** Too big to keep as the claim's snapshot (see WEB_ORDER_BILL_LIMITS.maxBytes). */
+export function webOrderBillTooBig(lines: readonly WebOrderBillLine[]): boolean {
+  return new TextEncoder().encode(JSON.stringify(lines)).length > WEB_ORDER_BILL_LIMITS.maxBytes;
 }
 
 /** What the customer's status page shows. */
@@ -429,4 +565,33 @@ export function validateWebOrderCustomer(
   if (!isMobileKey(phone)) return { ok: false, field: "phone" };
   if (c.orderType === "delivery" && address.length < 5) return { ok: false, field: "address" };
   return { ok: true, value: { name, phone, orderType: c.orderType, address, note } };
+}
+
+/** One checkout field that would not pass `validateWebOrderCustomer`, and why. */
+export interface WebOrderCustomerIssue {
+  field: "type" | "name" | "phone" | "address" | "note";
+  /** urdu: Arabic-script text (the counter printer can't print it); empty: nothing typed; invalid: typed, not accepted. */
+  reason: "urdu" | "empty" | "invalid";
+}
+
+/**
+ * Every customer field the checkout must fix, all at once (the form marks them
+ * together). Same rules as `validateWebOrderCustomer` — empty exactly when it
+ * answers ok — which the server keeps using; this only says more.
+ */
+export function webOrderCustomerIssues(c: WebOrderCustomerInput): WebOrderCustomerIssue[] {
+  const issues: WebOrderCustomerIssue[] = [];
+  if (c.orderType !== "pickup" && c.orderType !== "delivery") issues.push({ field: "type", reason: "invalid" });
+  const name = cleanWebText(c.name, WEB_ORDER_LIMITS.nameMax);
+  if (hasArabicScript(name)) issues.push({ field: "name", reason: "urdu" });
+  else if (name.length < 2 || !/[A-Za-z]/.test(name)) issues.push({ field: "name", reason: name ? "invalid" : "empty" });
+  const phone = phoneKey(String(c.phone ?? ""));
+  if (!isMobileKey(phone)) issues.push({ field: "phone", reason: phone ? "invalid" : "empty" });
+  if (c.orderType === "delivery") {
+    const address = cleanWebText(c.address, WEB_ORDER_LIMITS.addressMax);
+    if (hasArabicScript(address)) issues.push({ field: "address", reason: "urdu" });
+    else if (address.length < 5) issues.push({ field: "address", reason: address ? "invalid" : "empty" });
+  }
+  if (hasArabicScript(cleanWebText(c.note, WEB_ORDER_LIMITS.noteMax))) issues.push({ field: "note", reason: "urdu" });
+  return issues;
 }

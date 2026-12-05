@@ -54,7 +54,7 @@ import {
   setCartQty,
   useWebCart,
 } from "@/lib/web-orders/cart";
-import { dealChoicePlan, dealItemOptionsText, dealItemText, menuById } from "@/lib/web-orders/deal-choices";
+import { dealChoicePlan, dealItemText, menuById } from "@/lib/web-orders/deal-choices";
 import { DealChoiceSheet } from "@/components/web-order/DealChoiceSheet";
 import { buildWhatsAppUrl, formatTime12h, telHref } from "@/components/web-order/links";
 import { useOrderWindow } from "@/components/web-order/useOrderWindow";
@@ -361,26 +361,23 @@ function DealCard({
         </div>
       </div>
       <div className="landing-item-body landing-deal-body">
-        <h4 className="landing-item-name landing-deal-name">{product.name}</h4>
+        <h4 className="landing-item-name landing-deal-name">
+          {/* Isolated: in Urdu "4. Duo Zinger Deal" otherwise reads "Duo Zinger Deal .4". */}
+          <bdi>{product.name}</bdi>
+        </h4>
         <ul className="landing-deal-lines">
           {product.dealItems.map((d, i) => (
             <li key={`${d.label}-${i}`}>
               <CheckIcon />
-              <span>
-                {d.qty > 1 && !d.pieces ? (
-                  <span className="landing-deal-qty" dir="ltr">
-                    {d.qty}×
-                  </span>
-                ) : null}
-                <bdi>{d.label}</bdi>
-                {isChoicePart(d) ? (
-                  // A choice part: what the customer picks from, short ("Cola Next / Fizzup / Water").
-                  <span className="landing-deal-options">
-                    {" "}
-                    (<bdi>{dealItemOptionsText(d)}</bdi>)
-                  </span>
-                ) : null}
-              </span>
+              {/* Count and name in one isolate: in Urdu a separate LTR "2×" span sat glued to
+                  the far end of the name ("Beef Burgers2×"). A choice part says only its
+                  name ("Chilled Drink"); the options show when picking. */}
+              <bdi>
+                {/* A real space after the count, not a margin: inside the isolate the margin
+                    still took the page's RTL side in Urdu and left "2×Double Zinger" glued. */}
+                {d.qty > 1 && !d.pieces ? <><span className="landing-deal-qty">{d.qty}×</span>{" "}</> : null}
+                {d.label}
+              </bdi>
             </li>
           ))}
         </ul>
@@ -703,7 +700,9 @@ const LandingHero = memo(function LandingHero({
           </div>
         </div>
         <div className="landing-hero-content">
-          <p className="landing-eyebrow landing-hero-line">{eyebrow}</p>
+          <p className="landing-eyebrow landing-hero-line">
+            <bdi>{eyebrow}</bdi>
+          </p>
           <h1 className="landing-title landing-hero-line">
             <span className="landing-title-name" lang="en" dir="ltr">
               {shopName}
@@ -715,7 +714,11 @@ const LandingHero = memo(function LandingHero({
               </>
             ) : null}
           </h1>
-          <p className="landing-tagline landing-hero-line">{slogan}</p>
+          {/* <bdi>: the owner's English slogan on the Urdu page keeps its full stop at its end
+              (not ".Fresh, loaded…"). Not dir="auto" on the <p>: that left-aligns it in the RTL hero. */}
+          <p className="landing-tagline landing-hero-line">
+            <bdi>{slogan}</bdi>
+          </p>
           <div className="landing-cta-row landing-hero-line">
             <a
               href="#menu"
@@ -889,8 +892,11 @@ export function LandingPage() {
   );
   const cartCount = pricedCart?.count ?? 0;
   const [sizeFor, setSizeFor] = useState<Product | null>(null);
-  /** A deal with choices (drink…) being added: the "Choose for your deal" sheet. */
-  const [chooseFor, setChooseFor] = useState<Product | null>(null);
+  /**
+   * A deal with choices (drink…) being added: the "Choose for your deal" sheet,
+   * prefilled with `current` (the card's "+" on a deal already in the basket).
+   */
+  const [chooseFor, setChooseFor] = useState<{ product: Product; current?: readonly DealPick[] } | null>(null);
   const [cartOpen, setCartOpen] = useState(false);
   const openCart = useCallback(() => setCartOpen(true), []);
   const closeCart = useCallback(() => setCartOpen(false), []);
@@ -910,32 +916,39 @@ export function LandingPage() {
     (product: Product) => {
       const plan = dealChoicePlan(product, menuByIdMap);
       if (plan.ask.length === 0) addCartLine({ productId: product.id, picks: plan.auto });
-      else setChooseFor(product);
+      else setChooseFor({ product });
     },
     [menuByIdMap],
   );
   /**
-   * A choice deal's card stepper shows all its lines together. "+": one line →
-   * one more of it; else pick (the sheet). "−": one line → one less; several →
-   * the basket, where the customer sees which one.
+   * A choice deal's card stepper shows all its lines together. "+": a deal that
+   * still asks something (drink…) opens the sheet with the last line's picks
+   * already chosen — one tap adds the same again (it joins that line), and a
+   * family ordering two can pick a different drink (never copied silently).
+   * Nothing to ask: one line → one more of it, else a new one. "−": one line →
+   * one less; several → the basket, where the customer sees which one.
    */
   const changeDealQty = useCallback(
     (product: Product, q: number) => {
       const lines = cartLinesOf(cartItems, product.id);
       const now = lines.reduce((n, l) => n + l.qty, 0);
       if (q > now) {
-        if (lines.length === 1) setCartQty(product.id, lines[0].variationId, lines[0].qty + 1, lines[0].picks);
-        else addDeal(product);
+        if (dealChoicePlan(product, menuByIdMap).ask.length > 0) {
+          setChooseFor({ product, current: lines[lines.length - 1]?.picks });
+        } else if (lines.length === 1) {
+          setCartQty(product.id, lines[0].variationId, lines[0].qty + 1, lines[0].picks);
+        } else addDeal(product);
       } else if (q < now) {
         if (lines.length === 1) setCartQty(product.id, lines[0].variationId, lines[0].qty - 1, lines[0].picks);
         else if (lines.length > 1) setCartOpen(true);
       }
     },
-    [cartItems, addDeal],
+    [cartItems, addDeal, menuByIdMap],
   );
+  // Same picks as a line already in the basket → that line goes up (addCartLine merges).
   const confirmChoices = useCallback(
     (picks: DealPick[]) => {
-      if (chooseFor) addCartLine({ productId: chooseFor.id, picks });
+      if (chooseFor) addCartLine({ productId: chooseFor.product.id, picks });
       setChooseFor(null);
     },
     [chooseFor],
@@ -1911,7 +1924,9 @@ export function LandingPage() {
               sizes="88px"
               className="brand-full-logo"
             />
-            <p className="landing-footer-slogan">{slogan}</p>
+            <p className="landing-footer-slogan">
+              <bdi>{slogan}</bdi>
+            </p>
           </div>
 
           {grouped.length ? (
@@ -2091,9 +2106,10 @@ export function LandingPage() {
       ) : null}
       {webOn && chooseFor ? (
         <DealChoiceSheet
-          product={chooseFor}
+          product={chooseFor.product}
           byId={menuByIdMap}
           categoryName={categoryNameOf}
+          current={chooseFor.current}
           mode="add"
           guard={addGuard}
           onConfirm={confirmChoices}

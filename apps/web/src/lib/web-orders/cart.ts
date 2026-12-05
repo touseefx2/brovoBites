@@ -27,6 +27,8 @@ const CUSTOMER_KEY = "bravobites.web-customer.v1";
 const ORDERS_KEY = "bravobites.web-orders.v1";
 /** Last status this device saw per order (id → public status) — "did it change?" for alerts. */
 const SEEN_KEY = "bravobites.web-order-seen.v1";
+/** id → the bill this device last saw (billSignature): "your order was updated" after Confirm. */
+const SEEN_BILL_KEY = "bravobites.web-order-bill-seen.v1";
 /** Checkout details being typed (this tab only): kept when the cart sheet closes. */
 const DRAFT_KEY = "bravobites.web-draft.v1";
 /** Orders this device already subscribed to Web Push (ids). */
@@ -617,6 +619,7 @@ export function forgetThisPhone() {
   clearAttempt();
   writeCheckoutDraft(null);
   writeJson(SEEN_KEY, null);
+  writeJson(SEEN_BILL_KEY, null);
   writeJson(PUSH_KEY, null);
   set({ customer: null, myOrders: [] });
 }
@@ -644,6 +647,25 @@ export function writeSeenStatuses(seen: Record<string, string>) {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(seen)) if (keep.has(k)) out[k] = v;
   writeJson(SEEN_KEY, Object.keys(out).length ? out : null);
+}
+
+/** id → the bill's fingerprint this device last saw (only for orders with a confirmed bill). */
+export function readSeenBills(): Record<string, string> {
+  const raw = readJson<unknown>(SEEN_BILL_KEY);
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof v === "string" && k.length <= 64) out[k] = v.slice(0, 32);
+  }
+  return out;
+}
+
+/** Saved for this device's orders only (older ids are dropped). */
+export function writeSeenBills(seen: Record<string, string>) {
+  const keep = new Set(load().myOrders.map((o) => o.id));
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(seen)) if (keep.has(k)) out[k] = v;
+  writeJson(SEEN_BILL_KEY, Object.keys(out).length ? out : null);
 }
 
 export function readPushIds(): string[] {

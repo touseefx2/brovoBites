@@ -41,6 +41,7 @@ import {
   cleanParts,
   cleanStockUse,
   cleanPartStockUse,
+  cleanWebOrderLimit,
   coerceBusinessTime,
   isPaymentMethod,
   readChanged,
@@ -540,6 +541,9 @@ export function parseShopSettings(d: DocumentData): ShopSettings {
       Number.isFinite(Number(d.freeDeliveryKm)) && Number(d.freeDeliveryKm) >= 0
         ? Number(d.freeDeliveryKm)
         : DEFAULT_SETTINGS.freeDeliveryKm,
+    webOrderIpWaitingMax: cleanWebOrderLimit(d.webOrderIpWaitingMax, "webOrderIpWaitingMax"),
+    webOrderIpHourMax: cleanWebOrderLimit(d.webOrderIpHourMax, "webOrderIpHourMax"),
+    webOrderPhoneWaitingMax: cleanWebOrderLimit(d.webOrderPhoneWaitingMax, "webOrderPhoneWaitingMax"),
   };
 }
 

@@ -7,7 +7,6 @@ import {
   addToCart,
   dealNeedsChoice,
   picksFromParts,
-  swapPicksInParts,
   businessDateKey,
   businessDayHoursFromSettings,
   canAddExpenses,
@@ -38,6 +37,7 @@ import { PosThemeToggle } from "@/components/PosThemeToggle";
 import { BrandLogo } from "@/components/Brand";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { DealEditorSheet, type DealEditResult } from "@/components/DealEditorSheet";
+import { applyDealEditToLines, withLinePicks } from "@/lib/cart-deal-edit";
 import { autoPicks, DealChoiceSheet, missingChoices } from "@/components/DealChoiceSheet";
 import { useStockLookup } from "@/lib/use-stock-lookup";
 import { CustomerPicker } from "@/components/CustomerPicker";
@@ -130,31 +130,6 @@ type LocalVisit = CustomerVisit & { inCloud: boolean };
 function todayStartIso(settings: ShopSettings | null): string {
   const hours = businessDayHoursFromSettings(settings);
   return startOfBusinessDay(businessDateKey(shopNow(), hours), hours).toISOString();
-}
-
-/**
- * A deal line with other picks (drink), keyed like addToCart (same deal + same
- * picks = one line): merged into an identical plain line if there is one,
- * else rebuilt in place as the plain menu deal — qty and kitchen note kept.
- */
-function withLinePicks(lines: CartLine[], lineKey: string, product: Product, picks: readonly DealPick[]): CartLine[] {
-  const target = lines.find((l) => l.key === lineKey);
-  if (!target) return lines;
-  const fresh = addToCart([], product, target.qty, target.variationId, picks)[0];
-  if (!fresh) return lines;
-  // Only the picks change: the rest of a plain line stays as it was added / sold.
-  const built: CartLine =
-    !target.changed && target.parts?.length ? { ...fresh, parts: swapPicksInParts(product, target.parts, picks) } : fresh;
-  if (built.key === target.key && !target.changed) return lines;
-  const twin = lines.find((l) => l !== target && l.key === built.key && !l.changed);
-  if (twin) {
-    const note =
-      twin.note && target.note && twin.note !== target.note ? `${twin.note}; ${target.note}` : twin.note || target.note;
-    return lines
-      .filter((l) => l !== target)
-      .map((l) => (l === twin ? { ...l, qty: l.qty + target.qty, ...(note ? { note } : {}) } : l));
-  }
-  return lines.map((l) => (l === target ? { ...built, ...(target.note ? { note: target.note } : {}) } : l));
 }
 
 /** What a cart deal line shows about its choice parts (see dealChoiceInfo in PosApp). */
@@ -1623,57 +1598,8 @@ function PosApp() {
     const editing = dealEditor;
     setDealEditor(null);
     if (!editing) return;
-    const freshKey = () =>
-      `${result.productId}__x${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-    const changedLine = (base: Partial<CartLine>): CartLine => ({
-      key: base.key ?? freshKey(),
-      productId: result.productId,
-      productName: result.productName,
-      unitPrice: result.unitPrice,
-      qty: base.qty ?? 1,
-      ...(base.note ? { note: base.note } : {}),
-      parts: result.parts,
-      changed: true,
-    });
-    setCart((c) => {
-      const target = editing.lineKey ? c.find((l) => l.key === editing.lineKey) : undefined;
-      if (!target) return editing.mode === "custom" ? [...c, changedLine({})] : c;
-      // Back to exactly the menu deal (the drink may have been switched in the editor).
-      if (!result.changed) {
-        const product = products.find((p) => p.id === result.productId);
-        if (!product) return c;
-        // Plain line or a changed deal undone: one plain line with these picks (merges with an
-        // identical plain one, else in place), keeping its kitchen note. Unchanged → as it is.
-        try {
-          const picks = picksFromParts(product, result.parts ?? target.parts);
-          // Plain deal ×3, drink switched: like any change in the editor, it is for one of them.
-          if (!target.changed && target.qty > 1) {
-            const one = addToCart([], product, 1, target.variationId, picks)[0];
-            if (!one || one.key === target.key) return c;
-            const reduced = c.map((l) => (l === target ? { ...l, qty: l.qty - 1 } : l));
-            const twin = reduced.find((l) => l.key === one.key && !l.changed);
-            if (twin) return reduced.map((l) => (l === twin ? { ...l, qty: l.qty + 1 } : l));
-            reduced.splice(c.indexOf(target) + 1, 0, { ...one, ...(target.note ? { note: target.note } : {}) });
-            return reduced;
-          }
-          return withLinePicks(c, target.key, product, picks);
-        } catch {
-          return c;
-        }
-      }
-      // Plain deal ×3 → the change is for one of them: split it off (with the line's note).
-      if (!target.changed && target.qty > 1) {
-        const idx = c.indexOf(target);
-        const next = c.map((l) => (l.key === target.key ? { ...l, qty: l.qty - 1 } : l));
-        next.splice(idx + 1, 0, changedLine({ note: target.note }));
-        return next;
-      }
-      return c.map((l) =>
-        l.key === target.key
-          ? changedLine({ key: target.changed ? target.key : undefined, qty: target.qty, note: target.note })
-          : l,
-      );
-    });
+    // Shared with a web order's Edit order (lib/cart-deal-edit): split / replace / back to the menu deal.
+    setCart((c) => applyDealEditToLines(c, editing, result, products));
   }
 
   /** A deal line's picks / still-to-pick choice parts (menu deals with a choice only). */
@@ -3275,6 +3201,7 @@ function PosApp() {
           profile={profile}
           settings={settings}
           products={products}
+          categories={categories}
           customers={posCustomers}
           counterReady={queueSnap.counterReady}
           notReadyReason={queueSnap.notReadyReason}

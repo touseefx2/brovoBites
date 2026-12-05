@@ -3,9 +3,17 @@
 /**
  * The basket fixed in the bottom-end corner while online ordering is on: our
  * red food bucket with a cheese drip; the item count on its front in a cream
- * disc (our BB logo there while it is empty), and —
- * with items — a small dark price tag under it ("Rs 1,500"). The same on
- * phones and wide screens. Tapping it opens the cart / checkout sheet.
+ * disc (our BB logo there while it is empty), and — with items — a small dark
+ * price tag under it ("Rs 1,500"). Tapping it opens the cart / checkout sheet.
+ *
+ * Phones (< 768px), with items: the same button turns into a full-width bar at
+ * the bottom of the screen — the bucket with its count, "View basket", the
+ * total and an arrow (mirrored in Urdu) — so it never sits over the end of an
+ * Add button and says what it is. Empty, or over the size sheet (`raised`, next
+ * to its Done button), it stays a small bucket in the corner: the first Add
+ * still has something to fly into, and outside the order hours the item still
+ * bounces off it. Tablets and desktop keep the bucket. All CSS
+ * (.wo-basket-wrap.has-items:not(.is-raised)); the markup is the same.
  *
  * Every Add on the menu (Add buttons, "+" steppers, the size sheet — anything
  * with `data-wo-fly={productId}`) flies a small copy of the item's photo (or a
@@ -530,7 +538,7 @@ export function FloatingBasket({
   const label = count === 1 ? t("woBasketLabelOne") : t("woBasketLabel").replace("{n}", String(count));
 
   return (
-    <div className={`wo-basket-wrap${raised ? " is-raised" : ""}`}>
+    <div className={`wo-basket-wrap${raised ? " is-raised" : ""}${count > 0 ? " has-items" : ""}`}>
       <button
         ref={buttonRef}
         type="button"
@@ -557,9 +565,28 @@ export function FloatingBasket({
           </span>
         </span>
         {count > 0 ? (
-          <span className="wo-basket-total" dir="ltr" data-testid="wo-basket-total">
-            {formatPkr(total)}
-          </span>
+          <>
+            {/* Phones' bar only (CSS): "View basket" … total → */}
+            <span className="wo-basket-bar-label" aria-hidden>
+              {t("woViewCart")}
+            </span>
+            <span className="wo-basket-total" dir="ltr" data-testid="wo-basket-total">
+              {formatPkr(total)}
+            </span>
+            <svg
+              className="wo-basket-bar-arrow"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden
+              focusable="false"
+            >
+              <path d="M5 12h14M13 6l6 6-6 6" />
+            </svg>
+          </>
         ) : null}
       </button>
       <span className="wo-sr" aria-live="polite" role="status" data-testid="wo-basket-live">

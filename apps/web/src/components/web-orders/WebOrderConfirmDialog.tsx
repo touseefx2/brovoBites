@@ -8,15 +8,18 @@
  * way, Picked up / Delivered, Finish, and Cancel order = the sale's own cancel).
  *
  * "Edit order" (Round 4, after calling the customer): type, name, address,
- * qty / remove / line notes, add items from the active menu, the order note.
- * The edits stay in this dialog — nothing new is written to webOrders — and the
- * preview, totals, confirmedTotal and the sale all follow them. They are saved
- * on this PC when the claim is sent (pos:webEdit:<id>) so a Finish after a
- * reload makes the same sale.
+ * qty / remove / line notes, add items from the active menu, the order note —
+ * and like the POS cart: customise a deal (DealEditorSheet), make a custom
+ * deal, give an order discount. Nothing new is written to webOrders before the
+ * claim; the preview, totals, confirmedTotal and the sale all follow the edits.
+ * They are kept on this PC while editing (pos:webEdit:<id>, debounced) so a
+ * closed dialog or a reload keeps them, and a Finish after a reload makes the
+ * same sale. Offline-safe: local state + localStorage only.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   addToCart,
+  canApplyDiscount,
   computeOrderTotals,
   CUSTOM_DEAL_ID,
   dealNeedsChoice,
@@ -25,9 +28,9 @@ import {
   formatPhone,
   formatPkr,
   isWebOrderMissed,
+  partsSignature,
   partText,
   picksFromParts,
-  swapPicksInParts,
   toOrderItems,
   WEB_ORDER_LIMITS,
   WEB_ORDER_STAFF_CANCEL_REASONS,
@@ -35,8 +38,11 @@ import {
   webOrderReadyAt,
   type AppUser,
   type CartLine,
+  type Category,
   type Customer,
   type DealPick,
+  type DiscountType,
+  type Order,
   type Product,
   type ShopSettings,
   type WebOrder,
@@ -48,12 +54,21 @@ import { useLocale } from "@/i18n/locale-context";
 import type { MessageKey } from "@/i18n/dictionaries";
 import { ReceiptPreview } from "@/components/ReceiptPreview";
 import { autoPicks, DealChoiceSheet, missingChoices } from "@/components/DealChoiceSheet";
+import { DealEditorSheet, type DealEditResult } from "@/components/DealEditorSheet";
+import { applyDealEditToLines, withLinePicks } from "@/lib/cart-deal-edit";
 import { useStockLookup } from "@/lib/use-stock-lookup";
 import { resolveProductImage } from "@/lib/menu-images";
-import { cdnImageLoader, isServedByImageKit } from "@/lib/image-cdn";
+import { cdnImageLoader, cdnThumb, isServedByImageKit } from "@/lib/image-cdn";
 import { ReadyInPicker } from "@/components/web-orders/ReadyInPicker";
 import { readyClock } from "@/lib/web-orders/ready-time";
-import { buildReceiptHtml, printReceipt, receiptLabels, type ReceiptCopy, type ReceiptOptions } from "@/lib/print-receipt";
+import {
+  buildReceiptHtml,
+  printReceipt,
+  receiptLabels,
+  type ReceiptCopy,
+  type ReceiptOptions,
+  type ReceiptOrder,
+} from "@/lib/print-receipt";
 import { reviewUrlOf } from "@/lib/review-request";
 import { mapFirebaseError } from "@/lib/errors";
 import { orderItemsTotal } from "@/lib/firestore";
@@ -61,7 +76,9 @@ import { enqueueCheckout, kickSync, peekLocalNextOrderNumber } from "@/lib/pos-q
 import { assertPcClockUsable, PcClockWrongError, shopNowIso } from "@/lib/shop-clock";
 import { fetchCustomerByPhone } from "@/lib/customers";
 import {
+  billLinesAsItems,
   cancelWebOrder,
+  claimedSaleDiscount,
   claimWebOrder,
   forgetWebClaim,
   forgetWebEdit,
@@ -142,41 +159,38 @@ function sentAsEdit(o: WebOrder): WebOrderEdit {
   };
 }
 
-/** Same order for the sale (whitespace aside)? Then it is not "edited". */
+/** The order discount an edit gives (null = none). */
+function discountOf(e: Pick<WebOrderEdit, "discountType" | "discountValue">): { type: DiscountType; value: number } | null {
+  return e.discountType && (e.discountValue ?? 0) > 0 ? { type: e.discountType, value: e.discountValue! } : null;
+}
+
+/** Same order for the sale (whitespace aside)? Then it is not "edited". Deal contents and the discount count. */
 function editKey(e: WebOrderEdit): string {
+  const d = discountOf(e);
   return JSON.stringify([
     e.orderType,
     e.customerName.trim(),
     e.orderType === "delivery" ? e.deliveryAddress.trim() : "",
     e.note.trim(),
-    e.lines.map((l) => [l.key, l.qty, l.unitPrice, (l.note ?? "").trim()]),
+    e.lines.map((l) => [
+      l.key,
+      l.qty,
+      l.unitPrice,
+      (l.note ?? "").trim(),
+      l.productName,
+      partsSignature(l.parts),
+      l.changed === true,
+    ]),
+    d ? [d.type, d.value] : null,
   ]);
 }
 
-/**
- * A deal line with other picks (drink), keyed like addToCart (same deal + same
- * picks = one line): merged into an identical plain line if there is one, else
- * rebuilt in place — qty, price and line note kept.
- */
-function withLinePicks(lines: CartLine[], lineKey: string, product: Product, picks: readonly DealPick[]): CartLine[] {
-  const target = lines.find((l) => l.key === lineKey);
-  if (!target || target.changed) return lines;
-  const fresh = addToCart([], product, target.qty, target.variationId, picks)[0];
-  if (!fresh) return lines;
-  // Only the picks change: the rest of a plain line stays as it was added / sold.
-  const built: CartLine =
-    !target.changed && target.parts?.length ? { ...fresh, parts: swapPicksInParts(product, target.parts, picks) } : fresh;
-  if (built.key === target.key) return lines;
-  const twin = lines.find((l) => l !== target && l.key === built.key && !l.changed);
-  if (twin) {
-    const note =
-      twin.note && target.note && twin.note !== target.note ? `${twin.note}; ${target.note}` : twin.note || target.note;
-    return lines
-      .filter((l) => l !== target)
-      .map((l) => (l === twin ? { ...l, qty: Math.min(EDIT_MAX_QTY, l.qty + target.qty), ...(note ? { note } : {}) } : l));
-  }
-  const next: CartLine = { ...built, unitPrice: target.unitPrice, ...(target.note ? { note: target.note } : {}) };
-  return lines.map((l) => (l === target ? next : l));
+/** Without the UI-only fields (typed delivery charge / rider pays) the autosave adds. */
+function editCore(e: WebOrderEdit): WebOrderEdit {
+  const { deliveryText: _d, riderPays: _r, ...core } = e;
+  void _d;
+  void _r;
+  return core;
 }
 
 /** Small photo for a picker row: ImageKit resizes it; anything else loads unchanged (never Vercel's optimizer). */
@@ -213,6 +227,7 @@ export function WebOrderConfirmDialog({
   posBranchName,
   settings,
   products,
+  categories = [],
   customers,
   counterReady,
   notReadyReason,
@@ -220,6 +235,7 @@ export function WebOrderConfirmDialog({
   onPrintCopiesChange,
   needsFinish = false,
   saleCancelled = false,
+  sale,
   onOpenSale,
   onClose,
 }: {
@@ -230,6 +246,8 @@ export function WebOrderConfirmDialog({
   settings: ShopSettings | null;
   /** The POS's ACTIVE menu items. */
   products: Product[];
+  /** The POS's active categories (menu order, the deal editor's tabs and photos). */
+  categories?: Category[];
   customers: Customer[];
   counterReady: boolean;
   notReadyReason?: string | null;
@@ -239,6 +257,8 @@ export function WebOrderConfirmDialog({
   needsFinish?: boolean;
   /** Its sale (orders/web_<id>) is cancelled, as far as this PC knows. */
   saleCancelled?: boolean;
+  /** This PC's copy of its sale (queue / cache), if any: a confirmed order is shown as it was sold. */
+  sale?: Order;
   /** Open the confirmed order's sale (OrderDetailSheet) — its Cancel, with the usual permissions. */
   onOpenSale?: (order: WebOrder) => void;
   onClose: () => void;
@@ -247,25 +267,45 @@ export function WebOrderConfirmDialog({
   const isNew = order.status === "new";
   /** What the customer sent; "Edit order" works on a copy (edit), never on the web order. */
   const sent = useMemo(() => sentAsEdit(order), [order]);
-  // A Finish after a reload (or a retry after a lost reply) makes the sale from the saved edits.
-  const [edit, setEdit] = useState<WebOrderEdit | null>(() =>
+  // Edits kept on this PC: a reopened dialog / a reload goes on with them; a Finish after a reload
+  // (or a retry after a lost reply) makes the sale from them.
+  const [saved] = useState<WebOrderEdit | null>(() =>
     order.status === "new" || (order.status === "confirmed" && needsFinish) ? readWebEdit(order.id) : null,
   );
+  const [edit, setEdit] = useState<WebOrderEdit | null>(() => (saved ? editCore(saved) : null));
   const [editing, setEditing] = useState(false);
   const cur = edit ?? sent;
   const edited = edit !== null && editKey(edit) !== editKey(sent);
-  const isDelivery = cur.orderType === "delivery";
   // Finish: the claim is already on the server — its charge / ready time stay as recorded.
   const [claimed, setClaimed] = useState(order.status === "confirmed" && needsFinish);
   // Once a claim was sent it may be on the server (a lost reply): the charge / ready time are locked.
   const [claimSent, setClaimSent] = useState(false);
   const editable = isNew && !claimed && !claimSent;
   const canRun = isNew || claimed;
+  /*
+   * A handled (confirmed) order shows what was sold — customised deals, custom
+   * deals, the discount — not what the customer sent: this PC's sale when it
+   * has one (the lines already come from it, webOrderAsSold), else the claim's
+   * snapshot (confirmedLines + confirmed* totals). No snapshot (an older
+   * order): the lines as sent.
+   */
+  const soldView = !canRun && order.status === "confirmed";
+  const soldSale = soldView && sale && sale.items.length > 0 ? sale : undefined;
+  const soldSnap = soldView && !soldSale && order.confirmedLines?.length ? order.confirmedLines : undefined;
+  const isDelivery = (soldSnap && order.confirmedOrderType ? order.confirmedOrderType : cur.orderType) === "delivery";
+  /** The discount (Rs) the claim recorded: Finish / a retry sell exactly that, whoever is signed in. */
+  const [claimedDisc, setClaimedDisc] = useState<number | undefined>(() =>
+    order.status === "confirmed" && needsFinish ? order.confirmedDiscount : undefined,
+  );
 
   const [showPayStatus, setShowPayStatus] = useState(true);
   const [paymentPending, setPaymentPending] = useState(true);
   const [readyIn, setReadyIn] = useState<number | null>(order.readyInMin ?? null);
-  const [riderPays, setRiderPays] = useState(order.deliveryPay === "rider");
+  /** The counter typed a delivery charge / ticked rider pays (kept with the edits; the type switch resets it). */
+  const [dlvTouched, setDlvTouched] = useState(() => isNew && saved?.deliveryText != null);
+  const [riderPays, setRiderPays] = useState(
+    () => order.deliveryPay === "rider" || (isNew && saved?.deliveryText != null && saved.riderPays === true),
+  );
   /**
    * The delivery charge to start from for a type. Always the shop's charge: the
    * website sends no location (an old order's stored `freeDelivery` is not
@@ -276,13 +316,21 @@ export function WebOrderConfirmDialog({
     return String(settings?.deliveryCharges ?? 0);
   };
   const [dlvText, setDlvText] = useState(() =>
-    order.confirmedDeliveryCharges != null ? String(order.confirmedDeliveryCharges) : defaultDlv(cur.orderType),
+    order.confirmedDeliveryCharges != null
+      ? String(order.confirmedDeliveryCharges)
+      : isNew && saved?.deliveryText != null
+        ? saved.deliveryText
+        : defaultDlv(cur.orderType),
   );
   const [menuQuery, setMenuQuery] = useState("");
   /** A sized product tapped in the search: its sizes show under it. */
   const [sizeFor, setSizeFor] = useState<Product | null>(null);
   /** "Which drink?" for a deal being added (no lineKey) or a line already on the order. */
   const [dealChoice, setDealChoice] = useState<{ productId: string; lineKey?: string } | null>(null);
+  /** DealEditorSheet: customise a deal line (lineKey) or make / change a custom deal. */
+  const [dealEditor, setDealEditor] = useState<{ mode: "deal" | "custom"; lineKey?: string } | null>(null);
+  /** % or Rs for the order discount (the value lives in the edit). */
+  const [discMode, setDiscMode] = useState<DiscountType>(() => saved?.discountType ?? "percent");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [cancelOpen, setCancelOpen] = useState(false);
@@ -308,7 +356,10 @@ export function WebOrderConfirmDialog({
   // The customer cancelled on the website while this was open: say so, then close.
   const customerCancelled = order.status === "cancelled" && order.cancelReason === "customer";
   useEffect(() => {
-    if (openedAsNew && customerCancelled && !claimed) setClosingMsg(t("woPosCustomerCancelled"));
+    if (!openedAsNew || !customerCancelled || claimed) return;
+    setClosingMsg(t("woPosCustomerCancelled"));
+    dropSavedEdit();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- dropSavedEdit only uses refs + the order id
   }, [openedAsNew, customerCancelled, claimed, t]);
 
   const onCloseRef = useRef(onClose);
@@ -328,13 +379,14 @@ export function WebOrderConfirmDialog({
       if (e.key !== "Escape" || lockRef.current) return;
       // The choice sheet closes itself.
       if (dealChoice) return;
-      if (cancelOpen) setCancelOpen(false);
+      if (dealEditor) setDealEditor(null);
+      else if (cancelOpen) setCancelOpen(false);
       else if (sizeFor) setSizeFor(null);
       else onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [cancelOpen, sizeFor, dealChoice, onClose]);
+  }, [cancelOpen, sizeFor, dealChoice, dealEditor, onClose]);
 
   // The live list may not have loaded (POS just opened, or its listener failed): read the customer directly.
   const listed = findCustomer(customers, order.customerPhone);
@@ -369,7 +421,23 @@ export function WebOrderConfirmDialog({
   const saleName = nameFor(known).name;
 
   const activeIds = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
+  const categoryById = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
+  /** The deal editor's menu: category order, then the item's order and name (as the POS menu). */
+  const menuInOrder = useMemo(() => {
+    const rank = new Map<string, [number, number]>();
+    categories.forEach((c, i) => rank.set(c.id, [c.sortOrder ?? 0, i]));
+    const missing: [number, number] = [Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER];
+    return products
+      .filter((p) => p.isActive && p.id !== CUSTOM_DEAL_ID)
+      .sort((a, b) => {
+        const ca = rank.get(a.categoryId) ?? missing;
+        const cb = rank.get(b.categoryId) ?? missing;
+        return ca[0] - cb[0] || ca[1] - cb[1] || (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.name.localeCompare(b.name);
+      });
+  }, [products, categories]);
+  // A custom deal is never a menu item, and a customised deal sells its own contents: neither is "gone".
   const goneLines = cur.lines.filter((l) => {
+    if (l.productId === CUSTOM_DEAL_ID || l.changed) return false;
     const p = activeIds.get(l.productId);
     if (!p) return true;
     return Boolean(l.variationId) && !p.variations.some((v) => v.id === l.variationId);
@@ -393,6 +461,7 @@ export function WebOrderConfirmDialog({
     if (type === cur.orderType) return;
     patch((e) => ({ ...e, orderType: type }));
     setDlvText(defaultDlv(type));
+    setDlvTouched(false);
     if (type !== "delivery") setRiderPays(false);
   }
   function setQty(key: string, qty: number) {
@@ -457,8 +526,8 @@ export function WebOrderConfirmDialog({
     }
     const lineKey = open.lineKey;
     try {
-      // The drink is part of the order the counter sells: kept like any other edit.
-      const next = withLinePicks(cur.lines, lineKey, product, picks);
+      // The drink is part of the order the counter sells: kept like any other edit (and the web price).
+      const next = withLinePicks(cur.lines, lineKey, product, picks, { maxQty: EDIT_MAX_QTY, keepPrice: true });
       if (next !== cur.lines) patch((e) => ({ ...e, lines: next }));
       setError(null);
     } catch (e) {
@@ -491,11 +560,51 @@ export function WebOrderConfirmDialog({
   // An older website (or a drink hidden since) sent a deal without its pick: the counter picks before Confirm.
   const lineNeedsChoice = editable ? cur.lines.find((l) => (lineChoiceNeeded(l)?.length ?? 0) > 0) : undefined;
 
+  /** A menu deal (with contents) or a custom deal: the deal editor can open it (as the POS cart). */
+  function canCustomizeLine(l: CartLine): boolean {
+    if (l.productId === CUSTOM_DEAL_ID) return true;
+    return activeIds.get(l.productId)?.type === "bundle";
+  }
+  function openDealEditor(l?: CartLine) {
+    if (!editable || closingMsg) return;
+    setSizeFor(null);
+    setDealChoice(null);
+    setDealEditor(
+      l ? { mode: l.productId === CUSTOM_DEAL_ID ? "custom" : "deal", lineKey: l.key } : { mode: "custom" },
+    );
+  }
+  /** What the deal editor saved: split / replace / back to the menu deal — the same rules as the POS cart. */
+  function applyDealEdit(result: DealEditResult) {
+    const open = dealEditor;
+    setDealEditor(null);
+    if (!open || !editable) return;
+    patch((e) => ({
+      ...e,
+      lines: applyDealEditToLines(e.lines, open, result, products, { maxQty: EDIT_MAX_QTY, keepPrice: true }),
+    }));
+    setError(null);
+  }
+
+  /** Order discount — the POS checkout's limits: % up to 100, Rs up to the subtotal. */
+  function setDiscount(mode: DiscountType, value: number) {
+    const v = Math.max(0, Number.isFinite(value) ? value : 0);
+    patch((e) => {
+      const { discountType: _t, discountValue: _v, ...rest } = e;
+      void _t;
+      void _v;
+      return v > 0 ? { ...rest, discountType: mode, discountValue: v } : rest;
+    });
+  }
+
   function resetEdit() {
+    dropSavedEdit();
     setEdit(null);
     setDlvText(defaultDlv(order.orderType));
+    setDlvTouched(false);
     setRiderPays(false);
+    setDiscMode("percent");
     setSizeFor(null);
+    setDealEditor(null);
     setMenuQuery("");
   }
   const menuMatches = useMemo(() => {
@@ -510,13 +619,73 @@ export function WebOrderConfirmDialog({
   const dlvCharges = isDelivery && !riderPays ? Math.max(0, Number(dlvText) || 0) : 0;
   const saleLines = useMemo(() => webSaleLines(cur), [cur]);
   const items = useMemo(() => toOrderItems(saleLines), [saleLines]);
-  const totals = computeOrderTotals({
-    subtotal: orderItemsTotal(items),
-    taxPercent: order.taxPercent,
-    taxAmount: order.taxAmount,
-    deliveryCharges: dlvCharges,
-  });
-  const shownTotal = !canRun && order.confirmedTotal != null ? order.confirmedTotal : totals.total;
+  // Discounts and prices under the menu: the owner, or staff allowed to give discounts (as the POS).
+  const canDiscount = canApplyDiscount(profile.role, "fixed", 1, profile.permissions);
+  const itemsSubtotal = orderItemsTotal(items);
+  const totalsFor = (d: { type: DiscountType; value: number } | null) =>
+    computeOrderTotals({
+      subtotal: itemsSubtotal,
+      taxPercent: order.taxPercent,
+      taxAmount: order.taxAmount,
+      deliveryCharges: dlvCharges,
+      ...(d ? { discountType: d.type, discountValue: d.value } : {}),
+    });
+  // The discount is part of the order, whoever opens it (never dropped because of who is signed in).
+  // Once claimed (Finish / a retry), the claim's amount decides — what the customer was told.
+  const editDiscount = discountOf(cur);
+  const editTotals = totalsFor(editDiscount);
+  const discount = claimed
+    ? claimedSaleDiscount(editDiscount, editTotals.discountAmount, claimedDisc)
+    : editDiscount;
+  const totals = discount === editDiscount ? editTotals : totalsFor(discount);
+  const saleDiscount =
+    discount && totals.discountAmount > 0 ? { discountType: discount.type, discountValue: discount.value } : null;
+  /**
+   * A discount is on this order but the signed-in user may not give one (the
+   * orders rule would refuse the sale): Confirm / Finish wait for someone who
+   * may. Before the claim the discount can be taken off (shown, never silent).
+   */
+  const discountBlocked = canRun && !canDiscount && saleDiscount !== null;
+  /** % or Rs as shown: the counter's pick while editing, else the discount's own kind. */
+  const shownDiscMode = editable ? discMode : (discount?.type ?? discMode);
+
+  /* ── Autosave: the edits survive a closed dialog or a reload (this PC only, no network) ── */
+  /** Something to keep: an edited order, or a typed delivery charge / rider pays. */
+  const hasDraft = edited || dlvTouched;
+  function draftToSave(): WebOrderEdit {
+    const core = editCore(cur);
+    return dlvTouched ? { ...core, deliveryText: dlvText, ...(riderPays ? { riderPays: true } : {}) } : core;
+  }
+  /** The save waiting for its debounce (flushed if the dialog closes first). */
+  const pendingSave = useRef<(() => void) | null>(null);
+  function dropSavedEdit() {
+    pendingSave.current = null;
+    forgetWebEdit(order.id);
+  }
+  useEffect(() => {
+    if (!editable || closingMsg) {
+      pendingSave.current = null;
+      return;
+    }
+    const draft = hasDraft ? draftToSave() : null;
+    const run = () => {
+      if (pendingSave.current !== run) return; // dropped (Reset / cancel / claim sent) or superseded
+      pendingSave.current = null;
+      if (draft) rememberWebEdit(order.id, draft);
+      else forgetWebEdit(order.id);
+    };
+    pendingSave.current = run;
+    const timer = window.setTimeout(run, 300);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- draftToSave reads exactly these
+  }, [editable, closingMsg, order.id, hasDraft, edit, dlvText, riderPays, dlvTouched]);
+  // Closed within the debounce: keep the last change too.
+  useEffect(() => () => pendingSave.current?.(), []);
+  const shownTotal = soldSale
+    ? soldSale.total
+    : !canRun && order.confirmedTotal != null
+      ? order.confirmedTotal
+      : totals.total;
 
   const receiptBase: Omit<ReceiptOptions, "order"> = {
     shopName: settings?.shopName ?? "Brovo Bites",
@@ -542,6 +711,7 @@ export function WebOrderConfirmDialog({
     subtotal: totals.subtotal,
     ...(totals.taxAmount > 0 ? { taxAmount: totals.taxAmount, taxPercent: order.taxPercent } : {}),
     ...(totals.deliveryCharges > 0 ? { deliveryCharges: totals.deliveryCharges } : {}),
+    ...(saleDiscount ? { ...saleDiscount, discountAmount: totals.discountAmount } : {}),
     total: totals.total,
     paymentMethod: "cash" as const,
     ...(paymentPending ? { paymentStatus: "pending" as const } : {}),
@@ -550,7 +720,32 @@ export function WebOrderConfirmDialog({
     ...(isDelivery ? { deliveryAddress: cur.deliveryAddress.trim() } : {}),
     createdByName: canRun ? profile.displayName || profile.email : order.handledByName || "",
   };
-  const previewHtml = buildReceiptHtml({ ...receiptBase, order: draft });
+  /** A confirmed order without its sale on this PC: the claim's snapshot, as sold. */
+  const snapDraft = (lines: NonNullable<WebOrder["confirmedLines"]>): ReceiptOrder => {
+    const subtotal = order.confirmedSubtotal ?? lines.reduce((sum, l) => sum + l.lineTotal, 0);
+    const tax = order.confirmedTaxAmount ?? order.taxAmount;
+    const dlv = order.confirmedDeliveryCharges ?? 0;
+    const disc = order.confirmedDiscount ?? 0;
+    return {
+      orderNumber: null,
+      createdAt: draft.createdAt,
+      orderType: isDelivery ? "delivery" : "pickup",
+      items: billLinesAsItems(lines),
+      subtotal,
+      ...(tax > 0 ? { taxAmount: tax, taxPercent: order.taxPercent } : {}),
+      ...(dlv > 0 ? { deliveryCharges: dlv } : {}),
+      ...(disc > 0 ? { discountType: "fixed" as const, discountValue: disc, discountAmount: disc } : {}),
+      total: order.confirmedTotal ?? Math.max(0, subtotal + tax + dlv - disc),
+      paymentMethod: "cash",
+      ...(paymentPending ? { paymentStatus: "pending" as const } : {}),
+      customerName: draft.customerName,
+      customerPhone: draft.customerPhone,
+      ...(isDelivery ? { deliveryAddress: cur.deliveryAddress.trim() } : {}),
+      createdByName: draft.createdByName,
+    };
+  };
+  const previewOrder: ReceiptOrder = soldSale ?? (soldSnap ? snapDraft(soldSnap) : draft);
+  const previewHtml = buildReceiptHtml({ ...receiptBase, order: previewOrder });
 
   function notReadyMessage(): string | null {
     if (typeof navigator !== "undefined" && !navigator.onLine) return t("woNeedNet");
@@ -565,7 +760,7 @@ export function WebOrderConfirmDialog({
   }
 
   async function confirm() {
-    if (lockRef.current || !readyIn || itemGone || editProblem) return;
+    if (lockRef.current || !readyIn || itemGone || editProblem || discountBlocked) return;
     if (lineNeedsChoice) {
       // Each deal's drink first (receipt, kitchen, stock): open the first one still to pick.
       setError(null);
@@ -604,13 +799,16 @@ export function WebOrderConfirmDialog({
 
       // 1. Claim on the server first: two counters can never both make this sale.
       let finalDlv = dlvCharges;
+      let finalDiscount = saleDiscount;
       try {
-        // The edits only live here: kept on this PC with the claim, so a Finish after a reload sells the same order.
-        if (edited) rememberWebEdit(order.id, cur);
+        // The edits only live on this PC: kept with the claim, so a Finish after a reload sells the same order.
+        pendingSave.current = null;
+        if (hasDraft) rememberWebEdit(order.id, draftToSave());
         else forgetWebEdit(order.id);
         rememberWebClaim(order.id);
         setEditing(false);
         setSizeFor(null);
+        setDealEditor(null);
         setClaimSent(true);
         const res = await claimWebOrder({
           id: order.id,
@@ -620,9 +818,17 @@ export function WebOrderConfirmDialog({
           confirmedDeliveryCharges: dlvCharges,
           ...(isDelivery ? { deliveryPay: riderPays ? ("rider" as const) : ("bill" as const) } : {}),
           confirmedTotal: totals.total,
+          // Exactly what the sale below gets: the customer's page shows it until the sale is on the server.
+          bill: {
+            lines: saleLines,
+            subtotal: totals.subtotal,
+            taxAmount: totals.taxAmount,
+            discountAmount: totals.discountAmount,
+            orderType: isDelivery ? "delivery" : "pickup",
+          },
         });
         if (res === "customer_cancelled") {
-          forgetWebClaim(order.id);
+          forgetWebClaim(order.id); // also drops the saved edits
           setClosingMsg(t("woPosCustomerCancelled"));
           return;
         }
@@ -642,9 +848,23 @@ export function WebOrderConfirmDialog({
           setDlvText(String(res.mine.confirmedDeliveryCharges));
           setRiderPays(res.mine.deliveryPay === "rider");
           setReadyIn(res.mine.readyInMin);
+          // …and the discount it recorded (none recorded: an older claim — the saved edit's).
+          const claimedAmt = res.mine.confirmedDiscount ?? claimedDisc;
+          setClaimedDisc(claimedAmt);
+          const d = claimedSaleDiscount(editDiscount, editTotals.discountAmount, claimedAmt);
+          finalDiscount = d ? { discountType: d.type, discountValue: d.value } : null;
+          if (finalDiscount && !canDiscount) {
+            // The rerender shows why (discountBlocked): someone allowed to give discounts finishes it.
+            setClaimed(true);
+            return;
+          }
+        } else {
+          setClaimedDisc(totals.discountAmount);
         }
       } catch (e) {
         setError(mapFirebaseError(e));
+        // Never committed, maybe: the edits stay on this PC for a retry, a reopened dialog or a reload.
+        if (hasDraft) rememberWebEdit(order.id, draftToSave());
         return;
       }
       setClaimed(true);
@@ -668,6 +888,7 @@ export function WebOrderConfirmDialog({
           taxAmount: order.taxAmount,
           taxPercent: order.taxPercent,
           deliveryCharges: finalDlv,
+          ...(finalDiscount ?? {}),
           user: profile,
         });
         forgetWebClaim(order.id); // queued: the sync uploads it (also drops the saved edits)
@@ -697,10 +918,12 @@ export function WebOrderConfirmDialog({
     try {
       const res = await cancelWebOrder(order.id, reason, profile, getPosDeviceId());
       if (res === "ok" || res === "cancelled") {
+        dropSavedEdit();
         onClose();
         return;
       }
       if (res === "customer_cancelled") {
+        dropSavedEdit();
         setCancelOpen(false);
         setClosingMsg(t("woPosCustomerCancelled"));
         return;
@@ -724,7 +947,8 @@ export function WebOrderConfirmDialog({
   const missed = isWebOrderMissed(order);
   const readyAt = webOrderReadyAt(order);
   const statusLabel = saleCancelled && order.status === "confirmed" ? t("woPosSaleCancelled") : t(woStateKey(order));
-  const steps = !canRun && !saleCancelled ? woNextSteps(order) : [];
+  const steps =
+    !canRun && !saleCancelled ? woNextSteps({ ...order, orderType: isDelivery ? "delivery" : "pickup" }) : [];
   // Picked up / Delivered = finished: no Cancel (Recent orders still can, for the owner).
   const canOpenSale =
     !canRun && order.status === "confirmed" && order.fulfilment !== "done" && !saleCancelled && Boolean(onOpenSale);
@@ -826,7 +1050,7 @@ export function WebOrderConfirmDialog({
                 <button
                   type="button"
                   className="wo-edit-reset"
-                  disabled={!edited}
+                  disabled={!hasDraft}
                   data-testid="wo-edit-reset"
                   onClick={resetEdit}
                 >
@@ -950,10 +1174,36 @@ export function WebOrderConfirmDialog({
                 {cur.lines.map((l) => {
                   const gone = goneLines.includes(l);
                   const label = `${l.productName}${l.variationLabel ? ` (${l.variationLabel})` : ""}`;
+                  const custom = l.productId === CUSTOM_DEAL_ID;
                   return (
                     <li key={l.key} className={`wo-edit-line${gone ? " is-gone" : ""}`} data-testid={`wo-edit-line-${l.key}`}>
                       <div className="wo-item-row">
-                        <span className="wo-item-name flex-1">{label}</span>
+                        <span className="wo-item-name flex-1">
+                          {label}
+                          {custom ? (
+                            <span className="wo-deal-chip ms-1.5" data-testid="wo-edit-custom-chip">
+                              {t("woEdCustomDeal")}
+                            </span>
+                          ) : l.changed ? (
+                            <span className="wo-deal-chip ms-1.5" data-testid="wo-edit-customised-chip">
+                              {t("woEdCustomised")}
+                            </span>
+                          ) : null}
+                        </span>
+                        {canCustomizeLine(l) ? (
+                          <button
+                            type="button"
+                            className="wo-edit-customise"
+                            aria-label={t("woEdCustomiseName").replace("{name}", label)}
+                            title={t("woEdCustomiseName").replace("{name}", label)}
+                            disabled={busy}
+                            data-testid="wo-edit-customise"
+                            onClick={() => openDealEditor(l)}
+                          >
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>
+                            {t("woEdCustomise")}
+                          </button>
+                        ) : null}
                         <button
                           type="button"
                           className="wo-edit-icon is-danger"
@@ -1012,6 +1262,23 @@ export function WebOrderConfirmDialog({
                   );
                 })}
               </ul>
+            ) : soldSnap ? (
+              <ul className="wo-items" data-testid="wo-sold-lines">
+                {soldSnap.map((l, i) => (
+                  <li key={i}>
+                    <div className="wo-item-row">
+                      <span className="wo-item-qty" dir="ltr">{l.qty}×</span>
+                      <span className="wo-item-name">
+                        {l.name}
+                        {l.size ? ` (${l.size})` : ""}
+                        {l.custom ? <span className="wo-deal-chip ms-1.5">{t("woEdCustomised")}</span> : null}
+                      </span>
+                    </div>
+                    {l.parts?.length ? <p className="wo-item-sub">{l.parts.join(", ")}</p> : null}
+                    {l.note ? <p className="wo-item-sub is-note">{l.note}</p> : null}
+                  </li>
+                ))}
+              </ul>
             ) : (
               <ul className="wo-items">
                 {cur.lines.map((l) => {
@@ -1023,6 +1290,9 @@ export function WebOrderConfirmDialog({
                         <span className="wo-item-name">
                           {l.productName}
                           {l.variationLabel ? ` (${l.variationLabel})` : ""}
+                          {l.changed && l.productId !== CUSTOM_DEAL_ID ? (
+                            <span className="wo-deal-chip ms-1.5">{t("woEdCustomised")}</span>
+                          ) : null}
                         </span>
                       </div>
                       {l.parts?.length ? (
@@ -1035,12 +1305,27 @@ export function WebOrderConfirmDialog({
                 })}
               </ul>
             )}
-            {cur.lines.length === 0 ? <p className="wo-hint text-center">{t("woEdNoItems")}</p> : null}
+            {cur.lines.length === 0 && !soldSnap ? <p className="wo-hint text-center">{t("woEdNoItems")}</p> : null}
             {showEdit ? (
               <section className="wo-edit-add mt-3" aria-label={t("woEdAddItem")}>
-                <label className="wo-edit-label" htmlFor="wo-edit-search">
-                  {t("woEdAddItem")}
-                </label>
+                <div className="flex items-center justify-between gap-2">
+                  <label className="wo-edit-label" htmlFor="wo-edit-search">
+                    {t("woEdAddItem")}
+                  </label>
+                  <button
+                    type="button"
+                    className="wo-edit-custom-deal"
+                    title={t("woEdCustomDealHint")}
+                    disabled={busy}
+                    data-testid="wo-edit-custom-deal"
+                    onClick={() => openDealEditor()}
+                  >
+                    <span className="wo-edit-plus" aria-hidden>
+                      +
+                    </span>
+                    {t("woEdCustomDeal")}
+                  </button>
+                </div>
                 <input
                   id="wo-edit-search"
                   type="search"
@@ -1130,7 +1415,10 @@ export function WebOrderConfirmDialog({
                       dir="ltr"
                       value={riderPays ? "0" : dlvText}
                       disabled={!editable || riderPays}
-                      onChange={(e) => setDlvText(e.target.value.replace(/[^\d.]/g, ""))}
+                      onChange={(e) => {
+                        setDlvText(e.target.value.replace(/[^\d.]/g, ""));
+                        setDlvTouched(true);
+                      }}
                       className="wo-input h-11 w-full rounded-xl px-3 text-base tabular-nums outline-none sm:text-sm"
                     />
                     <label className="wo-check mt-2">
@@ -1138,11 +1426,77 @@ export function WebOrderConfirmDialog({
                         type="checkbox"
                         checked={riderPays}
                         disabled={!editable}
-                        onChange={(e) => setRiderPays(e.target.checked)}
+                        onChange={(e) => {
+                          setRiderPays(e.target.checked);
+                          setDlvTouched(true);
+                        }}
                         className="size-4 shrink-0 rounded accent-amber-600"
                       />
                       <span>{t("woRiderPays")}</span>
                     </label>
+                  </section>
+                ) : null}
+
+                {saleDiscount || (canDiscount && editable) ? (
+                  <section data-testid="wo-discount">
+                    <label htmlFor="wo-edit-discount" className="pos-rail-title mb-2 block text-center">
+                      {t("woEdDiscount")}
+                    </label>
+                    <div className="flex gap-1.5">
+                      <div className="wo-disc-seg" role="radiogroup" aria-label={t("woEdDiscount")}>
+                        {(["percent", "fixed"] as const).map((m) => (
+                          <button
+                            key={m}
+                            type="button"
+                            role="radio"
+                            aria-checked={shownDiscMode === m}
+                            aria-label={m === "percent" ? t("woEdDiscountPct") : t("woEdDiscountRs")}
+                            className={`wo-disc-seg-btn${shownDiscMode === m ? " is-on" : ""}`}
+                            disabled={!editable || !canDiscount}
+                            data-testid={`wo-edit-discount-${m}`}
+                            onClick={() => {
+                              if (m === discMode) return;
+                              setDiscMode(m);
+                              setDiscount(m, 0);
+                            }}
+                          >
+                            {m === "percent" ? "%" : "Rs"}
+                          </button>
+                        ))}
+                      </div>
+                      <input
+                        id="wo-edit-discount"
+                        type="text"
+                        inputMode="decimal"
+                        dir="ltr"
+                        value={discount && discount.type === shownDiscMode ? String(discount.value) : ""}
+                        placeholder="0"
+                        disabled={!editable || !canDiscount}
+                        onChange={(e) => {
+                          const n = Math.max(0, Number(e.target.value.replace(/[^\d.]/g, "")) || 0);
+                          setDiscount(discMode, discMode === "percent" ? Math.min(100, n) : Math.min(totals.subtotal, n));
+                        }}
+                        className="wo-input h-11 min-w-0 flex-1 rounded-xl px-3 text-base tabular-nums outline-none sm:text-sm"
+                        data-testid="wo-edit-discount"
+                      />
+                    </div>
+                    {totals.discountAmount > 0 ? (
+                      <p className="wo-disc-amount mt-1" dir="ltr" data-testid="wo-discount-amount">
+                        {"−"}
+                        {formatPkr(totals.discountAmount)}
+                      </p>
+                    ) : null}
+                    {discountBlocked && editable ? (
+                      <button
+                        type="button"
+                        className="wo-edit-reset mt-1.5"
+                        disabled={busy}
+                        data-testid="wo-edit-discount-remove"
+                        onClick={() => setDiscount(discMode, 0)}
+                      >
+                        {t("woEdDiscRemove")}
+                      </button>
+                    ) : null}
                   </section>
                 ) : null}
 
@@ -1210,6 +1564,13 @@ export function WebOrderConfirmDialog({
             <p className="wo-warn mb-2.5" role="alert" data-testid="wo-choose-first">
               {t("woConfirmChooseFirst")}
             </p>
+          ) : discountBlocked && !closingMsg ? (
+            <p className="wo-warn mb-2.5" role="alert" data-testid="wo-discount-blocked">
+              {t(claimed ? "woEdDiscNoPermFinish" : "woEdDiscNoPerm").replace(
+                "{amount}",
+                formatPkr(totals.discountAmount),
+              )}
+            </p>
           ) : null}
           <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
             <div className="me-auto">
@@ -1223,15 +1584,27 @@ export function WebOrderConfirmDialog({
                   {t("woCancelOrder")}
                 </button>
               ) : canOpenSale ? (
-                <button
-                  type="button"
-                  className="btn btn-ghost wo-cancel-btn min-h-12"
-                  title={t("woPosCancelSaleHint")}
-                  data-testid="wo-cancel-sale"
-                  onClick={() => onOpenSale?.(order)}
-                >
-                  {t("woCancelOrder")}
-                </button>
+                // Both open the sale (OrderDetailSheet, its own permissions): change it there, or cancel it.
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    className="btn btn-ghost min-h-12"
+                    title={t("woChangeOrderHint")}
+                    data-testid="wo-change-sale"
+                    onClick={() => onOpenSale?.(order)}
+                  >
+                    {t("woChangeOrder")}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost wo-cancel-btn min-h-12"
+                    title={t("woPosCancelSaleHint")}
+                    data-testid="wo-cancel-sale"
+                    onClick={() => onOpenSale?.(order)}
+                  >
+                    {t("woCancelOrder")}
+                  </button>
+                </div>
               ) : null}
             </div>
             <div className="text-end">
@@ -1262,7 +1635,9 @@ export function WebOrderConfirmDialog({
                 <button
                   type="button"
                   className="btn pos-cta min-h-12 text-base sm:min-w-[10rem] sm:px-8"
-                  disabled={busy || !readyIn || itemGone || Boolean(editProblem) || Boolean(closingMsg)}
+                  disabled={
+                    busy || !readyIn || itemGone || Boolean(editProblem) || Boolean(closingMsg) || discountBlocked
+                  }
                   title={!readyIn ? t("woPickReadyIn") : undefined}
                   data-testid="wo-confirm"
                   onClick={() => void confirm()}
@@ -1342,6 +1717,33 @@ export function WebOrderConfirmDialog({
             {...(line ? { initialPicks: picksFromParts(product, line.parts), confirmLabel: t("dealChooseSave") } : {})}
             onConfirm={applyDealChoice}
             onClose={() => setDealChoice(null)}
+          />
+        );
+      })() : null}
+
+      {dealEditor && editable ? (() => {
+        // Above the dialog's panel (z-10) like the choice sheet: it is fixed, z-[55], inside this z-[70] root.
+        const line = dealEditor.lineKey ? cur.lines.find((l) => l.key === dealEditor.lineKey) : undefined;
+        if (dealEditor.lineKey && !line) return null;
+        const product = dealEditor.mode === "deal" && line ? activeIds.get(line.productId) : undefined;
+        if (dealEditor.mode === "deal" && (!product || product.type !== "bundle")) return null;
+        return (
+          <DealEditorSheet
+            key={dealEditor.lineKey ?? "new"}
+            mode={dealEditor.mode}
+            product={product}
+            line={line}
+            menu={menuInOrder}
+            categories={categories}
+            canLowerPrices={canDiscount}
+            imageOf={(productId, name) => {
+              const p = productId ? activeIds.get(productId) : undefined;
+              const cat = p ? categoryById.get(p.categoryId) : undefined;
+              // ImageKit-resized (CLAUDE.md): the editor shows plain <img>.
+              return cdnThumb(resolveProductImage(p?.imageUrl, p?.name ?? name, cat?.name), 320);
+            }}
+            onSave={applyDealEdit}
+            onClose={() => setDealEditor(null)}
           />
         );
       })() : null}

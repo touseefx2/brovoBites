@@ -2044,6 +2044,70 @@ describe("webOrders — written by the server, handled by the branch counter", (
     await assertFails(updateDoc(doc(staffAuth(), `webOrders/${ID}`), confirm({ readyInMin: 30 })));
   });
 
+  /** The bill as sold, written with the claim (WebOrderBillLine[]). */
+  const snapshot = (over: Record<string, unknown> = {}) => ({
+    confirmedLines: [
+      { name: "Deal 1", qty: 1, lineTotal: 1000, parts: ["1x Zinger", "No Fries", "1x Fizzup 350ml"], custom: true },
+      { name: "Fries", size: "Large", qty: 1, lineTotal: 300 },
+    ],
+    confirmedSubtotal: 1300,
+    confirmedTaxAmount: 0,
+    confirmedDiscount: 100,
+    confirmedOrderType: "delivery",
+    ...over,
+  });
+
+  it("confirm carries the bill as sold (confirmedLines + amounts + type), all optional", async () => {
+    await assertSucceeds(updateDoc(doc(staffAuth(), `webOrders/${ID}`), confirm({ ...snapshot(), confirmedTotal: 1200 })));
+  });
+
+  it("confirm takes a snapshot of up to 300 lines and an empty one", async () => {
+    const line = { name: "Zinger", qty: 1, lineTotal: 500 };
+    await assertSucceeds(
+      updateDoc(doc(staffAuth(), `webOrders/${ID}`), confirm(snapshot({ confirmedLines: Array.from({ length: 300 }, () => line) }))),
+    );
+    await seed("wo-snap-empty-0001", placed());
+    await assertSucceeds(
+      updateDoc(
+        doc(staffAuth(), "webOrders/wo-snap-empty-0001"),
+        confirm({ orderId: "web_wo-snap-empty-0001", confirmedLines: [], confirmedOrderType: "pickup" }),
+      ),
+    );
+  });
+
+  it("confirm refuses a snapshot over 300 lines or of the wrong types", async () => {
+    const ref = doc(staffAuth(), `webOrders/${ID}`);
+    const line = { name: "Zinger", qty: 1, lineTotal: 500 };
+    await assertFails(updateDoc(ref, confirm(snapshot({ confirmedLines: Array.from({ length: 301 }, () => line) }))));
+    await assertFails(updateDoc(ref, confirm(snapshot({ confirmedLines: "Deal 1" }))));
+    await assertFails(updateDoc(ref, confirm(snapshot({ confirmedLines: { 0: line } }))));
+    await assertFails(updateDoc(ref, confirm(snapshot({ confirmedSubtotal: -1 }))));
+    await assertFails(updateDoc(ref, confirm(snapshot({ confirmedSubtotal: "1300" }))));
+    await assertFails(updateDoc(ref, confirm(snapshot({ confirmedTaxAmount: -5 }))));
+    await assertFails(updateDoc(ref, confirm(snapshot({ confirmedDiscount: -100 }))));
+    await assertFails(updateDoc(ref, confirm(snapshot({ confirmedDiscount: null }))));
+    await assertFails(updateDoc(ref, confirm(snapshot({ confirmedOrderType: "dine-in" }))));
+    await assertSucceeds(updateDoc(ref, confirm(snapshot())));
+  });
+
+  it("the order's own lines / totals can't be rewritten, with the claim or after it", async () => {
+    const ref = doc(staffAuth(), `webOrders/${ID}`);
+    const lines = [{ key: "p1", productId: "p1", productName: "Zinger", unitPrice: 1, qty: 9 }];
+    await assertFails(updateDoc(ref, confirm({ ...snapshot(), lines })));
+    await assertFails(updateDoc(ref, confirm({ ...snapshot(), subtotal: 1 })));
+    await assertFails(updateDoc(ref, confirm({ ...snapshot(), orderType: "delivery" })));
+    // Not a claim (status stays new): no snapshot either.
+    await assertFails(updateDoc(ref, snapshot()));
+    await assertSucceeds(updateDoc(ref, confirm(snapshot())));
+    // Once confirmed: neither the lines nor the snapshot can be written again (also not with a fulfil step).
+    await assertFails(updateDoc(ref, { confirmedLines: [] }));
+    await assertFails(updateDoc(ref, snapshot({ confirmedSubtotal: 1 })));
+    await assertFails(updateDoc(ref, { lines }));
+    await assertFails(updateDoc(ref, { ...fulfil(), confirmedLines: [] }));
+    await assertFails(updateDoc(ref, { ...fulfil(), lines }));
+    await assertSucceeds(updateDoc(ref, fulfil()));
+  });
+
   it("another branch's counter can't confirm", async () => {
     const other = env.authenticatedContext("staffOther").firestore();
     await assertFails(updateDoc(doc(other, `webOrders/${ID}`), confirm({ handledBy: "staffOther" })));

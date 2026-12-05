@@ -31,7 +31,6 @@ import {
   menuById,
   selectOnly,
   setPickQty,
-  shortOptionLabels,
   startPicks,
 } from "./deal-choices";
 
@@ -132,11 +131,9 @@ describe("dealChoicePlan", () => {
 });
 
 describe("menu text", () => {
-  it("names a choice part with short options", () => {
-    assert.equal(dealItemText(deal.dealItems[1]), "Chilled Drink (Cola Next / Fizzup / Water Bottle)");
+  it("names a choice part by its name only (no options in brackets)", () => {
+    assert.equal(dealItemText(deal.dealItems[1]), "Chilled Drink");
     assert.equal(dealItemText(family.dealItems[0]), "2× Zinger Burger");
-    // Shortening would make two the same → full names.
-    assert.deepEqual(shortOptionLabels([{ label: "Cola 350ml" }, { label: "Cola 1.5 Litre" }]), ["Cola 350ml", "Cola 1.5 Litre"]);
   });
 });
 

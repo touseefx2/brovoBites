@@ -122,29 +122,13 @@ export function lineMissing(plan: DealChoicePlan, picks: readonly DealPick[] | u
 
 /* ── Menu text ───────────────────────────────────────────────────────── */
 
-const SIZE_SUFFIX = /\s*\(?\s*\d+(?:\.\d+)?\s*(?:ml|l|ltr|litres?|liters?)\.?\s*\)?\s*$/i;
-
 /**
- * Option names for the menu, short: "Cola Next 350ml" → "Cola Next" when that
- * still tells them apart (else the full names).
+ * "2× Fries" / "Chilled Drink" — one deal part on the menu. A choice part says
+ * only its own name, never the options in brackets (owner, 5 Dec 2026): the
+ * customer sees the options when they pick.
  */
-export function shortOptionLabels(options: readonly { label: string }[]): string[] {
-  const full = options.map((o) => o.label.trim()).filter(Boolean);
-  const short = full.map((l) => l.replace(SIZE_SUFFIX, "").trim() || l);
-  const unique = new Set(short.map((s) => s.toLowerCase())).size === short.length;
-  return unique ? short : full;
-}
-
-/** "2× Fries" / "Chilled Drink (Cola Next / Fizzup / Water Bottle)" — one deal part on the menu. */
 export function dealItemText(d: DealLineItem): string {
   // A line in pieces ("4 Crispy Wings") says its count in its name.
   const qty = d.qty > 1 && !d.pieces ? `${d.qty}× ` : "";
-  if (!isChoicePart(d)) return `${qty}${d.label}`;
-  const opts = shortOptionLabels(d.choices ?? []);
-  return opts.length ? `${qty}${d.label} (${opts.join(" / ")})` : `${qty}${d.label}`;
-}
-
-/** The choice options of a part, as the short " / " list (empty for a plain part). */
-export function dealItemOptionsText(d: DealLineItem): string {
-  return isChoicePart(d) ? shortOptionLabels(d.choices ?? []).join(" / ") : "";
+  return `${qty}${d.label}`;
 }

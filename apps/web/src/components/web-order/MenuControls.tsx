@@ -63,7 +63,13 @@ export function QtyStepper({
   const { t } = useLocale();
   return (
     <div className={`wo-stepper${size === "lg" ? " wo-stepper-lg" : ""}`} role="group" aria-label={name} dir="ltr">
-      <button type="button" className="wo-stepper-btn" onClick={() => onChange(qty - 1)} aria-label={t("woOneLess")}>
+      {/* "One less Zinger Burger": the group's name alone isn't read with each button. */}
+      <button
+        type="button"
+        className="wo-stepper-btn"
+        onClick={() => onChange(qty - 1)}
+        aria-label={t("woOneLessOf").replace("{name}", name)}
+      >
         <MinusIcon />
       </button>
       <span className="wo-stepper-qty" aria-live="polite">
@@ -78,7 +84,7 @@ export function QtyStepper({
           else add();
         }}
         disabled={!canAdd || qty >= WEB_ORDER_LIMITS.maxQty}
-        aria-label={t("woOneMore")}
+        aria-label={t("woOneMoreOf").replace("{name}", name)}
         data-wo-fly={flyId}
       >
         <PlusIcon />
