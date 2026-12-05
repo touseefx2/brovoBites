@@ -73,6 +73,11 @@ export function refundUndosInWindow(o: Order, inWindow: (iso: string | undefined
   return money(sum);
 }
 
+/** Paid with drawer cash — every expense unless marked as paid another way (bank, own pocket). */
+export function isDrawerExpense(e: Pick<Expense, "fromDrawer">): boolean {
+  return e.fromDrawer !== false;
+}
+
 export interface DrawerCash {
   /** Cash sales paid at checkout in the window − cash handed back by cancels in the window. */
   cashSales: number;
@@ -82,7 +87,11 @@ export interface DrawerCash {
   cashRefunds: number;
   /** Refunds the owner undid in the window: that cash is back in the drawer. */
   refundsUndone: number;
+  /** The day's expenses paid from the drawer (only these leave it). */
   cashExpenses: number;
+  /** The day's expenses paid another way (bank, own pocket) — not taken from the drawer. */
+  otherExpenses: number;
+  otherExpenseCount: number;
   /** Cash sales of the window still payment pending — not in the drawer. */
   unpaid: number;
   unpaidOrders: number;
@@ -103,7 +112,8 @@ function ms(iso: string | undefined): number {
  *   − cash handed back in the window (refunds and cancels, whatever day the
  *     sale was — the cash leaves the drawer then; a cancel only hands back
  *     cash that came in: never for a still-unpaid order)
- *   − that day's expenses.
+ *   − that day's expenses paid from the drawer (not ones paid by bank / the
+ *     owner's own pocket: still expenses of the day, but no drawer cash).
  * A sale cancelled in the same drawer nets to nothing. Orders without the
  * payment fields (every order before them) count exactly as before.
  */
@@ -193,13 +203,14 @@ export function drawerCash(params: {
   const cashRefunds = cashOrders.reduce((s, o) => s + refundsInWindow(o, inWindow), 0);
   const refundsUndone = money(cashOrders.reduce((s, o) => s + refundUndosInWindow(o, inWindow), 0));
 
-  const cashExpenses = params.expenses
-    .filter(
-      (e) =>
-        (e.date || e.createdAt || "").slice(0, 10) === params.dateKey &&
-        (!reopened || inWindow(e.createdAt)),
-    )
-    .reduce((s, e) => s + e.amount, 0);
+  const dayExpenses = params.expenses.filter(
+    (e) =>
+      (e.date || e.createdAt || "").slice(0, 10) === params.dateKey &&
+      (!reopened || inWindow(e.createdAt)),
+  );
+  const cashExpenses = money(dayExpenses.filter(isDrawerExpense).reduce((s, e) => s + e.amount, 0));
+  const otherList = dayExpenses.filter((e) => !isDrawerExpense(e));
+  const otherExpenses = money(otherList.reduce((s, e) => s + e.amount, 0));
 
   const unpaidList = cashOrders.filter((o) => isOrderUnpaid(o) && inWindow(o.createdAt));
   const unpaid = unpaidList.reduce((s, o) => s + Math.max(0, o.total - (o.refundAmount ?? 0)), 0);
@@ -212,6 +223,8 @@ export function drawerCash(params: {
     cashRefunds,
     refundsUndone,
     cashExpenses,
+    otherExpenses,
+    otherExpenseCount: otherList.length,
     unpaid: money(unpaid),
     unpaidOrders: unpaidList.length,
     expected,

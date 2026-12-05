@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { login, OWNER_EMAIL, PASSWORD } from "./helpers";
+import { fetchFreshMenu } from "./support";
 
 const DEAL = "10. Mega Family Deal";
 
@@ -33,9 +34,9 @@ test.describe("deals", () => {
     }
   });
 
-  test("deal lines that aren't menu items survive an admin edit", async ({ page, request }) => {
+  test("deal lines that aren't menu items survive an admin edit", async ({ page }) => {
     const lines = async () => {
-      const res = await request.get("/api/public/menu?fresh=1");
+      const res = await fetchFreshMenu();
       const menu = (await res.json()) as {
         products: { name: string; dealItems: { label: string; productId?: string }[] }[];
       };

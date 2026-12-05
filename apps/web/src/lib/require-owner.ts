@@ -28,14 +28,23 @@ export async function requireOwner(req: NextRequest) {
   return { uid: decoded.uid, isPrimary };
 }
 
-/** Any signed-in, active owner or counter user. */
-export async function requireActiveUser(req: NextRequest) {
+/**
+ * Any signed-in, active owner or counter user. `allow` (optional rate brake)
+ * runs on the verified uid before the profile read: false → 429.
+ */
+export async function requireActiveUser(
+  req: NextRequest,
+  options?: { allow?: (uid: string) => boolean },
+) {
   const authHeader = req.headers.get("authorization") || "";
   const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7) : "";
   if (!token) {
     return { error: NextResponse.json({ error: "Unauthorized" }, { status: 401 }) };
   }
   const decoded = await getAdminAuth().verifyIdToken(token);
+  if (options?.allow && !options.allow(decoded.uid)) {
+    return { error: NextResponse.json({ error: "Too many requests" }, { status: 429 }) };
+  }
   const snap = await getAdminDb().collection("users").doc(decoded.uid).get();
   const data = snap.data();
   if (!snap.exists || (data?.role !== "owner" && data?.role !== "counter")) {

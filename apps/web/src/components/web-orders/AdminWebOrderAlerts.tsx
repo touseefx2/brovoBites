@@ -63,6 +63,7 @@ export function AdminWebOrderAlerts() {
         count={feed.unhandledCount}
         feedFailed={feed.failed}
         soundReady={alert.soundReady}
+        soundOff={alert.soundLocked}
         desktopAsk={alert.desktop === "default"}
         onOpen={openPos}
         openLabel={t("woOpenPos")}

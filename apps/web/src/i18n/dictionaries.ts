@@ -735,6 +735,13 @@ export const dictionaries = {
     expenseStaffTodayOnly: "Staff add expenses for today and change their own until the day ends — ask the owner for anything else.",
     expenseSavedLocal: "Expense saved — it will sync when online",
     expenseNewEntry: "New expense",
+    expensePaidFrom: "Paid from",
+    expensePaidDrawer: "Cash drawer",
+    expensePaidDrawerHint: "Cash taken from the drawer — expected cash goes down",
+    expensePaidOther: "Bank / own pocket",
+    expensePaidOtherHint: "Not from the drawer — still counted as an expense, drawer cash unchanged",
+    expenseNotFromDrawer: "Not from drawer",
+    drawerOtherExpensesNote: "{amount} of today's expenses ({count}) paid by bank / own pocket — not taken from the drawer.",
     expenseEntries: "entries",
     expenseAmountRequired: "Enter an amount to add",
     confirmDeleteExpense: "Delete this expense?",
@@ -1020,7 +1027,7 @@ export const dictionaries = {
     cashDrawerHint: "Track cash in the drawer each shift",
     cashDrawerGuideTitle: "What is Cash Drawer?",
     cashDrawerGuideWhat:
-      "It tracks the cash in your till for one business day: start with opening cash, then sales add and expenses subtract.",
+      "It tracks the cash in your till for one business day: start with opening cash, then cash sales add and expenses paid from the drawer subtract (ones paid by bank / own pocket don't).",
     cashDrawerGuideHow:
       "Open the drawer when your day starts ({start}). Close it when the day ends ({end}), or count cash early if you want.",
     cashDrawerGuideExample:
@@ -2162,6 +2169,13 @@ export const dictionaries = {
     expenseStaffTodayOnly: "اسٹاف آج کا خرچہ شامل کرتا ہے اور اپنا خرچہ دن ختم ہونے تک بدل سکتا ہے — باقی کے لیے مالک سے کہیں۔",
     expenseSavedLocal: "خرچہ محفوظ — نیٹ آنے پر سنک ہو جائے گا",
     expenseNewEntry: "نیا خرچہ",
+    expensePaidFrom: "کہاں سے دیا",
+    expensePaidDrawer: "کیش دراز (گلّہ)",
+    expensePaidDrawerHint: "دراز سے نقد نکالا — متوقع نقدی کم ہو گی",
+    expensePaidOther: "بینک / اپنی جیب",
+    expensePaidOtherHint: "دراز سے نہیں — خرچے میں گنا جائے گا، دراز کی نقدی وہی رہے گی",
+    expenseNotFromDrawer: "دراز سے نہیں",
+    drawerOtherExpensesNote: "آج کے {amount} کے اخراجات ({count}) بینک / اپنی جیب سے دیے گئے — دراز سے نہیں نکالے گئے۔",
     expenseEntries: "اندراجات",
     expenseAmountRequired: "شامل کرنے کے لیے رقم لکھیں",
     confirmDeleteExpense: "یہ خرچہ ڈیلیٹ کریں؟",
@@ -2447,7 +2461,7 @@ export const dictionaries = {
     cashDrawerHint: "ہر شفٹ میں دراز کی نقد رقم ٹریک کریں",
     cashDrawerGuideTitle: "کیش دراز کیا ہے؟",
     cashDrawerGuideWhat:
-      "یہ ایک کاروباری دن کی نقدی ٹریک کرتا ہے: شروع میں ابتدائی نقد، پھر سیلز بڑھاتی ہیں اور اخراجات کم کرتے ہیں۔",
+      "یہ ایک کاروباری دن کی نقدی ٹریک کرتا ہے: شروع میں ابتدائی نقد، پھر نقد سیلز بڑھاتی ہیں اور دراز سے دیے گئے اخراجات کم کرتے ہیں (بینک / اپنی جیب سے دیے گئے نہیں)۔",
     cashDrawerGuideHow:
       "دن شروع ({start}) پر دراز کھولیں۔ دن ختم ({end}) پر بند کریں — یا پہلے بھی دستی بند کر سکتے ہیں۔",
     cashDrawerGuideExample:

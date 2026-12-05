@@ -491,6 +491,12 @@ export interface Expense {
   description: string;
   amount: number;
   date: string;
+  /**
+   * Paid with cash from the drawer (the till). false = paid another way (bank,
+   * owner's own pocket): still an expense of the day, but not taken from the
+   * drawer. Missing (every expense before this field) = from the drawer.
+   */
+  fromDrawer?: boolean;
   createdBy: string;
   createdByName: string;
   createdAt: string;
@@ -547,6 +553,8 @@ export interface ActivityExpenseSnapshot {
   description: string;
   amount: number;
   date: string;
+  /** Only when NOT paid from the drawer (missing = from the drawer, as on older logs). */
+  fromDrawer?: false;
 }
 
 export type ActivityChange =

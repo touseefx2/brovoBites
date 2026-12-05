@@ -30,6 +30,7 @@ import {
   commitAdmin,
   confirmAlert,
   deleteWrite,
+  fetchFreshMenu,
   getDoc,
   isTimestamp,
   newSession,
@@ -76,9 +77,9 @@ let savedBranch: Json = {};
 async function setSettings(fields: Json) {
   const r = await commitAdmin([updateWrite("settings/shop", fields, { mask: Object.keys(fields) })]);
   expect(r.status, r.body).toBe(200);
-  // The public menu (and "/") is cached ~1–2 min: ask for a fresh read, which
-  // refreshes the cache when the settings changed…
-  const res = await fetch(`${BASE_URL}/api/public/menu?fresh=1`);
+  // The public menu (and "/") is cached ~1–2 min: ask for a fresh read (staff
+  // only), which refreshes the cache when the settings changed…
+  const res = await fetchFreshMenu();
   expect(res.ok, `fresh menu → ${res.status}`).toBe(true);
   // …but the next render may still get the old copy once (stale-while-revalidate):
   // wait until "/" itself carries the new values.
@@ -473,7 +474,7 @@ test.describe("web orders", () => {
       updateWrite("settings/shop", restore, { mask: [...Object.keys(restore), ...unset] }),
       updateWrite(`branches/${BRANCH_ID}`, savedBranch, { mask: ["latitude", "longitude", "phone"] }),
     ]);
-    await fetch(`${BASE_URL}/api/public/menu?fresh=1`).catch(() => {});
+    await fetchFreshMenu().catch(() => {});
   });
 
   /* 1 ─────────────────────────────────────────────────────────── */

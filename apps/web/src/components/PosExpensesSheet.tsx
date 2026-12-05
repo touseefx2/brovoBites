@@ -15,6 +15,7 @@ import {
   shiftBusinessDateKey,
 } from "@bravobites/domain";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { ExpensePaidFromChoice, NotFromDrawerTag } from "@/components/ExpensePaidFrom";
 import { PosActivityLog, PosLogsLink } from "@/components/PosActivityLog";
 import { useLocale } from "@/i18n/locale-context";
 import { mapFirebaseError } from "@/lib/errors";
@@ -63,6 +64,8 @@ export function PosExpensesSheet({
   const [category, setCategory] = useState<ExpenseCategory>("supplies");
   const [amount, setAmount] = useState("");
   const [description, setDescription] = useState("");
+  /** Paid with drawer cash (default) or by bank / own pocket. */
+  const [fromDrawer, setFromDrawer] = useState(true);
   /** Business day picked by hand; null = today (follows the clock). */
   const [pickedDate, setPickedDate] = useState<string | null>(null);
   /** Business day shown in the list; null = today (follows the clock). */
@@ -197,12 +200,15 @@ export function PosExpensesSheet({
         description,
         amount: money(amt),
         date: formDate,
+        fromDrawer,
         user,
         hours: dayHours,
       });
       refreshOps();
       setAmount("");
       setDescription("");
+      // Next entry starts from the drawer again — the usual case.
+      setFromDrawer(true);
       // Show the day it was saved to, so a back-dated entry doesn't look lost.
       setListPicked(formDate === todayKey ? null : formDate);
       // Next entry starts on today again — no accidental back-dating.
@@ -331,6 +337,8 @@ export function PosExpensesSheet({
               </label>
             </div>
 
+            <ExpensePaidFromChoice fromDrawer={fromDrawer} onChange={setFromDrawer} dark />
+
             {!settings ? (
               <p className="text-xs font-medium text-amber-300">{t("posCatalogNeedNet")}</p>
             ) : null}
@@ -439,6 +447,7 @@ export function PosExpensesSheet({
                             <span dir="ltr">{time}</span>
                             <span aria-hidden className="text-stone-300">•</span>
                             <span className="capitalize">{e.createdByName}</span>
+                            {e.fromDrawer === false ? <NotFromDrawerTag /> : null}
                           </p>
                         </div>
                         <p className="shrink-0 text-[15px] font-bold tabular-nums text-red-600" dir="ltr">
@@ -724,7 +733,7 @@ function CategorySelect({
   );
 }
 
-/** Edit an expense in its own popup (category, amount, date, description). */
+/** Edit an expense in its own popup (category, amount, date, description, paid from). */
 export function EditExpenseDialog({
   expense,
   todayKey,
@@ -745,6 +754,7 @@ export function EditExpenseDialog({
   const [amount, setAmount] = useState(String(expense.amount));
   const [description, setDescription] = useState(expense.description);
   const [date, setDate] = useState(expense.date);
+  const [fromDrawer, setFromDrawer] = useState(expense.fromDrawer !== false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -753,7 +763,8 @@ export function EditExpenseDialog({
     category !== expense.category ||
     money(amt) !== expense.amount ||
     description.trim() !== expense.description ||
-    date !== expense.date;
+    date !== expense.date ||
+    fromDrawer !== (expense.fromDrawer !== false);
   // Owner: any day up to today; staff keep the expense's own day.
   const dateOk =
     date === expense.date ||
@@ -767,7 +778,7 @@ export function EditExpenseDialog({
     try {
       await enqueueExpenseEdit({
         expense,
-        changes: { category, description, amount: money(amt), date },
+        changes: { category, description, amount: money(amt), date, fromDrawer },
         user,
         hours: dayHours,
       });
@@ -868,6 +879,7 @@ export function EditExpenseDialog({
               placeholder={t(expenseCategoryLabelKey[category])}
             />
           </label>
+          <ExpensePaidFromChoice fromDrawer={fromDrawer} onChange={setFromDrawer} />
         </div>
 
         {error ? (

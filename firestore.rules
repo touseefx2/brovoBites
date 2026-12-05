@@ -716,6 +716,12 @@ service cloud.firestore {
         && request.resource.data.amount >= 0;
     }
 
+    // Paid from the cash drawer or not (bank / own pocket): optional, a bool
+    // when present — the drawer's expected cash reads it.
+    function expenseFromDrawerOk() {
+      return request.resource.data.get('fromDrawer', true) is bool;
+    }
+
     match /expenses/{id} {
       // resource == null: a missing doc reveals nothing — offline sync must check "already written?" before creating.
       allow read: if isActiveUser() && (resource == null || isOwner() || canAccessBranch(resource.data.branchId));
@@ -726,6 +732,7 @@ service cloud.firestore {
       allow create: if isActiveUser()
         && canAccessBranch(request.resource.data.branchId)
         && expenseAmountOk()
+        && expenseFromDrawerOk()
         && serverStampsNow()
         && (
           isOwner()
@@ -749,6 +756,7 @@ service cloud.firestore {
           !request.resource.data.diff(resource.data).affectedKeys().hasAny(['amount'])
           || expenseAmountOk()
         )
+        && expenseFromDrawerOk()
         && (
           isOwner()
           || (
@@ -932,7 +940,7 @@ service cloud.firestore {
     // and the server time: Confirm, Cancel, or mark a confirmed one ready / out
     // / done. The customer's own cancel (reason "customer") is made by the
     // server only. webOrderPush (push subscriptions) and serverState (VAPID
-    // keys) have no match here: Admin SDK only.
+    // keys, the ipHash key) have no match here: Admin SDK only.
     function webOrderChangedOnly(keys) {
       return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
     }

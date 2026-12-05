@@ -24,7 +24,8 @@ import { asCategory, asProduct, parseShopSettings } from "@/lib/firestore-parse"
 import type { PlaceWebOrderResponse } from "@/lib/web-orders/api-types";
 import { webOrderProductIds, type PlaceWebOrderInput } from "./web-order-body";
 import { webOrderHoursRefusal } from "./web-order-hours";
-import { connectionHash } from "./web-order-http";
+import { connectionHash, isCountedConnection } from "./web-order-http";
+import { getWebOrderIpKey } from "./web-order-ip-key";
 import { secretMatches, sha256Hex } from "./web-order-view";
 
 /**
@@ -203,7 +204,7 @@ export async function placeWebOrder(
   if ((await waitingAtBranch(db, input.branchId, missedBefore)) >= BRANCH_WAITING_CAP) return fail(429, { code: "busy" });
 
   // Too many from this connection / phone (a prankster filling the counter).
-  const ipHash = connectionHash(ip);
+  const ipHash = isCountedConnection(ip) ? connectionHash(ip, await getWebOrderIpKey(db)) : null;
   if (webOrderAbuseRefusal(await ordersLimitCounts(db, ipHash, c.phone, settings, missedBefore, nowMs), settings)) {
     return fail(429, { code: "rate" });
   }

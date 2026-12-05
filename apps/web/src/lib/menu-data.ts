@@ -32,6 +32,11 @@ export type PublicMenuSnapshot = {
 };
 
 export const PUBLIC_MENU_API = "/api/public/menu";
+/**
+ * On a `?fresh=1` answer: "1" = read from Firestore now, "0" = the server's
+ * cached copy (no staff token, or the per-user rate brake said no).
+ */
+export const PUBLIC_MENU_FRESH_HEADER = "x-menu-fresh";
 
 const STORAGE_KEY = "bravobites.public-menu.v1";
 /** @deprecated migrated to localStorage — read once for upgrades */
@@ -283,11 +288,37 @@ class MenuApiError extends Error {
   }
 }
 
-async function fetchViaApi(fresh: boolean): Promise<Omit<PublicMenuSnapshot, "fetchedAt">> {
+/**
+ * The signed-in staff user's ID token: the server reads the menu fresh only
+ * for staff. Firebase Auth is loaded on demand — only a browser that edited
+ * the menu asks for fresh, so the public website never ships it.
+ */
+async function staffIdToken(): Promise<string | null> {
+  try {
+    const { getClientAuth } = await import("@/lib/firebase/client");
+    const auth = getClientAuth();
+    await auth.authStateReady();
+    return (await auth.currentUser?.getIdToken()) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+type MenuAnswer = Omit<PublicMenuSnapshot, "fetchedAt"> & {
+  /** Asked fresh with a staff token, but the server answered from its cache. */
+  freshRefused?: boolean;
+};
+
+async function fetchViaApi(wantFresh: boolean): Promise<MenuAnswer> {
+  // No signed-in user → the normal cached read (the server would ignore `fresh`).
+  const token = wantFresh ? await staffIdToken() : null;
   // `fresh` answers are no-store end to end (server, CDN, browser); one fixed
   // URL keeps the service worker's small "apis" cache from filling with them.
-  const url = fresh ? `${PUBLIC_MENU_API}?fresh=1` : PUBLIC_MENU_API;
-  const res = await apiFetch(url, fresh ? { cache: "no-store" } : {}, { timeoutMs: 20_000 });
+  const url = token ? `${PUBLIC_MENU_API}?fresh=1` : PUBLIC_MENU_API;
+  const init: RequestInit = token
+    ? { cache: "no-store", headers: { Authorization: `Bearer ${token}` } }
+    : {};
+  const res = await apiFetch(url, init, { timeoutMs: 20_000 });
   if (!res.ok) throw new MenuApiError(res.status);
   const data: unknown = await res.json().catch(() => null);
   if (!isSnapshotLike(data)) throw new MenuApiError(res.status);
@@ -298,11 +329,32 @@ async function fetchViaApi(fresh: boolean): Promise<Omit<PublicMenuSnapshot, "fe
     products: data.products,
     // Only the server clock may stamp serverAt — never the device clock.
     serverAt: typeof data.serverAt === "number" ? data.serverAt : undefined,
+    ...(token && res.headers.get(PUBLIC_MENU_FRESH_HEADER) !== "1" ? { freshRefused: true } : {}),
   };
 }
 
+/**
+ * What loadPublicMenu keeps from an answer (`now` = when it arrived):
+ * - an older server read than the menu already shown (a CDN copy right after
+ *   an edit) never replaces it — the shown one is just marked as checked;
+ * - a refused fresh read (the server's rate brake answered from its cache,
+ *   which may predate the last edit) is shown but marked stale and not
+ *   stored, so the next load asks for fresh again.
+ */
+export function settleMenuAnswer(
+  answer: MenuAnswer,
+  current: PublicMenuSnapshot | null,
+  now: number,
+): { snap: PublicMenuSnapshot; store: boolean } {
+  const { freshRefused, ...next } = answer;
+  const incoming: PublicMenuSnapshot = { ...next, fetchedAt: now };
+  const shown = current && isOlderOnServer(incoming, current) ? current : incoming;
+  if (freshRefused) return { snap: { ...shown, fetchedAt: 0 }, store: false };
+  return { snap: shown === current ? { ...current, fetchedAt: now } : incoming, store: true };
+}
+
 /** Fallback only: the Firestore web SDK, loaded on demand (its own chunk). */
-async function fetchViaFirestore(): Promise<Omit<PublicMenuSnapshot, "fetchedAt">> {
+async function fetchViaFirestore(): Promise<MenuAnswer> {
   const { fetchBranches, fetchCategories, fetchProducts, fetchSettings } = await import(
     "@/lib/firestore"
   );
@@ -350,7 +402,7 @@ export async function loadPublicMenu(options?: {
   const epoch = cacheEpoch;
   const box: { current: Promise<PublicMenuSnapshot> | null } = { current: null };
   box.current = (async () => {
-    let next: Omit<PublicMenuSnapshot, "fetchedAt">;
+    let next: MenuAnswer;
     try {
       next = await fetchViaApi(fresh);
     } catch (err) {
@@ -365,17 +417,9 @@ export async function loadPublicMenu(options?: {
       return loadPublicMenu({ force: true });
     }
 
-    const now = Date.now();
-    const current = peekPublicMenu();
-    const incoming: PublicMenuSnapshot = { ...next, fetchedAt: now };
-    // An older CDN copy than the menu already shown (edited a moment ago):
-    // keep the newer menu, just note that we checked.
-    const snap: PublicMenuSnapshot =
-      current && isOlderOnServer(incoming, current) ? { ...current, fetchedAt: now }
-        : incoming;
-
+    const { snap, store } = settleMenuAnswer(next, peekPublicMenu(), Date.now());
     memory = snap;
-    writeStorage(snap);
+    if (store) writeStorage(snap);
     return snap;
   })().finally(() => {
     if (inflight === box.current) inflight = null;

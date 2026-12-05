@@ -79,6 +79,7 @@ export {
   type DrawerCash,
   drawerWindow,
   drawerCash,
+  isDrawerExpense,
   refundsInWindow,
   refundUndosInWindow,
 } from "./drawer-cash";

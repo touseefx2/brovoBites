@@ -8,13 +8,17 @@ import { useLocale } from "@/i18n/locale-context";
  * sound" / "Enable desktop alerts" until done), "1 web order not saved · Finish" for a claim whose sale never got
  * queued, a warning when the web-order list can't be loaded at all, and one
  * line per order the CUSTOMER cancelled ("Cancelled by the customer: Ali ·
- * Rs 980 · placed …" + OK). Also on the admin dashboard (`openLabel`: "Open in POS").
+ * Rs 980 · placed …" + OK), and "Sound is off — tap to turn on" while online
+ * ordering is on but the browser keeps sound locked (no click since the page
+ * loaded, e.g. after a Mac restart or the reload after a deploy) and nothing
+ * waits. Also on the admin dashboard (`openLabel`: "Open in POS").
  */
 export function WebOrdersBanner({
   count,
   finishCount = 0,
   feedFailed = false,
   soundReady,
+  soundOff = false,
   desktopAsk = false,
   onOpen,
   onEnableSound,
@@ -29,6 +33,8 @@ export function WebOrdersBanner({
   /** The live list failed (rules / network) while online ordering is on. */
   feedFailed?: boolean;
   soundReady: boolean;
+  /** Online ordering is on and sound is locked: show "Sound is off — tap to turn on". */
+  soundOff?: boolean;
   /** Desktop notifications not asked yet: show "Enable desktop alerts". */
   desktopAsk?: boolean;
   onOpen: () => void;
@@ -41,7 +47,9 @@ export function WebOrdersBanner({
   openLabel?: string;
 }) {
   const { t } = useLocale();
-  if (count <= 0 && finishCount <= 0 && !feedFailed && cancels.length === 0) return null;
+  // With an order waiting, its line has the "Enable sound" chip instead.
+  const soundOffRow = soundOff && count <= 0;
+  if (count <= 0 && finishCount <= 0 && !feedFailed && cancels.length === 0 && !soundOffRow) return null;
   return (
     <>
       {cancels.map((o) => (
@@ -107,6 +115,22 @@ export function WebOrdersBanner({
             </button>
           ) : null}
         </div>
+      ) : null}
+      {soundOffRow ? (
+        <button
+          type="button"
+          className="wo-sound-off shrink-0"
+          title={t("woEnableSoundHint")}
+          // On press too: a mouse press already unlocks sound (useWebOrderAlert),
+          // which removes this row before the click lands. Click: keyboard and
+          // touch (a touch press doesn't unlock). A second call doesn't ring twice.
+          onPointerDown={onEnableSound}
+          onClick={onEnableSound}
+          data-testid="web-orders-sound-off"
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M11 5 6 9H2v6h4l5 4V5z"/><path d="m22 9-6 6"/><path d="m16 9 6 6"/></svg>
+          <span>{t("woSoundOff")}</span>
+        </button>
       ) : null}
     </>
   );

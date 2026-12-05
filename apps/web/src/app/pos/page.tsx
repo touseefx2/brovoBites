@@ -1952,6 +1952,7 @@ function PosApp() {
         finishCount={webFinish.length}
         feedFailed={webFeed.failed && Boolean(settings?.onlineOrderingEnabled)}
         soundReady={webAlert.soundReady}
+        soundOff={webAlert.soundLocked && Boolean(settings?.onlineOrderingEnabled)}
         desktopAsk={webAlert.desktop === "default"}
         onOpen={() => {
           setWebOrdersTab("new");

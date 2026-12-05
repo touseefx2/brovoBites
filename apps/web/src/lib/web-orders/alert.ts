@@ -3,9 +3,11 @@
 /**
  * Counter alert for unhandled web orders:
  *  - sound (WebAudio, no audio file — see alert-sound.ts): the full "new
- *    order" ringtone for every NEW order (and whenever the count goes up);
+ *    order" ringtone once per order (and whenever the count goes up);
  *    no repeating reminder while orders wait (owner's choice) — the banner,
- *    the "(N)" title and the desktop notification stay until it is handled;
+ *    the "(N)" title and the desktop notification stay until it is handled.
+ *    An order counts as rung only once its sound really played: one that
+ *    came in while audio was locked rings when sound unlocks, if still waiting;
  *  - a Mac / desktop notification per NEW order while the POS is in the
  *    background (permission asked from "Enable desktop alerts"); a click
  *    focuses the POS and opens Web orders; it closes once the order is handled;
@@ -16,8 +18,9 @@
  *    order + a notification while in the background.
  * Used by the POS and the admin dashboard: with both open in one browser, an
  * order rings in one of them only (claimRing — a short note in localStorage).
- * Browsers keep audio locked until a click / key press, so the AudioContext is
- * resumed on the first one; `soundReady` false = show "Enable sound".
+ * Browsers keep audio locked until a click / key press after every page load
+ * (Mac restart, Chrome relaunch, the automatic reload after a deploy), so the
+ * AudioContext is resumed on the first one; `soundLocked` = show "Sound is off".
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { webOrderRef, type WebOrder } from "@bravobites/domain";
@@ -37,11 +40,14 @@ import {
   takeFreshIds,
   type DesktopAlertState,
 } from "./desktop-notify";
+import { takeDueRings } from "./ring-due";
 
 const TITLE_PREFIX = /^\(\d+\)\s/;
 
 const RANG_KEY = "bravobites.wo-rang.v1";
 const RANG_KEEP_MS = 5 * 60_000;
+/** About the clip's length: a confirmation ring doesn't start over a ring still playing. */
+const RING_BUSY_MS = 4_000;
 
 /**
  * Claim the sound for these events (order ids, "c:<id>" for a cancel): true if
@@ -71,7 +77,9 @@ function canPlayAlert(): boolean {
 
 export type WebOrderAlert = {
   soundReady: boolean;
-  /** "Enable sound": unlock audio and play the ringtone once. */
+  /** Audio exists but the browser keeps it locked (no click since load) — known after mount. */
+  soundLocked: boolean;
+  /** "Enable sound": unlock audio and ring once (the waiting orders' ring, if any). */
   enableSound: () => void;
   /** "Test sound": same — for checking the volume any time. */
   testSound: () => void;
@@ -98,6 +106,7 @@ export function useWebOrderAlert(
 ): WebOrderAlert {
   const { t } = useLocale();
   const [soundReady, setSoundReady] = useState(false);
+  const [hasAudio, setHasAudio] = useState(false);
 
   const unlock = useCallback(async () => {
     const ok = await unlockAlertAudio();
@@ -113,6 +122,7 @@ export function useWebOrderAlert(
     const c = alertAudioContext();
     const onState = () => setSoundReady(c?.state === "running");
     c?.addEventListener("statechange", onState);
+    setHasAudio(Boolean(c));
     if (c) setSoundReady(c.state === "running");
     return () => {
       window.removeEventListener("pointerdown", onGesture, true);
@@ -121,15 +131,38 @@ export function useWebOrderAlert(
     };
   }, [unlock, soundReady]);
 
+  const lastRingAt = useRef(0);
   const ring = useCallback(() => {
+    if (!canPlayAlert()) return;
+    lastRingAt.current = Date.now();
     playNewOrderRingtone();
   }, []);
 
+  const orders = opts.orders ?? [];
+  const idsKey = orders.map((o) => o.id).join(",");
+  const ordersRef = useRef(orders);
+  ordersRef.current = orders;
+  /** Orders whose ring played here (or in another tab): one ring each. */
+  const rung = useRef(new Set<string>());
+
+  // Right after an unlock from a button: ring once — for the orders still owed a
+  // ring, else as a confirmation (not if the unlock already rang them a moment ago).
+  const ringAfterUnlock = useCallback(() => {
+    const due = takeDueRings(
+      ordersRef.current.map((o) => o.id),
+      rung.current,
+      canPlayAlert(),
+    );
+    if (due.length > 0) claimRing(due);
+    else if (Date.now() - lastRingAt.current < RING_BUSY_MS) return;
+    ring();
+  }, [ring]);
+
   const playAfterUnlock = useCallback(() => {
     void unlock().then((ok) => {
-      if (ok) ring();
+      if (ok) ringAfterUnlock();
     });
-  }, [unlock, ring]);
+  }, [unlock, ringAfterUnlock]);
 
   // Desktop notifications: permission state (it can change in the browser's site settings).
   const [desktop, setDesktop] = useState<DesktopAlertState>("unsupported");
@@ -167,36 +200,33 @@ export function useWebOrderAlert(
     const [ok, state] = await Promise.all([sound, permission]);
     setDesktop(state);
     // Confirmation once the browser's question is answered.
-    if (ok) ring();
+    if (ok) ringAfterUnlock();
     return state;
-  }, [unlock, ring]);
+  }, [unlock, ringAfterUnlock]);
 
   const active = unhandledCount > 0;
-  const orders = opts.orders ?? [];
-  const idsKey = orders.map((o) => o.id).join(",");
-  const ordersRef = useRef(orders);
-  ordersRef.current = orders;
   const onOpenRef = useRef(opts.onOpenOrders);
   onOpenRef.current = opts.onOpenOrders;
   const textRef = useRef({ title: "", pickup: "", delivery: "" });
   textRef.current = { title: t("woNotifTitle"), pickup: t("woPickup"), delivery: t("woDelivery") };
 
-  // Ring at once for a NEW order (or when the count goes up); notify while in the background.
+  // Ring once per order (or when the count goes up); notify NEW ones while in the background.
+  // Runs again when sound unlocks: orders that came in while it was locked ring then.
   const prevCount = useRef(0);
   const seen = useRef(new Set<string>());
   const shown = useRef(new Map<string, Notification>());
   useEffect(() => {
     const list = ordersRef.current;
-    const fresh = takeFreshIds(
-      list.map((o) => o.id),
-      seen.current,
-    );
+    const ids = list.map((o) => o.id);
+    const fresh = takeFreshIds(ids, seen.current);
     const countUp = unhandledCount > prevCount.current;
     prevCount.current = unhandledCount;
-    // New orders: ring unless another tab (POS / dashboard) already did for them.
-    // Claim only when this tab can play: a locked tab (reloaded, not clicked yet)
-    // that took the claim would leave the order ringing nowhere.
-    if (fresh.length > 0 ? canPlayAlert() && claimRing(fresh) : countUp) ring();
+    // Owed rings: ring unless another tab (POS / dashboard) already did for them.
+    // Taken (and claimed) only when this tab can play: a locked tab (reloaded, not
+    // clicked yet) keeps them for its first click and leaves the claim to a tab
+    // that can ring now.
+    const due = takeDueRings(ids, rung.current, canPlayAlert());
+    if (due.length > 0 ? claimRing(due) : countUp) ring();
 
     if (fresh.length > 0 && posInBackground()) {
       const freshSet = new Set(fresh);
@@ -213,7 +243,7 @@ export function useWebOrderAlert(
       n.close();
       shown.current.delete(id);
     }
-  }, [unhandledCount, idsKey, ring]);
+  }, [unhandledCount, idsKey, ring, soundReady]);
   useEffect(() => {
     const open = shown.current;
     return () => {
@@ -230,21 +260,21 @@ export function useWebOrderAlert(
   const cancelText = useRef({ title: "", pickup: "", delivery: "" });
   cancelText.current = { title: t("woCancelNotifTitle"), pickup: t("woPickup"), delivery: t("woDelivery") };
   const seenCancels = useRef(new Set<string>());
+  const rungCancels = useRef(new Set<string>());
   useEffect(() => {
     const list = cancelsRef.current;
-    const fresh = takeFreshIds(
-      list.map((o) => o.id),
-      seenCancels.current,
-    );
-    if (!fresh.length) return;
+    const ids = list.map((o) => o.id);
+    const fresh = takeFreshIds(ids, seenCancels.current);
+    // Like orders: a cancel seen while sound was locked is said once it unlocks (until OK).
     // Several at once: one voice line (the newest), not a pile-up.
-    if (canPlayAlert() && claimRing(fresh.map((id) => `c:${id}`))) playCustomerCancelSound(webOrderRef(fresh[0]!));
-    if (posInBackground()) {
+    const due = takeDueRings(ids, rungCancels.current, canPlayAlert());
+    if (due.length > 0 && claimRing(due.map((id) => `c:${id}`))) playCustomerCancelSound(webOrderRef(due[0]!));
+    if (fresh.length > 0 && posInBackground()) {
       for (const o of list) {
         if (fresh.includes(o.id)) showWebOrderNotification({ ...o, id: `cancel-${o.id}` }, cancelText.current, () => onOpenRef.current?.());
       }
     }
-  }, [cancelKey]);
+  }, [cancelKey, soundReady]);
 
   // "(2) Brovo Bites POS" — seen from another tab / the dock.
   useEffect(() => {
@@ -265,6 +295,7 @@ export function useWebOrderAlert(
 
   return {
     soundReady,
+    soundLocked: hasAudio && !soundReady,
     enableSound: playAfterUnlock,
     testSound: playAfterUnlock,
     desktop,

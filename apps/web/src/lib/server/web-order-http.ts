@@ -3,7 +3,7 @@
  * origin, caller IP, and a per-instance rate bucket. No Firebase, no Next —
  * unit-tested in web-order-http.test.ts.
  */
-import { createHash } from "node:crypto";
+import { createHmac } from "node:crypto";
 import { WEB_ORDER_MAX_BODY_BYTES } from "./web-order-body";
 
 type HeaderSource = Pick<Headers, "get">;
@@ -65,15 +65,25 @@ export function isLoopbackIp(rawIp: string): boolean {
 }
 
 /**
- * What the per-connection order limits count by, stored on each web order as
- * `ipHash`: a hash of ipRateKey (IPv4, or IPv6 /64), never the address itself.
- * null = don't count (no address; or a local server — e2e places many orders
- * from this machine; on Vercel the address is always the caller's).
+ * Whether a caller's connection is counted at all: not when there is no
+ * address, nor for a local server (e2e places many orders from this machine;
+ * on Vercel the address is always the caller's).
  */
-export function connectionHash(rawIp: string, onVercel = Boolean(process.env.VERCEL)): string | null {
-  if (!rawIp.trim()) return null;
-  if (!onVercel && isLoopbackIp(rawIp)) return null;
-  return createHash("sha256").update(`brovo-web-order-ip|${ipRateKey(rawIp)}`).digest("hex").slice(0, 32);
+export function isCountedConnection(rawIp: string, onVercel = Boolean(process.env.VERCEL)): boolean {
+  return Boolean(rawIp.trim()) && (onVercel || !isLoopbackIp(rawIp));
+}
+
+/**
+ * What the per-connection order limits count by, stored on each web order as
+ * `ipHash`: an HMAC of ipRateKey (IPv4, or IPv6 /64) keyed with a server-only
+ * secret (serverState/webOrderIpKey, see web-order-ip-key.ts), never the
+ * address itself. Keyed, so a stored hash can't be turned back into the IP by
+ * hashing every possible address. null = not counted (isCountedConnection).
+ */
+export function connectionHash(rawIp: string, key: string, onVercel = Boolean(process.env.VERCEL)): string | null {
+  if (!isCountedConnection(rawIp, onVercel)) return null;
+  if (key.length < 16) throw new Error("connectionHash: missing secret key");
+  return createHmac("sha256", key).update(ipRateKey(rawIp)).digest("hex").slice(0, 32);
 }
 
 /**

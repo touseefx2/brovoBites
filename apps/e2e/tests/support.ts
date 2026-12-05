@@ -200,6 +200,21 @@ export async function signIn(email: string, password = PASSWORD): Promise<Token>
 export const staffToken = () => signIn(STAFF_EMAIL);
 export const ownerToken = () => signIn(OWNER_EMAIL);
 
+/**
+ * GET /api/public/menu?fresh=1 as the owner: only signed-in staff get a fresh
+ * Firestore read (which also refreshes the cached menu and "/" when it
+ * changed); an anonymous `?fresh` is served the cached menu.
+ */
+export async function fetchFreshMenu(): Promise<Response> {
+  // A new token each time: a cached one expires after an hour (the server
+  // would then quietly answer from the cache).
+  tokenCache.delete(OWNER_EMAIL);
+  const { idToken } = await ownerToken();
+  return fetch(`${BASE_URL}/api/public/menu?fresh=1`, {
+    headers: { Authorization: `Bearer ${idToken}` },
+  });
+}
+
 export type Write = Json;
 
 /** `update` write; `serverTime` fields get REQUEST_TIME, `exists` sets a precondition. */

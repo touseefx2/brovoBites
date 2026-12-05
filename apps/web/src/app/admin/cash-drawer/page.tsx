@@ -595,6 +595,13 @@ export default function CashDrawerPage() {
                   <p className="mt-1 text-xl font-bold text-[var(--gold-deep)]" dir="ltr">{formatPkr(todayStats.expected)}</p>
                 </div>
               </div>
+              {todayStats.otherExpenses > 0 && (
+                <div className="border-t border-[var(--border)] px-4 py-2 text-xs text-[var(--muted)]" data-testid="drawer-other-expenses">
+                  {t("drawerOtherExpensesNote")
+                    .replace("{amount}", formatPkr(todayStats.otherExpenses))
+                    .replace("{count}", String(todayStats.otherExpenseCount))}
+                </div>
+              )}
               {todayStats.cashRefunds > 0 && (
                 <div className="border-t border-[var(--border)] px-4 py-2 text-xs text-[var(--muted)]">
                   {t("totalRefunds")}: <span className="font-semibold text-orange-600" dir="ltr">{formatPkr(todayStats.cashRefunds)}</span>

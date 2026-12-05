@@ -34,6 +34,7 @@ import { PosActivityLog, PosLogsLink, type PosLogEntity } from "@/components/Pos
 import { OwnerReportView, useOwnerReportExtras, useReportCatalog } from "@/components/OwnerReport";
 import { PAYMENT_TONE, PaymentTile } from "@/components/PaymentMethodIcon";
 import { CATEGORY_TILE, CategoryIcon, EditExpenseDialog } from "@/components/PosExpensesSheet";
+import { NotFromDrawerTag } from "@/components/ExpensePaidFrom";
 import { useLocale } from "@/i18n/locale-context";
 import { ItemsMadeTable } from "@/components/ItemsMadeTable";
 import {
@@ -2147,6 +2148,7 @@ function ExpensesTab({
                       <p className="flex items-center gap-2 text-sm font-semibold text-[var(--ink)]">
                         {pendingIds.has(e.id) ? <PendingDot label={t("recentPendingLocal")} /> : null}
                         <span className="truncate">{e.description || t(expenseCategoryLabelKey[e.category])}</span>
+                        {e.fromDrawer === false ? <NotFromDrawerTag /> : null}
                       </p>
                       <p className="mt-0.5 truncate text-xs text-stone-600">
                         {t(expenseCategoryLabelKey[e.category])} ·{" "}

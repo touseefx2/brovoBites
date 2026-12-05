@@ -311,12 +311,15 @@ export function expenseLogSnapshot(e: {
   description: string;
   amount: number;
   date: string;
+  fromDrawer?: boolean;
 }): ActivityExpenseSnapshot {
   return {
     category: String(e.category),
     description: (e.description ?? "").trim(),
     amount: money(e.amount),
     date: e.date ?? "",
+    // Only when not from the drawer — drawer ones log exactly as before.
+    ...(e.fromDrawer === false ? { fromDrawer: false as const } : {}),
   };
 }
 
@@ -2512,6 +2515,8 @@ export async function createExpense(params: {
   description: string;
   amount: number;
   date: string;
+  /** false = paid by bank / own pocket (not from the drawer). Default: from the drawer. */
+  fromDrawer?: boolean;
   user: AppUser;
 }): Promise<Expense> {
   if (!params.branchId.trim()) {
@@ -2528,6 +2533,8 @@ export async function createExpense(params: {
     description: params.description,
     amount: money(params.amount),
     date: businessDate,
+    // Stored only when not from the drawer: drawer expenses look as before.
+    ...(params.fromDrawer === false ? { fromDrawer: false } : {}),
     createdBy: params.user.uid,
     createdByName: params.user.displayName || params.user.email,
     createdAt,
@@ -2567,6 +2574,8 @@ export async function syncQueuedExpenseToFirestore(params: {
   description: string;
   amount: number;
   date: string;
+  /** false = paid by bank / own pocket (not from the drawer). */
+  fromDrawer?: boolean;
   createdBy: string;
   createdByName: string;
   createdAt: string;
@@ -2583,6 +2592,7 @@ export async function syncQueuedExpenseToFirestore(params: {
     description: params.description,
     amount: money(params.amount),
     date: params.date,
+    ...(params.fromDrawer === false ? { fromDrawer: false } : {}),
     createdBy: params.createdBy,
     createdByName: params.createdByName,
     createdAt: params.createdAt,
@@ -2630,6 +2640,8 @@ export async function updateExpense(
     description: string;
     amount: number;
     date: string;
+    /** Paid from the drawer or not; undefined (an edit queued before this field) leaves it as it is. */
+    fromDrawer?: boolean;
     user: AppUser;
     previous: Expense;
     /** POS offline queue op — fixed log id + real edit time. */
@@ -2649,6 +2661,7 @@ export async function updateExpense(
     description: params.description,
     amount: money(params.amount),
     date: params.date,
+    ...(params.fromDrawer !== undefined ? { fromDrawer: params.fromDrawer } : {}),
     updatedAt: params.queued?.occurredAt ?? shopNow().toISOString(),
     updatedBy: params.user.uid,
     updatedByName: params.user.displayName || params.user.email,
@@ -2678,6 +2691,7 @@ export async function updateExpense(
           description: params.description,
           amount: params.amount,
           date: params.date,
+          fromDrawer: params.fromDrawer ?? params.previous.fromDrawer,
         }),
       },
       user: params.user,

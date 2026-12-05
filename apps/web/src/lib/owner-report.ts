@@ -63,6 +63,11 @@ export interface ReportEvent {
   /** edit: bill before / after; expenseEdit: amount before / after. */
   before?: number;
   after?: number;
+  /**
+   * expenseEdit: "Paid from" switched (drawer ↔ bank / own pocket). Moves the
+   * drawer's expected cash by the whole amount, like an amount edit.
+   */
+  paidFromChanged?: boolean;
   /** cancel / refund / delete / expense add & delete / payment. */
   amount?: number;
   /** payment: which way (received / set back to pending) and the method. */
@@ -406,11 +411,17 @@ export function eventFromLog(log: ActivityLog, pending = false): ReportEvent | n
     }
     if (log.action === "update") {
       const [beforePart, afterPart] = (log.detail ?? "").split(/\s*→\s*After:\s*/);
+      // Only logs with both snapshots can tell; missing fromDrawer = from the drawer.
+      const paidFromChanged =
+        expense?.before != null &&
+        expense.after != null &&
+        (expense.before.fromDrawer === false) !== (expense.after.fromDrawer === false);
       return {
         ...base,
         kind: "expenseEdit",
         before: expense?.before?.amount ?? (afterPart != null ? lastAmount(beforePart) : undefined),
         after: expense?.after?.amount ?? lastAmount(log.summary) ?? (afterPart != null ? lastAmount(afterPart) : undefined),
+        ...(paidFromChanged ? { paidFromChanged: true } : {}),
       };
     }
     if (log.action === "delete") {
@@ -770,7 +781,8 @@ export function computeOwnerReport(params: {
       case "expenseEdit":
         expenseEdits += 1;
         r.expenseEdits += 1;
-        if (ev.before == null || ev.after == null || ev.before !== ev.after) {
+        // Same amount but "Paid from" switched still moves the drawer's expected cash.
+        if (ev.before == null || ev.after == null || ev.before !== ev.after || ev.paidFromChanged) {
           flags.push({
             ...common,
             id: `flag_${ev.id}`,

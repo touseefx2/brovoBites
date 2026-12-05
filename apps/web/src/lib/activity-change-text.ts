@@ -22,6 +22,7 @@ export const FIELD_LABEL: Record<ChangeField, MessageKey> = {
   description: "description",
   amount: "lgAmount",
   date: "lgDate",
+  paidFrom: "expensePaidFrom",
 };
 
 const ENUM: Record<string, MessageKey> = {
@@ -37,6 +38,7 @@ const ENUM: Record<string, MessageKey> = {
 /** A field's value as people read it: payment / type / category translated, "" → "none". */
 export function fieldValue(field: ChangeField, value: string, t: T): string {
   if (!value) return t("lgNone");
+  if (field === "paidFrom") return t(value === "other" ? "expensePaidOther" : "expensePaidDrawer");
   if ((field === "payment" || field === "orderType") && ENUM[value]) return t(ENUM[value]);
   if (field === "category" && value in expenseCategoryLabelKey) {
     return t(expenseCategoryLabelKey[value as ExpenseCategory]);

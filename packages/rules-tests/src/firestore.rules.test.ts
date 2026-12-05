@@ -1347,6 +1347,29 @@ describe("expenses — staff add and edit", () => {
     await assertFails(updateDoc(doc(staffAuth(), "expenses/ok"), { amount: -1 }));
   });
 
+  it("fromDrawer (paid from the cash drawer or not) is optional, a bool only", async () => {
+    const stamped = {
+      branchId: "main",
+      category: "rent",
+      description: "Rent by bank",
+      amount: 30000,
+      date: KARACHI_TODAY,
+      createdBy: "staff1",
+      createdAt: new Date().toISOString(),
+      createdAtServer: serverTimestamp(),
+    };
+    await assertSucceeds(setDoc(doc(staffAuth(), "expenses/fd-bank"), { ...stamped, fromDrawer: false }));
+    await assertSucceeds(setDoc(doc(staffAuth(), "expenses/fd-drawer"), { ...stamped, fromDrawer: true }));
+    await assertFails(setDoc(doc(staffAuth(), "expenses/fd-str"), { ...stamped, fromDrawer: "no" }));
+    await assertFails(setDoc(doc(staffAuth(), "expenses/fd-num"), { ...stamped, fromDrawer: 0 }));
+    // Edits: switch either way; never a non-bool.
+    await assertSucceeds(updateDoc(doc(staffAuth(), "expenses/fd-bank"), { fromDrawer: true, updatedBy: "staff1" }));
+    await assertSucceeds(updateDoc(doc(staffAuth(), "expenses/fd-drawer"), { fromDrawer: false, updatedBy: "staff1" }));
+    await assertFails(updateDoc(doc(staffAuth(), "expenses/fd-drawer"), { fromDrawer: null, updatedBy: "staff1" }));
+    await assertFails(updateDoc(doc(ownerAuth(), "expenses/fd-drawer"), { fromDrawer: "yes", updatedBy: "owner1" }));
+    await assertSucceeds(updateDoc(doc(ownerAuth(), "expenses/fd-drawer"), { fromDrawer: true, updatedBy: "owner1" }));
+  });
+
   it("an expense saved offline syncs days later; not older than a week", async () => {
     const base = {
       branchId: "main",
@@ -2187,10 +2210,11 @@ describe("webOrders — written by the server, handled by the branch counter", (
     );
   });
 
-  it("push subscriptions and the VAPID keys are server-only (even for the owner)", async () => {
+  it("push subscriptions, the VAPID keys and the ipHash key are server-only (even for the owner)", async () => {
     await env.withSecurityRulesDisabled(async (ctx) => {
       await setDoc(doc(ctx.firestore(), `webOrderPush/${ID}`), { branchId: "main", subs: [] });
       await setDoc(doc(ctx.firestore(), "serverState/webPushVapid"), { publicKey: "p", privateKey: "k" });
+      await setDoc(doc(ctx.firestore(), "serverState/webOrderIpKey"), { v: 1, key: "k".repeat(43) });
     });
     const anon = env.unauthenticatedContext().firestore();
     for (const db of [anon, staffAuth(), ownerAuth()]) {
@@ -2198,6 +2222,8 @@ describe("webOrders — written by the server, handled by the branch counter", (
       await assertFails(setDoc(doc(db, `webOrderPush/${ID}`), { subs: [] }));
       await assertFails(getDoc(doc(db, "serverState/webPushVapid")));
       await assertFails(setDoc(doc(db, "serverState/webPushVapid"), { publicKey: "x" }));
+      await assertFails(getDoc(doc(db, "serverState/webOrderIpKey")));
+      await assertFails(setDoc(doc(db, "serverState/webOrderIpKey"), { key: "x" }));
     }
   });
 

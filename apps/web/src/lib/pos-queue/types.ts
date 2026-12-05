@@ -237,7 +237,7 @@ export type ExpenseOpKind = "create" | "update" | "delete";
 
 export type ExpenseFields = Pick<
   Expense,
-  "category" | "description" | "amount" | "date"
+  "category" | "description" | "amount" | "date" | "fromDrawer"
 >;
 
 /**
@@ -258,6 +258,8 @@ export interface QueuedExpense {
   amount: number;
   /** Business day (YYYY-MM-DD) */
   date: string;
+  /** false = paid by bank / own pocket. Missing on rows queued before this field (keeps what the expense had). */
+  fromDrawer?: boolean;
   createdBy: string;
   createdByName: string;
   /** When the expense itself was first entered. */
@@ -284,6 +286,8 @@ export type EnqueueExpenseInput = {
   description: string;
   amount: number;
   date: string;
+  /** false = paid by bank / own pocket (not from the drawer). Default: from the drawer. */
+  fromDrawer?: boolean;
   user: AppUser;
   /** Shop hours — staff may file expenses under today's business day only. */
   hours: BusinessDayHours;
@@ -310,6 +314,8 @@ export function queuedToExpense(q: QueuedExpense): Expense {
     description: q.description,
     amount: q.amount,
     date: q.date,
+    // Set either way when the op has it: an edit back to "from the drawer" must override the cloud's false.
+    ...(q.fromDrawer !== undefined ? { fromDrawer: q.fromDrawer } : {}),
     createdBy: q.createdBy,
     createdByName: q.createdByName,
     createdAt: q.createdAt,

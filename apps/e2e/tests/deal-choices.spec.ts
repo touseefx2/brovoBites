@@ -12,6 +12,7 @@ import {
   commitAdmin,
   confirmAlert,
   deleteWrite,
+  fetchFreshMenu,
   getDoc,
   isTimestamp,
   newSession,
@@ -222,7 +223,7 @@ test.describe("deal choices", () => {
 
     try {
       // "/" is cached for a minute or two: wait until it carries the new deal and ordering is on.
-      await fetch(`${BASE_URL}/api/public/menu?fresh=1`);
+      await fetchFreshMenu();
       await expect
         .poll(
           async () => {

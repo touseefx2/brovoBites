@@ -82,6 +82,43 @@
 .wo-sound-chip:hover {
   background: rgba(255, 255, 255, 0.15);
 }
+/* Sound locked (page loaded, no click yet) while online ordering is on: one calm row — a tap unlocks it. */
+.wo-sound-off {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 36px;
+  padding: 0.35rem 0.75rem;
+  border-bottom: 1px solid var(--border);
+  border-inline-start: 4px solid var(--bb-mustard-500);
+  background: var(--bb-cream-100);
+  color: var(--ink);
+  font-size: 0.8125rem;
+  font-weight: 800;
+  text-align: start;
+}
+.wo-sound-off svg {
+  flex-shrink: 0;
+  color: var(--bb-red-600);
+}
+.wo-sound-off:hover {
+  background: var(--bb-cream-200);
+}
+.wo-sound-off:focus-visible {
+  outline: 3px solid var(--bb-mustard-500);
+  outline-offset: -3px;
+}
+html[data-pos-theme="dark"] .wo-sound-off {
+  border-bottom-color: var(--pd-line-strong);
+  background: var(--pd-raised);
+}
+html[data-pos-theme="dark"] .wo-sound-off svg {
+  color: #fca5a5;
+}
+html[data-pos-theme="dark"] .wo-sound-off:hover {
+  background: var(--pd-hover);
+}
 @media (prefers-reduced-motion: reduce) {
   .wo-banner-dot {
     animation: none;

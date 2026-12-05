@@ -4,6 +4,7 @@ import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import type { ActivityExpenseSnapshot, ActivityLog, ActivityOrderSnapshot } from "@bravobites/domain";
 import { formatPkr } from "@bravobites/domain";
 import { useLocale } from "@/i18n/locale-context";
+import { NotFromDrawerTag } from "@/components/ExpensePaidFrom";
 import { buildLogView, type ChangeLine, type LogView } from "@/lib/activity-change";
 import { categoryText, FIELD_LABEL, fieldValue } from "@/lib/activity-change-text";
 
@@ -247,17 +248,24 @@ function ExpenseLine({ e, struck }: { e: ActivityExpenseSnapshot; struck?: boole
           {e.date}
         </span>
       ) : null}
+      {e.fromDrawer === false ? <NotFromDrawerTag /> : null}
     </p>
   );
 }
 
 function ExpenseCompare({ before, after }: { before?: ActivityExpenseSnapshot; after?: ActivityExpenseSnapshot }) {
   const { t } = useLocale();
-  const rows: { key: "lgAmount" | "category" | "description" | "lgDate"; b: string; a: string }[] = [
+  const paidFrom = (e?: ActivityExpenseSnapshot) =>
+    e ? t(e.fromDrawer === false ? "expensePaidOther" : "expensePaidDrawer") : "—";
+  const rows: { key: "lgAmount" | "category" | "description" | "lgDate" | "expensePaidFrom"; b: string; a: string }[] = [
     { key: "lgAmount", b: before ? formatPkr(before.amount) : "—", a: after ? formatPkr(after.amount) : "—" },
     { key: "category", b: before ? categoryText(before.category, t) : "—", a: after ? categoryText(after.category, t) : "—" },
     { key: "description", b: before?.description || t("lgNone"), a: after?.description || t("lgNone") },
     { key: "lgDate", b: before?.date || "—", a: after?.date || "—" },
+    // Only when either side was not from the drawer (older logs: always from it).
+    ...(before?.fromDrawer === false || after?.fromDrawer === false
+      ? [{ key: "expensePaidFrom" as const, b: paidFrom(before), a: paidFrom(after) }]
+      : []),
   ];
   return (
     <div className="overflow-hidden rounded-xl border border-[#e7d0b8] bg-white">

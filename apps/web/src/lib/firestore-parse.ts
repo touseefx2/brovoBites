@@ -346,6 +346,8 @@ export function asExpense(id: string, data: DocumentData): Expense {
     description: String(data.description ?? ""),
     amount: Number(data.amount ?? 0),
     date: String(data.date ?? ""),
+    // Only a stored false means "not from the drawer"; missing = from the drawer.
+    ...(data.fromDrawer === false ? { fromDrawer: false } : data.fromDrawer === true ? { fromDrawer: true } : {}),
     createdBy: String(data.createdBy ?? ""),
     createdByName: String(data.createdByName ?? ""),
     createdAt: resolveCreatedAt(data),
@@ -401,6 +403,7 @@ export function asExpenseLogSnapshot(raw: unknown): ActivityExpenseSnapshot | un
     description: String(d.description ?? ""),
     amount: Number(d.amount ?? 0),
     date: String(d.date ?? ""),
+    ...(d.fromDrawer === false ? { fromDrawer: false as const } : {}),
   };
 }
 

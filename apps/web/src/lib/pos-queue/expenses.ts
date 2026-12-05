@@ -56,6 +56,7 @@ export async function enqueueExpense(input: EnqueueExpenseInput): Promise<Expens
     description: input.description.trim(),
     amount: money(input.amount),
     date: input.date,
+    ...(input.fromDrawer === false ? { fromDrawer: false } : {}),
     createdBy: input.user.uid,
     createdByName: input.user.displayName || input.user.email,
     createdAt: shopNow().toISOString(),
@@ -90,6 +91,8 @@ export async function enqueueExpenseEdit(params: {
     description: changes.description.trim(),
     amount: money(changes.amount),
     date: changes.date,
+    // Always stored on an edit (true too), so turning it back on reaches the cloud.
+    fromDrawer: changes.fromDrawer !== false,
     createdBy: expense.createdBy,
     createdByName: expense.createdByName,
     createdAt: expense.createdAt,
@@ -98,6 +101,8 @@ export async function enqueueExpenseEdit(params: {
       description: expense.description,
       amount: expense.amount,
       date: expense.date,
+      // Always set: the sync fills a missing one from the op's new value.
+      fromDrawer: expense.fromDrawer !== false,
     },
     actor: params.user,
   });
@@ -123,6 +128,7 @@ export async function enqueueExpenseDelete(params: {
     description: expense.description,
     amount: expense.amount,
     date: expense.date,
+    ...(expense.fromDrawer !== undefined ? { fromDrawer: expense.fromDrawer } : {}),
     createdBy: expense.createdBy,
     createdByName: expense.createdByName,
     createdAt: expense.createdAt,

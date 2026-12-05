@@ -44,7 +44,9 @@ export type ChangeField =
   | "category"
   | "description"
   | "amount"
-  | "date";
+  | "date"
+  /** Expense paid from the drawer ("drawer") or by bank / own pocket ("other"). */
+  | "paidFrom";
 
 export type ChangeLine =
   | { kind: "add" | "remove"; name: string; qty: number; amount?: number }
@@ -399,6 +401,8 @@ export function buildLogView(log: ActivityLog): LogView {
         f("category", eb.category, ea.category);
         f("description", eb.description, ea.description);
         f("date", eb.date, ea.date);
+        const paidFrom = (e: ActivityExpenseSnapshot) => (e.fromDrawer === false ? "other" : "drawer");
+        f("paidFrom", paidFrom(eb), paidFrom(ea));
       }
       view.amount = ea?.amount ?? firstAmount(log.summary);
       return view;

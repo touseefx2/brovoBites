@@ -23,6 +23,7 @@ import { mapFirebaseError } from "@/lib/errors";
 import { pcClockBlocksSales, shopNow } from "@/lib/shop-clock";
 import { LoadError, PageSpinner } from "@/components/Loading";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { ExpensePaidFromChoice, NotFromDrawerTag } from "@/components/ExpensePaidFrom";
 import { CollapsibleSection } from "@/components/CollapsibleSection";
 import { SeeActivityLogLink } from "@/components/SeeActivityLogLink";
 import { useRetryOnReconnect } from "@/lib/use-retry-on-reconnect";
@@ -72,6 +73,8 @@ export default function ExpensesPage() {
   const [formAmount, setFormAmount] = useState("");
   const [formDate, setFormDate] = useState("");
   const [formBranchId, setFormBranchId] = useState("");
+  /** Paid with drawer cash (default) or by bank / own pocket. */
+  const [formFromDrawer, setFormFromDrawer] = useState(true);
   const [formBusy, setFormBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -252,6 +255,7 @@ export default function ExpensesPage() {
     setFormDesc(expense.description);
     setFormAmount(String(expense.amount));
     setFormDate(expense.date);
+    setFormFromDrawer(expense.fromDrawer !== false);
     setFormError(null);
     setFormOpen(true);
   }
@@ -262,6 +266,7 @@ export default function ExpensesPage() {
     setFormDesc("");
     setFormAmount("");
     setFormDate(toInputDate(shopNow(), dayHours));
+    setFormFromDrawer(true);
     // Branch is required — never leave empty when adding
     setFormBranchId(
       branchId && branchId !== "all"
@@ -302,6 +307,7 @@ export default function ExpensesPage() {
           description: formDesc.trim(),
           amount: money(amt),
           date: formDate,
+          fromDrawer: formFromDrawer,
           user: profile,
           previous: editExpense,
         });
@@ -318,6 +324,7 @@ export default function ExpensesPage() {
           description: formDesc.trim(),
           amount: money(amt),
           date: formDate,
+          fromDrawer: formFromDrawer,
           user: profile,
         });
       }
@@ -487,6 +494,7 @@ export default function ExpensesPage() {
                       {e.description && (
                         <span className="truncate text-sm text-[var(--ink)]">{e.description}</span>
                       )}
+                      {e.fromDrawer === false ? <NotFromDrawerTag /> : null}
                     </div>
                     <p className="mt-0.5 text-xs text-[var(--muted)]">
                       {pendingIds.has(e.id) ? (
@@ -596,6 +604,7 @@ export default function ExpensesPage() {
                   onChange={(e) => setFormDate(e.target.value)}
                 />
               </div>
+              <ExpensePaidFromChoice fromDrawer={formFromDrawer} onChange={setFormFromDrawer} />
             </div>
             <div className="mt-5 flex gap-2">
               <button className="btn btn-ghost flex-1" onClick={() => { setFormOpen(false); setEditExpense(null); }} disabled={formBusy}>{t("cancel")}</button>

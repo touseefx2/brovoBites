@@ -27,7 +27,7 @@
     "html2canvas": "1.4.1",
     "idb": "^8.0.3",
     "jspdf": "4.2.1",
-    "next": "15.5.7",
+    "next": "15.5.29",
     "nodemailer": "10.0.16",
     "puppeteer-core": "25.12.0",
     "qrcode-generator": "1.4.4",
@@ -45,7 +45,7 @@
     "@types/web-push": "^3.6.4",
     "dotenv": "^18.0.3",
     "eslint": "^9",
-    "eslint-config-next": "15.5.7",
+    "eslint-config-next": "15.5.29",
     "tailwindcss": "^4",
     "tsx": "^4.23.15",
     "typescript": "^5"

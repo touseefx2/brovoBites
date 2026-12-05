@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { drawerCash, drawerWindow, refundsInWindow, type DrawerWindow } from "./drawer-cash";
+import { drawerCash, drawerWindow, isDrawerExpense, refundsInWindow, type DrawerWindow } from "./drawer-cash";
 import { money } from "./money";
 import type { CashDrawerSession, Expense, Order } from "./types";
 
@@ -103,6 +103,59 @@ describe("drawerCash — legacy orders (no payment fields)", () => {
     expect(r.collected).toBe(0);
     expect(r.unpaid).toBe(0);
     expect(r.unpaidOrders).toBe(0);
+  });
+});
+
+describe("drawerCash — expenses paid from the drawer or not", () => {
+  it("an expense paid by bank / own pocket is not taken from the drawer", () => {
+    const r = run([order({ total: 1000 })], [expense({ amount: 200 }), expense({ amount: 30000, category: "rent", fromDrawer: false })], 5000);
+    expect(r.cashExpenses).toBe(200);
+    expect(r.otherExpenses).toBe(30000);
+    expect(r.otherExpenseCount).toBe(1);
+    expect(r.expected).toBe(5800);
+  });
+
+  it("missing field (older expenses) and fromDrawer: true both come out of the drawer", () => {
+    const r = run([], [expense({ amount: 200 }), expense({ amount: 300, fromDrawer: true })], 1000);
+    expect(r.cashExpenses).toBe(500);
+    expect(r.otherExpenses).toBe(0);
+    expect(r.otherExpenseCount).toBe(0);
+    expect(r.expected).toBe(500);
+  });
+
+  it("only the drawer's own day counts, either way", () => {
+    const r = run([], [expense({ amount: 400, fromDrawer: false, date: "2026-11-24" }), expense({ amount: 100, fromDrawer: false })]);
+    expect(r.otherExpenses).toBe(100);
+    expect(r.otherExpenseCount).toBe(1);
+    expect(r.cashExpenses).toBe(0);
+  });
+
+  it("a reopened drawer counts only expenses entered after the earlier close", () => {
+    const reopened: DrawerWindow = { fromMs: Date.parse(LATER), toMs: TO, reopened: true };
+    const r = drawerCash({
+      dateKey: DAY,
+      window: reopened,
+      dayStartMs: FROM,
+      ownerUids: new Set([OWNER]),
+      orders: [],
+      expenses: [
+        expense({ amount: 50, fromDrawer: false, createdAt: TODAY }),
+        expense({ amount: 70, fromDrawer: false, createdAt: "2026-11-25T16:00:00.000Z" }),
+        expense({ amount: 20, createdAt: "2026-11-25T16:00:00.000Z" }),
+      ],
+      openingBalance: 100,
+    });
+    expect(r.otherExpenses).toBe(70);
+    expect(r.cashExpenses).toBe(20);
+    expect(r.expected).toBe(80);
+  });
+});
+
+describe("isDrawerExpense", () => {
+  it("is false only when marked fromDrawer: false", () => {
+    expect(isDrawerExpense({})).toBe(true);
+    expect(isDrawerExpense({ fromDrawer: true })).toBe(true);
+    expect(isDrawerExpense({ fromDrawer: false })).toBe(false);
   });
 });
 
