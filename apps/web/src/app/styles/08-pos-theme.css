@@ -936,6 +936,31 @@ html[data-pos-theme="dark"] .pos-deal-pcs.is-active {
   background: var(--bb-red-500);
   color: #fff;
 }
+/* Choice chips: picked = mustard, like DealChoiceSheet and the web order's segmented controls. */
+html[data-pos-theme="dark"] .pos-deal-pcs.is-choice.is-active {
+  border-color: #f0b028;
+  background: #f0b028;
+  color: #2a140e;
+}
+html[data-pos-theme="dark"] .pos-deal-pcs:focus-visible {
+  outline-color: var(--bb-mustard-500);
+}
+html[data-pos-theme="dark"] .pos-deal-choice {
+  border-top-color: var(--pd-line-strong);
+}
+html[data-pos-theme="dark"] .pos-deal-row.is-unpicked {
+  border-color: rgba(245, 158, 11, 0.6);
+  box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.25);
+}
+html[data-pos-theme="dark"] .pos-deal-row.is-unpicked .pos-deal-row-name {
+  color: #fcd34d;
+}
+html[data-pos-theme="dark"] :is(.pos-deal-row-hint, .pos-deal-foot-hint) {
+  color: var(--muted);
+}
+html[data-pos-theme="dark"] .pos-deal-section-split {
+  border-top-color: var(--pd-line);
+}
 html[data-pos-theme="dark"] .pos-deal-money.is-invalid input {
   border-color: #f87171;
   background: rgba(239, 68, 68, 0.12);

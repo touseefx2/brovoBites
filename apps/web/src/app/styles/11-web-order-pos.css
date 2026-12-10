@@ -869,11 +869,78 @@ html[data-pos-theme="dark"] .wo-step-btn {
   resize: vertical;
   min-height: 3.25rem;
 }
+.wo-edit-lines {
+  gap: 0.5rem;
+}
+/* One item = one card: name + price · parts · picks · stepper + actions · quiet note */
 .wo-edit-line {
-  display: grid;
-  gap: 0.35rem;
-  border-bottom: 1px dashed var(--border);
-  padding-bottom: 0.6rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 0.625rem 0.75rem;
+  background: #ffffff;
+}
+.wo-edit-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.wo-edit-title {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: 0.875rem;
+  font-weight: 800;
+  line-height: 1.3;
+  color: var(--ink);
+}
+.wo-edit-head .wo-edit-price {
+  padding-top: 0.05rem;
+  font-size: 0.875rem;
+  font-weight: 800;
+}
+.wo-edit-sub {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.wo-edit-parts {
+  min-width: 0;
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.35;
+  color: var(--muted);
+}
+.wo-edit-each {
+  flex-shrink: 0;
+  margin-inline-start: auto;
+  font-size: 0.6875rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--muted);
+}
+.wo-edit-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  margin-inline-start: auto;
+}
+.wo-edit-note-wrap {
+  position: relative;
+}
+.wo-edit-note-icon {
+  position: absolute;
+  top: 50%;
+  inset-inline-start: 0.55rem;
+  transform: translateY(-50%);
+  color: var(--muted);
+  pointer-events: none;
 }
 .wo-edit-line.is-gone .wo-item-name {
   text-decoration: line-through;
@@ -882,6 +949,7 @@ html[data-pos-theme="dark"] .wo-step-btn {
 }
 .wo-edit-qty-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
@@ -933,8 +1001,18 @@ html[data-pos-theme="dark"] .wo-step-btn {
   white-space: nowrap;
 }
 .wo-edit-line-note {
-  min-height: 34px;
+  min-height: 32px;
+  border-color: transparent;
+  padding-block: 0.25rem;
+  padding-inline-start: 1.75rem;
+  background: transparent;
   font-size: 0.75rem;
+}
+.wo-edit-line-note:hover {
+  border-color: var(--border);
+}
+.wo-edit-line-note:focus {
+  background: #ffffff;
 }
 .wo-edit-add {
   display: grid;
@@ -1014,7 +1092,24 @@ html[data-pos-theme="dark"] .wo-edit-icon.is-danger {
   color: var(--danger);
 }
 html[data-pos-theme="dark"] .wo-edit-line {
-  border-bottom-color: var(--pd-line-strong);
+  border-color: var(--pd-line-strong);
+  background: var(--pd-surface);
+}
+html[data-pos-theme="dark"] .pos-rail .wo-edit-line-note {
+  border-color: transparent;
+  background: transparent;
+}
+html[data-pos-theme="dark"] .pos-rail .wo-edit-line-note:hover {
+  border-color: var(--pd-line-strong);
+}
+html[data-pos-theme="dark"] .pos-rail .wo-edit-line-note:focus {
+  border-color: var(--bb-mustard-500, #f0b028);
+  background: var(--pd-sunken);
+}
+html[data-pos-theme="dark"] .wo-edit-parts,
+html[data-pos-theme="dark"] .wo-edit-each,
+html[data-pos-theme="dark"] .wo-edit-note-icon {
+  color: var(--pd-faint);
 }
 html[data-pos-theme="dark"] .wo-edit-qty {
   color: var(--pd-ink-2);
@@ -1062,10 +1157,21 @@ html[data-pos-theme="dark"] .modal-dark-head .wo-edit-label {
   font-weight: 800;
   cursor: pointer;
 }
+/* "+ New custom deal" — a quiet dashed ghost, so it never reads as a line's "Customize deal" */
+.wo-edit-custom-deal {
+  border-style: dashed;
+  border-color: var(--bb-cream-300, #e6d3b3);
+  background: transparent;
+  color: var(--muted);
+  font-weight: 700;
+}
 .wo-edit-custom-deal .wo-edit-plus {
-  width: 20px;
-  height: 20px;
-  font-size: 0.875rem;
+  width: auto;
+  height: auto;
+  background: transparent;
+  color: inherit;
+  font-size: 1rem;
+  font-weight: 700;
 }
 .wo-edit-customise:hover:not(:disabled),
 .wo-edit-custom-deal:hover:not(:disabled) {
@@ -1110,6 +1216,12 @@ html[data-pos-theme="dark"] .modal-dark-head .wo-edit-label {
 .wo-disc-seg-btn:disabled {
   cursor: default;
 }
+.wo-disc-amount.is-inline {
+  margin-inline-start: 0.5rem;
+  letter-spacing: 0;
+  text-transform: none;
+  white-space: nowrap;
+}
 .wo-disc-amount {
   margin: 0.25rem 0 0;
   text-align: end;
@@ -1128,9 +1240,18 @@ html[data-pos-theme="dark"] .wo-deal-chip {
   background: rgba(240, 176, 40, 0.18);
   color: var(--bb-mustard-500, #f0b028);
 }
-html[data-pos-theme="dark"] .wo-edit-customise,
-html[data-pos-theme="dark"] .wo-edit-custom-deal {
+html[data-pos-theme="dark"] .wo-edit-customise {
   background: rgba(240, 176, 40, 0.14);
+  color: var(--pd-ink-2);
+}
+html[data-pos-theme="dark"] .wo-edit-custom-deal {
+  border-color: var(--pd-line-strong);
+  background: transparent;
+  color: var(--pd-faint);
+}
+html[data-pos-theme="dark"] .wo-edit-custom-deal:hover:not(:disabled) {
+  border-color: rgba(240, 176, 40, 0.6);
+  background: rgba(240, 176, 40, 0.08);
   color: var(--pd-ink-2);
 }
 html[data-pos-theme="dark"] .wo-disc-seg {
@@ -1182,4 +1303,386 @@ html[data-pos-theme="dark"] .wo-disc-amount {
   background: color-mix(in srgb, var(--bb-mustard-500) 22%, transparent);
   font-weight: 800;
   font-variant-numeric: tabular-nums;
+}
+
+/* ── Edit order: compact customer form (type · name · phone · Done / address · note / badge · hint · reset) ── */
+.wo-cust-edit {
+  display: grid;
+  gap: 0.5rem;
+}
+/* type · name · phone, then "Done editing" at the end (the name does not stretch across the row) */
+.wo-edit-row.is-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+}
+.wo-edit-row.is-main .wo-edit-name {
+  flex: 1 1 12rem;
+  max-width: 22rem;
+}
+.wo-edit-row.is-main .wo-cust-phone,
+.wo-edit-row.is-main .wo-edit-toggle {
+  min-height: 40px;
+  margin-inline-start: 0;
+}
+.wo-edit-row.is-main > .wo-edit-toggle {
+  margin-inline-start: auto;
+}
+.wo-cust-lock {
+  flex-shrink: 0;
+  opacity: 0.75;
+}
+.wo-edit-row.is-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.75rem;
+}
+.wo-edit-row.is-fields.has-address {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+/* Address textarea + note input: same line box, so their text sits on one line */
+.wo-cust-edit .wo-edit-input {
+  line-height: 1.25rem;
+  padding-block: calc((40px - 1.25rem - 2px) / 2);
+}
+.wo-cust-edit .wo-edit-textarea {
+  min-height: 40px;
+  max-height: 4.5rem;
+  resize: none;
+  field-sizing: content;
+}
+/* A small icon says what each field is once it is filled (the placeholder is gone by then) */
+.wo-edit-field.has-icon {
+  position: relative;
+}
+.wo-edit-field-icon {
+  position: absolute;
+  inset-inline-start: 0.75rem;
+  top: 12px;
+  color: var(--muted);
+  pointer-events: none;
+}
+.modal-dark-head .wo-edit-field-icon {
+  color: rgba(217, 191, 166, 0.75);
+}
+.wo-edit-field.has-icon .wo-edit-input {
+  padding-inline-start: 2.125rem;
+}
+.wo-edit-row.is-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.75rem;
+}
+.wo-edit-meta-end {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+  margin-inline-start: auto;
+}
+.wo-edit-meta-end .wo-edit-hint {
+  flex: none;
+}
+.wo-cust-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.wo-new-banner.is-compact {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 0.2rem 0.7rem;
+  font-size: 0.75rem;
+}
+@media (max-width: 639px) {
+  .wo-edit-row.is-fields.has-address {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .wo-edit-row.is-main .wo-edit-name {
+    flex-basis: 100%;
+    max-width: none;
+  }
+}
+
+/* ── A deal's pick ("Chilled Drink"): one-tap chips (Edit order) or a labelled value ── */
+.wo-pick-group {
+  display: grid;
+  gap: 0.3rem;
+}
+.wo-pick-title {
+  margin: 0;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.wo-pick-group.is-needed .wo-pick-title {
+  color: #92400e;
+}
+.wo-pick-seg {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+.wo-pick-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  max-width: 100%;
+  min-height: 34px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0 0.75rem;
+  background: #ffffff;
+  color: var(--ink);
+  font-size: 0.8125rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.wo-pick-chip svg {
+  flex-shrink: 0;
+}
+.wo-pick-chip:hover:not(:disabled):not(.is-on) {
+  border-color: var(--bb-mustard-500, #f0b028);
+}
+.wo-pick-chip.is-on {
+  border-color: transparent;
+  background: linear-gradient(180deg, var(--bb-brown-800) 0%, var(--bb-brown-900) 100%);
+  color: var(--bb-mustard-500, #f0b028);
+  cursor: default;
+}
+.wo-pick-chip:disabled:not(.is-on) {
+  opacity: 0.5;
+  cursor: default;
+}
+.wo-pick-group.is-needed .wo-pick-chip {
+  border-color: #f59e0b;
+  background: #fffbeb;
+}
+.wo-pick-chip:focus-visible,
+.wo-line-choose:focus-visible {
+  outline: 2px solid #f0b028;
+  outline-offset: 2px;
+}
+.wo-pick-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+}
+.wo-pick {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.25rem;
+  max-width: 100%;
+  border-radius: 999px;
+  padding: 0.125rem 0.55rem;
+  background: rgba(240, 176, 40, 0.16);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+.wo-pick-value {
+  min-width: 0;
+  font-weight: 800;
+  color: var(--ink);
+}
+.wo-line-choose {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  min-height: 32px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0 0.7rem;
+  background: #ffffff;
+  color: var(--ink);
+  font-size: 0.75rem;
+  font-weight: 800;
+  cursor: pointer;
+}
+.wo-line-choose:hover:not(:disabled) {
+  border-color: var(--bb-mustard-500, #f0b028);
+}
+.wo-line-choose.is-needed {
+  border-color: #f59e0b;
+  background: #fffbeb;
+  color: #92400e;
+}
+.wo-line-choose:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+@media (pointer: coarse) {
+  .wo-pick-chip,
+  .wo-line-choose {
+    min-height: 44px;
+  }
+}
+html[data-pos-theme="dark"] .wo-pick-title {
+  color: var(--pd-faint);
+}
+html[data-pos-theme="dark"] .wo-pick-group.is-needed .wo-pick-title {
+  color: #fcd34d;
+}
+html[data-pos-theme="dark"] .wo-pick-chip,
+html[data-pos-theme="dark"] .wo-line-choose {
+  border-color: var(--pd-line-strong);
+  background: var(--pd-raised);
+  color: var(--pd-ink-2);
+}
+html[data-pos-theme="dark"] .wo-pick-chip.is-on {
+  border-color: #f0b028;
+  background: #f0b028;
+  color: #2a140e;
+}
+html[data-pos-theme="dark"] .wo-pick-group.is-needed .wo-pick-chip,
+html[data-pos-theme="dark"] .wo-line-choose.is-needed {
+  border-color: rgba(245, 158, 11, 0.6);
+  background: rgba(245, 158, 11, 0.14);
+}
+html[data-pos-theme="dark"] .wo-line-choose.is-needed {
+  color: #fcd34d;
+}
+html[data-pos-theme="dark"] .wo-pick {
+  background: var(--pd-raised);
+  color: var(--pd-faint);
+}
+html[data-pos-theme="dark"] .wo-pick-value {
+  color: #f5c04a;
+}
+
+/* ── Read-only items: qty · name · price, then parts / pick / note under the name ── */
+.wo-view-line {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 0.2rem 0.4rem;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+.wo-view-line > :nth-child(n + 4) {
+  grid-column: 2 / -1;
+}
+.wo-view-line .wo-item-sub {
+  margin: 0;
+  padding-inline-start: 0;
+  font-weight: 500;
+}
+.wo-view-price {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--ink);
+}
+.wo-view-picks {
+  display: grid;
+  justify-items: start;
+  gap: 0.25rem;
+}
+
+/* Urdu: no letter-spacing / capitals on the small headings (they break the joined script) */
+html[lang="ur"] .wo-pick-title,
+html[lang="ur"] [data-testid="web-order-confirm"] .pos-rail-title {
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+/* Read-only items: the "Customised" / "Custom deal" chip leads the parts row */
+.wo-view-line .wo-item-sub > .wo-deal-chip {
+  margin-inline-end: 0.375rem;
+}
+
+/* Deal parts: "A · B · C" — each "· part" stays together, so a wrap never leaves a dangling dot */
+.wo-part {
+  white-space: nowrap;
+}
+.wo-parts-sep {
+  color: var(--muted);
+  opacity: 0.7;
+}
+
+
+/* Right column: a fade on its bottom edge while more (payment status) is below */
+.wo-side-more {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  flex-shrink: 0;
+  height: 0;
+  margin-top: -0.75rem;
+  pointer-events: none;
+}
+.wo-side-more::before {
+  content: "";
+  position: absolute;
+  inset-inline: -0.875rem;
+  bottom: -1rem;
+  height: 2.75rem;
+  background: linear-gradient(to bottom, rgba(245, 236, 220, 0), var(--bb-cream-200) 85%);
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+.wo-side-more.is-on::before {
+  opacity: 1;
+}
+html[data-pos-theme="dark"] .wo-side-more::before {
+  background: linear-gradient(to bottom, transparent, var(--pd-sunken) 85%);
+}
+@media (prefers-reduced-motion: reduce) {
+  .wo-side-more::before {
+    transition: none;
+  }
+}
+
+/* Ready-in chips: 4 across — the number big, the unit small under it */
+.wo-ready-chip {
+  border-radius: 0.75rem;
+}
+.wo-ready-chip-label {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1.05;
+}
+.wo-ready-chip-num {
+  font-size: 1rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.wo-ready-chip-unit {
+  font-size: 0.625rem;
+  font-weight: 600;
+  opacity: 0.75;
+}
+
+/* Short screens (a 1280x800 laptop): the right column fits down to the payment hint */
+@media (min-width: 1024px) and (max-height: 820px) {
+  .wo-side-rail {
+    gap: 0.5rem;
+    padding-block: 0.625rem;
+  }
+  .wo-side-rail .pos-rail-title {
+    margin-bottom: 0.375rem;
+  }
+  .wo-side-rail .wo-ready-chip {
+    min-height: 40px;
+  }
+  .wo-side-rail .wo-input.h-11 {
+    height: 40px;
+  }
+  .wo-side-rail .pos-paystat-btn {
+    min-height: 2.5rem;
+  }
+  .wo-side-rail .wo-check {
+    margin-top: 0.375rem;
+  }
+  .wo-side-rail .wo-hint.mt-1\.5 {
+    margin-top: 0.25rem;
+  }
 }

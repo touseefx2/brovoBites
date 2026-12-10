@@ -199,7 +199,7 @@ function PiecesChips({
     .filter((n) => n <= pack && (max == null || n <= max))
     .sort((a, b) => a - b);
   return (
-    <div className="mt-2 flex flex-wrap items-center gap-1.5" dir="ltr">
+    <div className="pos-deal-row-extra mt-2 flex flex-wrap items-center gap-1.5" dir="ltr">
       <span className="pos-deal-section me-1">{label}</span>
       {counts.map((n) => (
         <button
@@ -412,6 +412,21 @@ export function DealEditorSheet({
   // a deal price under what it was, an added item under its menu price, or
   // more of the deal's own items than it comes with (free food).
   const baseTooLow = isDeal && basePrice < baseline.price;
+  // "Back to menu deal" only when there is something to go back from.
+  const atBaseline =
+    !isDeal ||
+    (basePrice === baseline.price &&
+      rows.length === baseline.rows.length &&
+      rows.every((r, i) => {
+        const b = baseline.rows[i]!;
+        return (
+          r.priceText === null &&
+          r.qty === b.qty &&
+          r.label === b.label &&
+          (r.productId ?? "") === (b.productId ?? "") &&
+          (r.variationId ?? "") === (b.variationId ?? "")
+        );
+      }));
   const lowRows = new Set(
     extraRows
       .filter((r) => {
@@ -600,7 +615,7 @@ export function DealEditorSheet({
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(360px,420px)] lg:overflow-hidden">
           {/* ① Menu photos — tap to add */}
           <section className="pos-deal-menu flex max-h-[46dvh] min-h-0 shrink-0 flex-col lg:max-h-none">
-            <div className="shrink-0 space-y-2 p-3 pb-2">
+            <div className="shrink-0 space-y-2 px-4 pt-4 pb-2">
               <p className="pos-deal-step">
                 <span className="pos-deal-step-num">1</span>
                 {t("tapToAdd")}
@@ -626,7 +641,7 @@ export function DealEditorSheet({
                 className="pos-cart-note-input"
               />
             </div>
-            <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
+            <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
               {tiles.length === 0 ? (
                 <p className="py-6 text-center text-sm text-[var(--muted)]">{t("noResults")}</p>
               ) : (
@@ -667,111 +682,127 @@ export function DealEditorSheet({
 
           {/* ② The deal — how many, price */}
           <section className="pos-deal-panel flex min-h-0 flex-col lg:overflow-y-auto">
-            <div className="space-y-3 p-3">
-              <p className="pos-deal-step">
+            <div className="space-y-3 px-4 pt-4 pb-4">
+              <p className={`pos-deal-step${isDeal ? "" : " is-solo"}`}>
                 <span className="pos-deal-step-num">2</span>
                 {t("setQtyAndPrice")}
               </p>
 
               {isDeal ? (
                 <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center justify-between gap-2 min-h-11">
                     <p className="pos-deal-section">{t("dealInside")}</p>
-                    <button
-                      type="button"
-                      className="pos-deal-link"
-                      onClick={() => {
-                        setRows(withBase(baseline.rows.map((r) => ({ ...r, id: rowId() }))));
-                        setBaseText(String(baseline.price));
-                      }}
-                    >
-                      ↺ {t("resetDeal")}
-                    </button>
+                    {atBaseline ? null : (
+                      <button
+                        type="button"
+                        className="pos-deal-link"
+                        onClick={() => {
+                          setRows(withBase(baseline.rows.map((r) => ({ ...r, id: rowId() }))));
+                          setBaseText(String(baseline.price));
+                        }}
+                      >
+                        ↺ {t("resetDeal")}
+                      </button>
+                    )}
                   </div>
-                  {dealRows.map((r) => (
-                    <div
-                      key={r.id}
-                      className={`pos-deal-row ${r.qty === 0 ? "is-removed" : ""} ${r.pack && r.qty > 0 ? "is-added" : ""}`}
-                    >
-                      <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img className="pos-deal-row-img" src={imageOf(r.productId, r.label)} alt="" />
-                        <div className="min-w-0 flex-1">
-                          <p className="pos-deal-row-name">{r.label}</p>
-                          {r.qty === 0 ? (
-                            <span className="pos-deal-removed-tag">✕ {t("removedFromDeal")}</span>
-                          ) : r.pack ? (
-                            <p className="pos-deal-row-print m-0 px-0" dir="ltr">
-                              {rowLabel(r)}
+                  {dealRows.map((r) => {
+                    // Choice part ("Chilled Drink"): the deal's options as one-tap chips under the row.
+                    const g = groupOfRow(r);
+                    const opts = g && r.qty > 0 ? g.options.filter((o) => choiceOk(o) || isRowOption(r, o)) : [];
+                    const choice =
+                      g && opts.length > 0 && !(opts.length === 1 && isRowOption(r, opts[0]!)) ? g : undefined;
+                    // Not picked yet (older order / hidden drink): the row is the part's name, no item.
+                    const unpicked = Boolean(g) && !r.productId;
+                    return (
+                      <div
+                        key={r.id}
+                        className={`pos-deal-row ${r.qty === 0 ? "is-removed" : ""} ${r.pack && r.qty > 0 ? "is-added" : ""} ${choice ? "is-choice" : ""} ${choice && unpicked ? "is-unpicked" : ""}`}
+                        data-testid={choice ? "deal-choice-row" : undefined}
+                      >
+                        <div className="pos-deal-row-main flex min-w-0 flex-1 items-center gap-2.5">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img className="pos-deal-row-img" src={imageOf(r.productId, r.label)} alt="" />
+                          <div className="min-w-0 flex-1">
+                            {g && !unpicked ? <p className="pos-deal-section pos-deal-row-eyebrow">{g.label}</p> : null}
+                            <p className="pos-deal-row-name">
+                              {choice && unpicked ? t("dealChooseNeeded").replace("{label}", choice.label) : r.label}
                             </p>
+                            {r.qty === 0 ? (
+                              <span className="pos-deal-removed-tag">✕ {t("removedFromDeal")}</span>
+                            ) : r.pack ? (
+                              <p className="pos-deal-row-print m-0 px-0" dir="ltr">
+                                {rowLabel(r)}
+                              </p>
+                            ) : null}
+                          </div>
+                          {r.qty === 0 ? (
+                            <button
+                              type="button"
+                              className="pos-deal-putback"
+                              onClick={() => setRow(r.id, { qty: r.baseQty || r.pack || 1 })}
+                            >
+                              ↺ {t("putBackInDeal")}
+                            </button>
+                          ) : !r.pack ? (
+                            <Stepper
+                              qty={r.qty}
+                              min={0}
+                              max={canLowerPrices ? undefined : r.baseQty}
+                              onChange={(q) => setQty(r.id, q)}
+                            />
                           ) : null}
                         </div>
-                        {r.qty === 0 ? (
-                          <button
-                            type="button"
-                            className="pos-deal-putback"
-                            onClick={() => setRow(r.id, { qty: r.baseQty || r.pack || 1 })}
-                          >
-                            ↺ {t("putBackInDeal")}
-                          </button>
-                        ) : !r.pack ? (
-                          <Stepper
-                            qty={r.qty}
-                            min={0}
-                            max={canLowerPrices ? undefined : r.baseQty}
-                            onChange={(q) => setQty(r.id, q)}
-                          />
-                        ) : null}
-                      </div>
-                      {(() => {
-                        // Choice part: its other options as quick chips (switch the drink in place).
-                        const g = r.qty > 0 ? groupOfRow(r) : undefined;
-                        if (!g) return null;
-                        const opts = g.options.filter((o) => choiceOk(o) || isRowOption(r, o));
-                        if (opts.length === 0 || (opts.length === 1 && isRowOption(r, opts[0]!))) return null;
-                        return (
-                          <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                            <span className="pos-deal-section me-1">{g.label}</span>
+                        {choice ? (
+                          <div className="pos-deal-row-extra pos-deal-choice" role="radiogroup" aria-label={choice.label}>
                             {opts.map((o) => {
                               const on = isRowOption(r, o);
                               return (
                                 <button
                                   key={`${o.productId}|${o.variationId ?? ""}`}
                                   type="button"
-                                  className={`pos-deal-pcs is-size ${on ? "is-active" : ""}`}
-                                  aria-pressed={on}
-                                  onClick={() => switchChoice(r.id, g.label, o)}
+                                  role="radio"
+                                  aria-checked={on}
+                                  title={o.label}
+                                  data-testid="deal-choice-opt"
+                                  className={`pos-deal-pcs is-size is-choice ${on ? "is-active" : ""}`}
+                                  onClick={() => switchChoice(r.id, choice.label, o)}
                                 >
-                                  {o.label}
+                                  {on ? (
+                                    <svg className="pos-deal-choice-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M20 6 9 17l-5-5" /></svg>
+                                  ) : null}
+                                  <span className="truncate">{o.label}</span>
                                 </button>
                               );
                             })}
                           </div>
-                        );
-                      })()}
-                      {r.pack && r.qty > 0 ? (
-                        <>
-                          <PiecesChips
-                            row={r}
-                            label={t("pieces")}
-                            max={canLowerPrices ? undefined : r.baseQty}
-                            onPick={(n) => setQty(r.id, n)}
-                          />
-                          <div className="mt-2">
-                            <Stepper
-                              qty={r.qty}
-                              min={0}
+                        ) : null}
+                        {r.pack && r.qty > 0 ? (
+                          <>
+                            <PiecesChips
+                              row={r}
+                              label={t("pieces")}
                               max={canLowerPrices ? undefined : r.baseQty}
-                              unit="pcs"
-                              onChange={(q) => setQty(r.id, q)}
+                              onPick={(n) => setQty(r.id, n)}
                             />
-                          </div>
-                        </>
-                      ) : null}
-                    </div>
-                  ))}
+                            <div className="pos-deal-row-extra mt-2">
+                              <Stepper
+                                qty={r.qty}
+                                min={0}
+                                max={canLowerPrices ? undefined : r.baseQty}
+                                unit="pcs"
+                                onChange={(q) => setQty(r.id, q)}
+                              />
+                            </div>
+                          </>
+                        ) : null}
+                      </div>
+                    );
+                  })}
                   <div className="pos-deal-row">
-                    <p className="pos-deal-row-name min-w-0 flex-1">{t("dealPrice")}</p>
+                    <div className="min-w-0 flex-1">
+                      <p className="pos-deal-row-name">{t("dealPrice")}</p>
+                      <p className="pos-deal-row-hint">{t("dealPriceHint")}</p>
+                    </div>
                     <MoneyInput
                       value={baseText}
                       onChange={setBaseText}
@@ -783,10 +814,10 @@ export function DealEditorSheet({
               ) : null}
 
               <div className="space-y-2">
-                {isDeal ? <p className="pos-deal-section">{t("addedItems")}</p> : null}
+                {isDeal ? <p className="pos-deal-section pos-deal-section-split">{t("addedItems")}</p> : null}
                 {extraRows.length === 0 ? (
                   <div className="pos-deal-empty">
-                    <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M9 11V5a2 2 0 0 1 4 0v6" /><path d="M13 9a2 2 0 0 1 4 0v3" /><path d="M17 11a2 2 0 0 1 4 0v4a7 7 0 0 1-7 7h-1a7 7 0 0 1-6-3.4L4 14.5a2 2 0 0 1 3.4-2.1L9 15" /></svg>
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M9 11V5a2 2 0 0 1 4 0v6" /><path d="M13 9a2 2 0 0 1 4 0v3" /><path d="M17 11a2 2 0 0 1 4 0v4a7 7 0 0 1-7 7h-1a7 7 0 0 1-6-3.4L4 14.5a2 2 0 0 1 3.4-2.1L9 15" /></svg>
                     <span>{t("customDealEmpty")}</span>
                   </div>
                 ) : null}
@@ -871,6 +902,13 @@ export function DealEditorSheet({
               <p className="pos-cart-total-amount" dir="ltr">
                 {formatPkr(unitPrice)}
               </p>
+              {isDeal && unitPrice !== money(product!.basePrice) ? (
+                <p className="pos-deal-foot-hint">
+                  {t("dealMenuPrice")
+                    .split("{price}")
+                    .flatMap((txt, i) => (i ? [<bdi key={i} dir="ltr">{formatPkr(product!.basePrice)}</bdi>, txt] : [txt]))}
+                </p>
+              ) : null}
             </div>
             <div className="grid w-full grid-cols-[2fr_3fr] gap-2 sm:flex sm:w-auto">
               <button type="button" className="btn btn-ghost min-h-14 sm:min-w-[8rem]" onClick={onClose}>

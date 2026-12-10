@@ -1423,7 +1423,7 @@ test.describe("web orders", () => {
     await expect(lines).toHaveCount(2);
     await expect(line(DEAL).getByTestId("wo-edit-customised-chip")).toBeVisible();
     await expect(line(DEAL)).toContainText("No Regular Bottle");
-    await expect(line(DEAL)).toContainText("1x Fries (Half)");
+    await expect(line(DEAL)).toContainText("Fries (Half)");
     await expect(dlg.getByTestId("wo-edited-chip")).toBeVisible();
 
     // A custom deal: Classic Zinger + Mexican Sandwich, the sandwich at 320 → Rs 700.

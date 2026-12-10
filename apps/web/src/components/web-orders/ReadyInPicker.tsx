@@ -37,6 +37,18 @@ function fromMinutes(min: number): { text: string; unit: Unit } {
   return min >= 60 && min % 60 === 0 ? { text: String(min / 60), unit: "h" } : { text: String(min), unit: "min" };
 }
 
+/** "10 min" → a big "10" over a small "min": four chips fit across the narrow column. */
+function ReadyChipLabel({ text }: { text: string }) {
+  const m = /^(\d+)\s+(\S+)$/.exec(text.trim());
+  if (!m) return <span className="text-xs leading-tight">{text}</span>;
+  return (
+    <span className="wo-ready-chip-label" aria-hidden>
+      <span className="wo-ready-chip-num">{m[1]}</span>
+      <span className="wo-ready-chip-unit">{m[2]}</span>
+    </span>
+  );
+}
+
 export function ReadyInPicker({
   value,
   onChange,
@@ -117,7 +129,7 @@ export function ReadyInPicker({
   return (
     <section data-testid="wo-ready">
       <p className="pos-rail-title mb-2 text-center">{t("woReadyIn")}</p>
-      <div className="grid grid-cols-4 gap-1.5 lg:grid-cols-3">
+      <div className="grid grid-cols-4 gap-1.5">
         {WEB_ORDER_READY_MINUTES.map((m) => {
           const on = !custom && value === m;
           return (
@@ -127,13 +139,14 @@ export function ReadyInPicker({
               aria-pressed={on}
               disabled={disabled}
               data-testid={`wo-ready-${m}`}
-              className={`pos-opt min-h-11 px-1 text-sm font-bold disabled:opacity-60 ${on ? "is-active" : ""}`}
+              aria-label={formatReadyIn(m, t)}
+              className={`pos-opt wo-ready-chip min-h-11 px-0.5 font-bold disabled:opacity-60 ${on ? "is-active" : ""}`}
               onClick={() => {
                 setCustom(false);
                 onChange(m);
               }}
             >
-              {formatReadyIn(m, t)}
+              <ReadyChipLabel text={formatReadyIn(m, t)} />
             </button>
           );
         })}
@@ -144,7 +157,7 @@ export function ReadyInPicker({
           aria-controls={panelId}
           disabled={disabled}
           data-testid="wo-ready-other"
-          className={`pos-opt col-span-2 min-h-11 px-1 text-sm font-bold disabled:opacity-60 lg:col-span-3 ${custom ? "is-active" : ""}`}
+          className={`pos-opt wo-ready-chip col-span-2 min-h-11 px-1 text-sm font-bold disabled:opacity-60 ${custom ? "is-active" : ""}`}
           onClick={openOther}
         >
           {t("woReadyOther")}

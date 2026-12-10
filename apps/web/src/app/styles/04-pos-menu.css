@@ -1124,8 +1124,8 @@ html[lang="ur"] .pos-dialog-title {
 }
 .pos-deal-close {
   display: inline-flex;
-  width: 48px;
-  height: 48px;
+  width: 44px;
+  height: 44px;
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
@@ -1142,27 +1142,33 @@ html[lang="ur"] .pos-dialog-title {
   align-items: center;
   gap: 0.5rem;
   margin: 0;
-  font-size: 1rem;
+  font-size: 0.9375rem;
   font-weight: 800;
+  line-height: 24px;
   color: var(--bb-ink);
+}
+/* Custom deal: nothing between "2 How many & price" and the first row — give it air
+   (the unlayered `margin: 0` above beats Tailwind's space-y). */
+.pos-deal-step.is-solo {
+  margin-bottom: 0.75rem;
 }
 .pos-deal-step-num {
   display: inline-flex;
-  width: 28px;
-  height: 28px;
+  width: 24px;
+  height: 24px;
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
   border-radius: 999px;
   background: var(--bb-red-500);
-  font-size: 0.9375rem;
+  font-size: 0.8125rem;
   color: #fff;
 }
 .pos-deal-section {
   margin: 0;
-  font-size: 0.75rem;
+  font-size: 0.6875rem;
   font-weight: 800;
-  letter-spacing: 0.1em;
+  letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--bb-muted);
 }
@@ -1282,14 +1288,62 @@ html[lang="ur"] .pos-dialog-title {
   font-weight: 800;
   color: var(--bb-red-700);
 }
+/* A row's main line (photo · name · stepper) with any block under it
+   (.pos-deal-row-extra: choice chips, piece chips) wrapped onto its own line. */
 .pos-deal-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 0.6rem;
-  padding: 0.6rem;
+  column-gap: 0.6rem;
+  row-gap: 0;
+  min-height: 64px;
+  padding: 10px 12px;
   border: 1px solid var(--bb-cream-200);
-  border-radius: 14px;
+  border-radius: 12px;
   background: var(--bb-cream-50);
+}
+.pos-deal-row-extra {
+  flex: 1 0 100%;
+  min-width: 0;
+}
+/* "Chilled Drink" above the picked item's name. */
+.pos-deal-row-eyebrow {
+  margin-bottom: 0.1rem;
+  line-height: 1.2;
+}
+/* Choice part: its options as one-tap chips under a dashed rule. */
+.pos-deal-choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--bb-cream-300);
+}
+.pos-deal-row.is-unpicked {
+  border-color: #f59e0b;
+  box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.35);
+}
+.pos-deal-row.is-unpicked .pos-deal-row-name {
+  color: #b45309;
+}
+.pos-deal-row-hint {
+  margin: 0.1rem 0 0;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--bb-muted);
+}
+.pos-deal-section-split {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--bb-cream-200);
+}
+.pos-deal-foot-hint {
+  margin: 0.1rem 0 0;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--bb-muted);
 }
 .pos-deal-row.is-added {
   display: block;
@@ -1307,18 +1361,24 @@ html[lang="ur"] .pos-dialog-title {
   color: var(--bb-muted);
 }
 .pos-deal-row-img {
-  width: 52px;
-  height: 52px;
+  width: 48px;
+  height: 48px;
   flex-shrink: 0;
   border-radius: 10px;
   object-fit: cover;
   background: var(--bb-cream-200);
 }
 .pos-deal-row-name {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
   margin: 0;
-  font-size: 1rem;
+  font-size: 0.9375rem;
   font-weight: 700;
   line-height: 1.25;
+  overflow-wrap: anywhere;
   color: var(--bb-ink);
 }
 .pos-deal-row-name-input {
@@ -1415,7 +1475,7 @@ html[lang="ur"] .pos-dialog-title {
   flex-direction: column;
   align-items: center;
   gap: 0.5rem;
-  padding: 1.5rem 1rem;
+  padding: 16px;
   border: 2px dashed var(--bb-cream-300);
   border-radius: 14px;
   text-align: center;
@@ -1521,6 +1581,35 @@ html[lang="ur"] .pos-dialog-title {
   min-width: 0;
   padding: 0 0.8rem;
   font-size: 0.875rem;
+}
+.pos-deal-pcs.is-choice {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  padding: 0 14px;
+  border-radius: 999px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+/* A picked drink: the same brown + mustard as the web order's pick chips (light theme);
+   numeric piece chips keep their red. Dark: 08-pos-theme.css. */
+.pos-deal-pcs.is-choice.is-active {
+  border-color: var(--bb-brown-900);
+  background: linear-gradient(180deg, var(--bb-brown-800) 0%, var(--bb-brown-900) 100%);
+  color: var(--bb-mustard-500);
+}
+.pos-deal-choice-check {
+  flex-shrink: 0;
+  margin-inline-end: 6px;
+}
+.pos-deal-pcs:focus-visible {
+  outline: 2px solid var(--bb-red-700);
+  outline-offset: 2px;
+}
+/* Urdu has no capitals: no tracking / uppercase on the small labels. */
+html[lang="ur"] :is(.pos-deal-section, .pos-size-eyebrow) {
+  letter-spacing: 0;
+  text-transform: none;
 }
 .pos-deal-money.is-invalid input {
   border-color: var(--danger);
