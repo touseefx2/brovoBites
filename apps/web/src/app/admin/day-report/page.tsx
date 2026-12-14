@@ -7,6 +7,7 @@ import {
   businessDayHoursFromSettings,
   endOfBusinessDay,
   formatPkr,
+  money,
   shiftBusinessDateKey,
   startOfBusinessDay,
   startOfBusinessMonthKey,
@@ -237,6 +238,8 @@ export default function DayReportPage() {
       }),
     [orders, paidOrders, expenses, rangeFrom, rangeTo, dayHours, staffFilter, branchNameById],
   );
+  // Cash basis: a sale still payment pending is not in hand; old bills paid in the period are.
+  const netInHand = money(report.netProfit - report.pendingSales + report.collected.total);
 
   const datePresets: { id: DatePreset; label: string }[] = [
     { id: "today", label: t("dateToday") },
@@ -361,7 +364,14 @@ export default function DayReportPage() {
               <div className="bg-white p-4">
                 <p className="text-xs font-medium text-[var(--muted)]">{t("totalSales")}</p>
                 <p className="mt-1 text-xl font-bold text-[var(--gold-deep)]" dir="ltr">{formatPkr(report.totalSales)}</p>
-                <p className="mt-1 text-xs text-[var(--muted)]">{report.totalOrders} {t("orders").toLowerCase()}</p>
+                {/* Every order of the day — payment pending included. */}
+                <p className="mt-1 text-xs text-[var(--muted)]" data-testid="report-day-total-line">
+                  {rangeFrom != null && rangeFrom === rangeTo
+                    ? t("reportDayTotalLine")
+                        .replace("{n}", String(report.totalOrders))
+                        .replace("{amount}", formatPkr(report.pendingSales))
+                    : `${report.totalOrders} ${t("orders").toLowerCase()} · ${t("reportInclPending").replace("{amount}", formatPkr(report.pendingSales))}`}
+                </p>
               </div>
               <div className="bg-white p-4">
                 <p className="flex items-center gap-2 text-xs font-medium text-[var(--muted)]">
@@ -468,6 +478,14 @@ export default function DayReportPage() {
                 <p className={`mt-1 text-xl font-bold ${report.netProfit >= 0 ? "text-green-600" : "text-red-600"}`} dir="ltr">
                   {report.netProfit >= 0 ? "" : "−"}{formatPkr(Math.abs(report.netProfit))}
                 </p>
+              </div>
+              {/* Cash basis: pending not in hand yet; old bills paid in the period are. */}
+              <div className="bg-white p-4" data-testid="report-net-in-hand">
+                <p className="text-xs font-medium text-[var(--muted)]">{t("reportNetInHand")}</p>
+                <p className={`mt-1 text-xl font-bold ${netInHand >= 0 ? "text-green-600" : "text-red-600"}`} dir="ltr">
+                  {netInHand >= 0 ? "" : "−"}{formatPkr(Math.abs(netInHand))}
+                </p>
+                <p className="mt-1 text-xs text-[var(--muted)]">{t("reportNetInHandHint")}</p>
               </div>
             </div>
           </section>

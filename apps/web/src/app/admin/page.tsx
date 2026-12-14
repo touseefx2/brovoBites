@@ -8,6 +8,7 @@ import type { Expense, Order, ShopSettings } from "@bravobites/domain";
 import {
   businessDateKey,
   businessDayHoursFromSettings,
+  collectedBills,
   endOfBusinessDay,
   formatPkr,
   openingOfBusinessDay,
@@ -35,6 +36,7 @@ import {
   fetchOrderTotalsBetween,
   onExpensesSnapshot,
   onOrdersSnapshot,
+  onPaidInRangeSnapshot,
   onSettingsSnapshot,
   onUnpaidOrdersSnapshot,
 } from "@/lib/firestore";
@@ -578,6 +580,23 @@ function AdminDashboardPage() {
     );
     return () => unsubs.forEach((u) => u());
   }, [branchKey]);
+  // Credit sales of earlier days paid today — "Old bills collected" (money in, not today's sales).
+  const todayFromIso = hoursKnown ? startOfBusinessDay(todayKey, dayHours).toISOString() : "";
+  const todayToIso = hoursKnown ? endOfBusinessDay(todayKey, dayHours).toISOString() : "";
+  const [paidToday, setPaidToday] = useState<Order[]>([]);
+  useEffect(() => {
+    const ids = branchKey ? branchKey.split(",") : [];
+    setPaidToday([]);
+    if (ids.length === 0 || !todayFromIso) return;
+    const byBranch = new Map<string, Order[]>();
+    const unsubs = ids.map((id) =>
+      onPaidInRangeSnapshot(id, todayFromIso, todayToIso, (list) => {
+        byBranch.set(id, list);
+        setPaidToday(Array.from(byBranch.values()).flat());
+      }),
+    );
+    return () => unsubs.forEach((u) => u());
+  }, [branchKey, todayFromIso, todayToIso]);
   const unpaidAllAmount = unpaidAll.reduce((s, o) => s + Math.max(0, o.total - (o.refundAmount ?? 0)), 0);
 
   // Expenses: the dashboard only shows today's.
@@ -811,6 +830,17 @@ function AdminDashboardPage() {
   }, [expenses, todayKey]);
 
   const todayNet = money(todaySales - todayExpenses - todayRefunds);
+  const todayCollected = useMemo(
+    () =>
+      collectedBills(
+        [paidToday, orders],
+        startOfBusinessDay(todayKey, dayHours),
+        endOfBusinessDay(todayKey, dayHours),
+      ),
+    [paidToday, orders, todayKey, dayHours],
+  );
+  // Cash basis: today's pending sales are not in hand yet; old bills paid today are.
+  const todayInHand = money(todayNet - todayUnpaid + todayCollected.total);
 
   const branchStats = useMemo(() => {
     const start = startOfBusinessDay(todayKey, dayHours);
@@ -1010,6 +1040,11 @@ function AdminDashboardPage() {
                     <span className="dash-brand-chip" dir="ltr">
                       {t("avgOrderValue")}: {formatPkr(avgOrder)}
                     </span>
+                    {todayUnpaid > 0 ? (
+                      <span className="dash-brand-chip" data-testid="dash-incl-pending">
+                        {t("reportInclPending").replace("{amount}", formatPkr(todayUnpaid))}
+                      </span>
+                    ) : null}
                   </>
                 )}
               </div>
@@ -1071,6 +1106,29 @@ function AdminDashboardPage() {
                   {todayNet >= 0 ? "" : "−"}
                   {formatPkr(Math.abs(todayNet))}
                 </p>
+                {todayUnpaid > 0 || todayCollected.total > 0 ? (
+                  <div className="dash-kpi-sub" data-testid="dash-net-in-hand">
+                    {todayUnpaid > 0 ? (
+                      <p className="dash-kpi-line">
+                        <span>− {t("paymentUnpaid")} ({todayUnpaidCount})</span>
+                        <span dir="ltr">{formatPkr(todayUnpaid)}</span>
+                      </p>
+                    ) : null}
+                    {todayCollected.total > 0 ? (
+                      <p className="dash-kpi-line" title={t("reportOldBillsShort")}>
+                        <span>+ {t("oldBillsCollected")} ({todayCollected.orders.length})</span>
+                        <span dir="ltr">{formatPkr(todayCollected.total)}</span>
+                      </p>
+                    ) : null}
+                    <p className="dash-kpi-line is-total">
+                      <span>= {t("reportNetInHand")}</span>
+                      <strong dir="ltr">
+                        {todayInHand < 0 ? "−" : ""}
+                        {formatPkr(Math.abs(todayInHand))}
+                      </strong>
+                    </p>
+                  </div>
+                ) : null}
               </div>
               <p className="dash-kpi-foot-note">{t("todayNetHint")}</p>
             </div>

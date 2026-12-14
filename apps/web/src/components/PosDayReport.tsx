@@ -1202,6 +1202,13 @@ function SummaryTab({
                   </div>
                 ))}
               </div>
+              {report.totalOrders > 0 ? (
+                <p className="mt-2 max-w-xl text-[12px] text-stone-500" style={NUM} data-testid="report-day-total-line">
+                  {t("reportDayTotalLine")
+                    .replace("{n}", String(report.totalOrders))
+                    .replace("{amount}", formatPkr(report.pendingSales))}
+                </p>
+              ) : null}
               {/* Website orders: the online share — already inside the sales above (Pickup / Delivery). */}
               {report.webSales.orders > 0 ? (
                 <p
@@ -1236,7 +1243,7 @@ function SummaryTab({
             />
             <div className="relative flex items-center justify-between gap-3">
               <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#f0b028]">{t("reportNetInHand")}</p>
-              {netSales > 0 ? (
+              {netSales > 0 && netInHand >= 0 && netInHand <= netSales ? (
                 <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-semibold text-stone-200" style={NUM}>
                   <span dir="ltr">{keptPct}%</span> {t("reportKept")}
                 </span>
@@ -1269,13 +1276,6 @@ function SummaryTab({
                 </span>
                 <span className="font-semibold text-white" dir="ltr">{formatPkr(netSales)}</span>
               </div>
-              <div className="flex items-center justify-between gap-3 text-stone-300">
-                <span className="flex items-center gap-2">
-                  <span className="h-2 w-2 rounded-full bg-rose-400" aria-hidden />
-                  {t("totalExpenses")} ({report.dayExpenses.length})
-                </span>
-                <span className="font-semibold text-white" dir="ltr">−{formatPkr(report.totalExpenses)}</span>
-              </div>
               {report.pendingSales > 0 ? (
                 <div className="flex items-center justify-between gap-3 text-stone-300">
                   <span className="flex items-center gap-2">
@@ -1289,11 +1289,21 @@ function SummaryTab({
                 <div className="flex items-center justify-between gap-3 text-stone-300">
                   <span className="flex items-center gap-2">
                     <span className="h-2 w-2 rounded-full bg-emerald-400" aria-hidden />
-                    {t("oldBillsCollected")} ({report.collected.orders.length})
+                    <span>
+                      {t("oldBillsCollected")} ({report.collected.orders.length})
+                      <span className="block text-[11px] text-stone-400">{t("reportOldBillsShort")}</span>
+                    </span>
                   </span>
                   <span className="font-semibold text-white" dir="ltr">+{formatPkr(report.collected.total)}</span>
                 </div>
               ) : null}
+              <div className="flex items-center justify-between gap-3 text-stone-300">
+                <span className="flex items-center gap-2">
+                  <span className="h-2 w-2 rounded-full bg-rose-400" aria-hidden />
+                  {t("totalExpenses")} ({report.dayExpenses.length})
+                </span>
+                <span className="font-semibold text-white" dir="ltr">−{formatPkr(report.totalExpenses)}</span>
+              </div>
             </div>
           </div>
         </div>
