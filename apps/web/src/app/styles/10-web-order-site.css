@@ -888,8 +888,8 @@ html[dir="rtl"] .landing .wo-logout-icon {
   padding-block: 1.5rem;
 }
 
-/* ───────────── Floating basket (bottom-end corner; a bottom bar on phones with items) ───────────── */
-/* Room under the footer so the basket / the phones' bar never covers its last line. */
+/* ───────────── Floating basket (bottom-end corner, every screen size) ───────────── */
+/* Room under the footer so the basket never covers its last line. */
 .landing .wo-basket-spacer {
   height: calc(88px + env(safe-area-inset-bottom, 0px));
   background: var(--bb-brown-950);
@@ -1042,12 +1042,6 @@ html[dir="rtl"] .landing .wo-basket-wrap {
   box-shadow: 0 3px 8px rgba(0, 0, 0, 0.45);
 }
 
-/* "View basket" and the arrow: only in the phones' bar (below). */
-.landing .wo-basket-bar-label,
-.landing .wo-basket-bar-arrow {
-  display: none;
-}
-
 @media (min-width: 768px) {
   .landing .wo-basket-wrap {
     bottom: calc(1.5rem + env(safe-area-inset-bottom, 0px));
@@ -1064,9 +1058,9 @@ html[dir="rtl"] .landing .wo-basket-wrap {
   }
 }
 
-/* Phones. Empty (and over the size sheet) the basket is a smaller bucket in the
-   corner: the first Add flies into it, and outside the order hours the item
-   bounces off it. Over the size sheet it sits beside the shortened Done button. */
+/* Phones: the same bucket and price tag as on desktop, a little smaller — every
+   Add flies into it, and outside the order hours the item bounces off it. Over
+   the size sheet it sits beside the shortened Done button. */
 @media (max-width: 767px) {
   .landing .wo-basket {
     --wo-basket-size: 52px;
@@ -1077,104 +1071,6 @@ html[dir="rtl"] .landing .wo-basket-wrap {
   /* (There the count on the bucket is enough: a wide price tag would reach the Done button.) */
   .landing .wo-basket-wrap.is-raised .wo-basket-total {
     display: none;
-  }
-
-  /* With items: a full-width bar at the bottom — [bucket + count] View basket … Rs total →
-     (mirrored in Urdu; the total is its own LTR run). Opaque, and the whole strip
-     takes taps, so nothing under it is tapped by mistake. */
-  .landing .wo-basket-wrap.has-items:not(.is-raised) {
-    inset-inline: 0;
-    bottom: 0;
-    padding: 0.5rem max(0.75rem, env(safe-area-inset-right, 0px)) calc(0.5rem + env(safe-area-inset-bottom, 0px))
-      max(0.75rem, env(safe-area-inset-left, 0px));
-    border-top: 1px solid var(--landing-cream-14);
-    background: var(--bb-brown-950);
-    box-shadow: 0 -10px 24px rgba(0, 0, 0, 0.35);
-    pointer-events: auto;
-    /* Opacity only: the first Add's flight aims at the bucket as the bar appears. */
-    animation: wo-fade 0.2s var(--bb-ease-out) both;
-  }
-  .landing .wo-basket-wrap.has-items:not(.is-raised) .wo-basket {
-    --wo-basket-size: 44px;
-    pointer-events: auto;
-    display: flex;
-    align-items: center;
-    gap: 0.65rem;
-    width: 100%;
-    min-height: 56px;
-    padding-block: 0.375rem;
-    padding-inline: 0.375rem 1rem;
-    border-radius: 14px;
-    background: var(--bb-primary);
-    color: var(--bb-on-primary);
-    box-shadow: var(--bb-sticker-shadow);
-    animation: none;
-    transition: background-color 0.15s var(--bb-ease-out);
-  }
-  .landing .wo-basket-wrap.has-items:not(.is-raised) .wo-basket:hover {
-    background: var(--bb-primary-hover);
-  }
-  .landing .wo-basket-wrap.has-items:not(.is-raised) .wo-basket:focus-visible {
-    outline: 3px solid var(--bb-mustard-400);
-    outline-offset: 2px;
-  }
-  .landing .wo-basket-wrap.has-items:not(.is-raised) .wo-basket:focus-visible .wo-basket-circle {
-    outline: none;
-  }
-  /* The bucket on a dark disc, so the red bucket reads on the red bar. */
-  .landing .wo-basket-wrap.has-items:not(.is-raised) .wo-basket-circle {
-    flex: none;
-    border-radius: 50%;
-    background: var(--bb-brown-950);
-  }
-  .landing .wo-basket-wrap.has-items:not(.is-raised) .wo-basket-art {
-    inset: 3px 4px 5px;
-    width: auto;
-    height: auto;
-    filter: none;
-  }
-  .landing .wo-basket-wrap.has-items:not(.is-raised) .wo-basket-disc {
-    top: 62%;
-    width: 50%;
-  }
-  .landing .wo-basket-wrap.has-items:not(.is-raised) .wo-basket-count {
-    font-size: 0.875rem;
-  }
-  .landing .wo-basket-wrap.has-items:not(.is-raised) .wo-basket-bar-label {
-    display: block;
-    flex: 1 1 auto;
-    min-width: 0;
-    overflow: hidden;
-    text-align: start;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-size: 1rem;
-    font-weight: 800;
-    line-height: 1.3;
-  }
-  .landing .wo-basket-wrap.has-items:not(.is-raised) .wo-basket-total {
-    position: static;
-    flex: none;
-    transform: none;
-    height: auto;
-    padding: 0;
-    border: 0;
-    border-radius: 0;
-    background: none;
-    box-shadow: none;
-    color: inherit;
-    font-size: 1rem;
-    font-weight: 900;
-    line-height: 1.3;
-  }
-  .landing .wo-basket-wrap.has-items:not(.is-raised) .wo-basket-bar-arrow {
-    display: block;
-    flex: none;
-    width: 20px;
-    height: 20px;
-  }
-  html[dir="rtl"] .landing .wo-basket-wrap.has-items:not(.is-raised) .wo-basket-bar-arrow {
-    transform: scaleX(-1);
   }
 }
 

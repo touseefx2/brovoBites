@@ -722,16 +722,9 @@ test.describe("web orders", () => {
       expect(await flyersSeen(page)).toBe(1);
       await expect(b).toHaveAttribute("aria-label", "Basket, 2 items");
       await expect(page.getByTestId("wo-basket-total")).toContainText("980");
-      if (view === "mobile") {
-        // Phones with items: a full-width bar at the bottom — bucket + count, "View basket", the total (16px).
-        expect((await b.boundingBox())!.width).toBeGreaterThan(page.viewportSize()!.width * 0.85);
-        await expect(b.locator(".wo-basket-bar-label")).toHaveText("View basket");
-        await expect(page.getByTestId("wo-basket-total")).toHaveCSS("font-size", "16px");
-      } else {
-        // Wide screens keep the bucket with its price tag.
-        await expect(b.locator(".wo-basket-bar-label")).toBeHidden();
-        expect((await b.boundingBox())!.width).toBeLessThan(100);
-      }
+      // Every screen keeps the bucket with its price tag (phones too: the Add flies into it).
+      expect((await b.boundingBox())!.width).toBeLessThan(100);
+      await expect(page.getByTestId("wo-basket-total")).toBeVisible();
       await page.screenshot({ path: basketShot(`${view}-2-landing-2-items-menu`) });
       await page.evaluate(() => window.scrollTo(0, 0));
       await page.waitForTimeout(300);
@@ -843,18 +836,8 @@ test.describe("web orders", () => {
       await page.waitForTimeout(800);
       const box = (await basket(page).boundingBox())!;
       const vw = page.viewportSize()!.width;
-      if (view === "mobile") {
-        // Phones: the bar, mirrored — the bucket with the count on the right, the total on the left.
-        expect(box.width).toBeGreaterThan(vw * 0.85);
-        await expect(basket(page).locator(".wo-basket-bar-label")).toHaveText("ٹوکری دیکھیں");
-        const bucket = (await basket(page).locator(".wo-basket-circle").boundingBox())!;
-        const total = (await page.getByTestId("wo-basket-total").boundingBox())!;
-        expect(bucket.x).toBeGreaterThan(vw / 2);
-        expect(total.x + total.width).toBeLessThan(vw / 2);
-      } else {
-        // Wide screens: the bucket, in the bottom-left corner.
-        expect(box.x + box.width / 2).toBeLessThan(vw / 2);
-      }
+      // Every screen: the bucket, in the bottom-left corner (mirrored).
+      expect(box.x + box.width / 2).toBeLessThan(vw / 2);
       await page.screenshot({ path: basketShot(`${view}-7-urdu-rtl-menu`) });
       await page.evaluate(() => window.scrollTo(0, 0));
       await page.waitForTimeout(300);
