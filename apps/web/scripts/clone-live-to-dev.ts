@@ -98,12 +98,16 @@ type DocEntry = { path: string; data: DocumentData };
  *  - the owner report email: DEV's (off) — else DEV mails a 2nd daily report;
  *  - the branch address text: DEV's ("G12"); LIVE's pin and the rest are copied;
  *  - web ordering settings LIVE doesn't have yet (DEV tests web ordering);
- *  - DEV's web-push key (LIVE has none).
+ *  - DEV's web-push key (LIVE has none);
+ *  - Slice Juice, added in DEV for inventory tests (owner's choice, 15 Dec 2026):
+ *    its product and its stock item (LIVE has neither).
  */
 const KEEP_DEV: { path: RegExp; keep: "doc" | "missingFields" | readonly string[] }[] = [
   { path: /^users\/[^/]+$/, keep: "doc" },
   { path: /^privateSettings\/ownerReport$/, keep: "doc" },
   { path: /^serverState\/webPushVapid$/, keep: "doc" },
+  { path: /^products\/prod_slicejuice$/, keep: "doc" },
+  { path: /^inventory\/main__prod_slicejuice$/, keep: "doc" },
   { path: /^branches\/main$/, keep: ["address"] },
   { path: /^settings\/shop$/, keep: "missingFields" },
 ];
