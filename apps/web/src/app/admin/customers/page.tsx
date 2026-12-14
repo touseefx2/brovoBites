@@ -7,6 +7,7 @@ import {
   customerKpis,
   formatPhone,
   formatPkr,
+  phoneKey,
   searchCustomers,
   startOfBusinessDay,
   startOfBusinessMonthKey,
@@ -20,7 +21,7 @@ import { shopNow } from "@/lib/shop-clock";
 import { LoadError, PageSpinner } from "@/components/Loading";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { CustomerDetailSheet, shopDate } from "@/components/CustomerDetailSheet";
-import { manageCustomer, onCustomersSnapshot } from "@/lib/customers";
+import { CustomerExistsError, customerWithPhone, manageCustomer, onCustomersSnapshot } from "@/lib/customers";
 import { onSettingsSnapshot } from "@/lib/firestore";
 
 type Segment = "all" | "repeat" | "once" | "new";
@@ -47,6 +48,7 @@ export default function CustomersPage() {
   const [recountOpen, setRecountOpen] = useState(false);
   const [recountBusy, setRecountBusy] = useState(false);
   const [recountMsg, setRecountMsg] = useState<string | null>(null);
+  const [addOpen, setAddOpen] = useState(false);
 
   useEffect(() => {
     if (!profile) return;
@@ -71,7 +73,7 @@ export default function CustomersPage() {
   const kpis = useMemo(() => customerKpis(all, monthStartIso), [all, monthStartIso]);
 
   const list = useMemo(() => {
-    let rows = query.trim() ? searchCustomers(all, query, 1000) : all.filter((c) => c.orderCount > 0 || c.note);
+    let rows = query.trim() ? searchCustomers(all, query, 1000) : all.filter((c) => c.orderCount > 0 || c.note || c.name);
     rows = rows.filter((c) =>
       segment === "repeat"
         ? c.orderCount >= 2
@@ -132,9 +134,20 @@ export default function CustomersPage() {
           <p className="admin-page-sub">{t("customersHint")}</p>
         </div>
         {isOwner ? (
-          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setRecountOpen(true)} disabled={recountBusy}>
-            {t("customersRecount")}
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => setAddOpen(true)}
+              disabled={customers === null}
+              data-testid="customer-add-open"
+            >
+              + {t("customerAdd")}
+            </button>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setRecountOpen(true)} disabled={recountBusy}>
+              {t("customersRecount")}
+            </button>
+          </div>
         ) : null}
       </div>
       {recountMsg ? <p className="mb-3 rounded-xl bg-white px-3 py-2 text-sm text-stone-700 ring-1 ring-stone-200">{recountMsg}</p> : null}
@@ -240,6 +253,18 @@ export default function CustomersPage() {
           user={profile}
           settings={settings}
           onClose={() => setSelectedId(null)}
+          onOpenCustomer={setSelectedId}
+        />
+      ) : null}
+
+      {addOpen ? (
+        <AddCustomerDialog
+          all={all}
+          onClose={() => setAddOpen(false)}
+          onOpen={(key) => {
+            setAddOpen(false);
+            setSelectedId(key);
+          }}
         />
       ) : null}
 
@@ -253,6 +278,159 @@ export default function CustomersPage() {
         onCancel={() => setRecountOpen(false)}
         onConfirm={() => void recount()}
       />
+    </div>
+  );
+}
+
+/**
+ * Owner: add a customer by hand (no order yet). A number that is already
+ * saved (their own or another number of theirs) can't be added again —
+ * the existing customer is offered instead.
+ */
+function AddCustomerDialog({
+  all,
+  onClose,
+  onOpen,
+}: {
+  all: Customer[];
+  onClose: () => void;
+  /** Open this customer (the one just added, or the one who already has the number). */
+  onOpen: (key: string) => void;
+}) {
+  const { t } = useLocale();
+  const [phone, setPhone] = useState("");
+  const [name, setName] = useState("");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [serverTaken, setServerTaken] = useState<{ key: string; name: string } | null>(null);
+
+  const key = phoneKey(phone);
+  const local = key ? customerWithPhone(all, key) : null;
+  const taken = local ? { key: local.id, name: local.name } : serverTaken;
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && !busy && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [busy, onClose]);
+
+  async function save() {
+    if (!key) {
+      setError(t("customerInvalidPhone"));
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await manageCustomer({ action: "add", phone: key, name: name.trim(), note: note.trim() });
+      onOpen(key);
+    } catch (e) {
+      if (e instanceof CustomerExistsError) setServerTaken(e.existing);
+      else setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-stone-950/60 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="customer-add-title"
+      onClick={(e) => e.target === e.currentTarget && !busy && onClose()}
+    >
+      <form
+        className="w-full max-w-md overflow-hidden rounded-t-2xl bg-[#fffaf3] shadow-2xl sm:rounded-2xl"
+        data-testid="customer-add"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!busy && !taken && name.trim() && key) void save();
+        }}
+      >
+        <header className="modal-dark-head flex items-start justify-between gap-3 px-4 py-4 sm:px-5">
+          <div className="min-w-0">
+            <h2 id="customer-add-title" className="text-xl font-bold text-[#fff4e8]">
+              {t("customerAdd")}
+            </h2>
+            <p className="mt-0.5 text-xs text-[#e8d5c0]">{t("customerAddHint")}</p>
+          </div>
+          <button type="button" className="btn btn-ghost btn-sm shrink-0" onClick={onClose} disabled={busy}>
+            {t("close")}
+          </button>
+        </header>
+        <div className="space-y-3 p-4 sm:p-5">
+          {error ? <p className="toast-error">{error}</p> : null}
+          <label className="block">
+            <span className="mb-1 block text-sm font-bold text-stone-800">{t("customerPhoneLabel")}</span>
+            <input
+              value={phone}
+              onChange={(e) => {
+                setPhone(e.target.value);
+                setServerTaken(null);
+                setError(null);
+              }}
+              inputMode="tel"
+              autoComplete="off"
+              dir="ltr"
+              maxLength={24}
+              autoFocus
+              placeholder={t("customerPhonePlaceholder")}
+              className="input w-full text-base tabular-nums sm:text-sm"
+              data-testid="customer-add-phone"
+            />
+          </label>
+          {taken ? (
+            <p className="flex flex-wrap items-center gap-2 rounded-xl bg-red-50 px-3 py-2 text-sm font-semibold text-red-700 ring-1 ring-red-200" data-testid="customer-add-taken">
+              <span>
+                {t("customerNumberTaken").replace("{name}", `${taken.name || t("customerNoName")} · ${formatPhone(taken.key)}`)}
+              </span>
+              <button type="button" className="text-[var(--gold-deep)] underline" onClick={() => onOpen(taken.key)}>
+                {t("customerOpenExisting")}
+              </button>
+            </p>
+          ) : null}
+          <label className="block">
+            <span className="mb-1 block text-sm font-bold text-stone-800">{t("customerNameLabel")}</span>
+            <input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              maxLength={80}
+              autoComplete="off"
+              placeholder={t("customerNamePlaceholder")}
+              className="input w-full text-base sm:text-sm"
+              data-testid="customer-add-name"
+            />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-sm font-bold text-stone-800">
+              {t("customerNoteLabel")} <span className="font-normal text-stone-400">({t("fieldOptional")})</span>
+            </span>
+            <textarea
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              maxLength={300}
+              rows={2}
+              placeholder={t("customerNotePlaceholder")}
+              className="input w-full text-sm"
+            />
+          </label>
+          <div className="flex justify-end gap-2 pt-1">
+            <button type="button" className="btn btn-ghost btn-sm" onClick={onClose} disabled={busy}>
+              {t("cancel")}
+            </button>
+            <button
+              type="submit"
+              className="btn btn-sm"
+              disabled={busy || !key || !name.trim() || Boolean(taken)}
+              data-testid="customer-add-save"
+            >
+              {busy ? t("loading") : t("customerSave")}
+            </button>
+          </div>
+        </div>
+      </form>
     </div>
   );
 }

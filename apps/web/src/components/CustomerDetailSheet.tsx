@@ -6,6 +6,7 @@ import {
   formatPhone,
   formatPkr,
   isWebSale,
+  phoneKey,
   searchCustomers,
   type AppUser,
   type Customer,
@@ -15,7 +16,13 @@ import {
 } from "@bravobites/domain";
 import { useLocale } from "@/i18n/locale-context";
 import { mapFirebaseError } from "@/lib/errors";
-import { fetchCustomerOrders, manageCustomer, saveCustomerNote } from "@/lib/customers";
+import {
+  CustomerExistsError,
+  customerWithPhone,
+  fetchCustomerOrders,
+  manageCustomer,
+  saveCustomerNote,
+} from "@/lib/customers";
 import { OrderListCard } from "@/components/OrderListCard";
 import { OrderDetailSheet } from "@/components/OrderDetailSheet";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -124,6 +131,7 @@ export function CustomerDetailSheet({
   user,
   settings,
   onClose,
+  onOpenCustomer,
 }: {
   customer: Customer;
   /** Every customer (to pick the one to merge into). */
@@ -131,6 +139,8 @@ export function CustomerDetailSheet({
   user: AppUser;
   settings: ShopSettings | null;
   onClose: () => void;
+  /** Show another customer (their number changed, or the one a typed number belongs to). */
+  onOpenCustomer?: (key: string) => void;
 }) {
   const { t, locale } = useLocale();
   const isOwner = user.role === "owner";
@@ -140,6 +150,10 @@ export function CustomerDetailSheet({
   const [ordersError, setOrdersError] = useState<string | null>(null);
   const [openOrder, setOpenOrder] = useState<Order | null>(null);
   const [name, setName] = useState(customer.name);
+  const [phone, setPhone] = useState(formatPhone(customer.id));
+  const [applyToOrders, setApplyToOrders] = useState(false);
+  const [editMsg, setEditMsg] = useState<string | null>(null);
+  const [taken, setTaken] = useState<{ key: string; name: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [mergeQuery, setMergeQuery] = useState("");
@@ -201,6 +215,44 @@ export function CustomerDetailSheet({
       after?.();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // The owner's edit: what changed, and whether the typed number is someone else's.
+  const typedKey = phoneKey(phone);
+  const phoneChanged = phone.trim() !== "" && typedKey !== customer.id;
+  const nameChanged = name.trim() !== "" && name.trim() !== customer.name;
+  const phoneOwner = phoneChanged ? customerWithPhone(all, phone) : null;
+  const numberTaken = phoneOwner && phoneOwner.id !== customer.id ? phoneOwner : null;
+  const orderCountAll = orders?.length ?? customer.orderCount;
+
+  async function saveEdit() {
+    if (phoneChanged && !typedKey) {
+      setError(t("customerInvalidPhone"));
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setEditMsg(null);
+    setTaken(null);
+    try {
+      const res = (await manageCustomer({
+        action: "edit",
+        key: customer.id,
+        ...(phoneChanged ? { phone: typedKey } : {}),
+        name: name.trim(),
+        nameChanged,
+        applyToOrders,
+      })) as { key?: string; orders?: number } | undefined;
+      const n = res?.orders ?? 0;
+      setEditMsg(n > 0 ? t("customerEditSavedOrders").replace("{n}", String(n)) : t("customerEditSaved"));
+      setApplyToOrders(false);
+      if (res?.key && res.key !== customer.id) onOpenCustomer?.(res.key);
+    } catch (e) {
+      if (e instanceof CustomerExistsError) setTaken(e.existing);
+      else setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }
@@ -334,23 +386,91 @@ export function CustomerDetailSheet({
                 <SourceLine row={nameRows[0]} />
               </div>
               {isOwner ? (
-                <div className="mt-3">
-                  <label htmlFor="customer-name" className="mb-1 block text-sm font-bold text-stone-800">
-                    {t("customerRename")}
-                  </label>
-                  <div className="flex gap-2">
-                    <input
-                      id="customer-name"
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
-                      maxLength={80}
-                      className="input min-w-0 flex-1 text-sm"
-                    />
+                <div className="mt-3 space-y-2" data-testid="customer-edit">
+                  <p className="text-sm font-bold text-stone-800">{t("customerEdit")}</p>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <label className="block min-w-0">
+                      <span className="mb-1 block text-xs font-semibold text-stone-600">{t("customerNameCard")}</span>
+                      <input
+                        id="customer-name"
+                        value={name}
+                        onChange={(e) => {
+                          setName(e.target.value);
+                          setEditMsg(null);
+                        }}
+                        maxLength={80}
+                        className="input w-full text-sm"
+                      />
+                    </label>
+                    <label className="block min-w-0">
+                      <span className="mb-1 block text-xs font-semibold text-stone-600">{t("customerPhoneEdit")}</span>
+                      <input
+                        id="customer-phone"
+                        value={phone}
+                        onChange={(e) => {
+                          setPhone(e.target.value);
+                          setEditMsg(null);
+                          setTaken(null);
+                        }}
+                        inputMode="tel"
+                        autoComplete="off"
+                        dir="ltr"
+                        maxLength={24}
+                        className="input w-full text-sm tabular-nums"
+                      />
+                    </label>
+                  </div>
+                  {numberTaken || taken ? (
+                    <p className="flex flex-wrap items-center gap-2 text-xs font-semibold text-red-700" data-testid="customer-number-taken">
+                      <span>
+                        {t("customerNumberTaken").replace(
+                          "{name}",
+                          `${numberTaken?.name || taken?.name || t("customerNoName")} · ${formatPhone(numberTaken?.id ?? taken!.key)}`,
+                        )}
+                      </span>
+                      {onOpenCustomer ? (
+                        <button
+                          type="button"
+                          className="font-semibold text-[var(--gold-deep)] underline"
+                          onClick={() => onOpenCustomer(numberTaken?.id ?? taken!.key)}
+                        >
+                          {t("customerOpenExisting")}
+                        </button>
+                      ) : null}
+                    </p>
+                  ) : null}
+                  {orderCountAll > 0 ? (
+                    <label className="flex cursor-pointer items-start gap-2 rounded-xl bg-stone-50 px-3 py-2 ring-1 ring-stone-200">
+                      <input
+                        type="checkbox"
+                        className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--gold-deep)]"
+                        checked={applyToOrders}
+                        onChange={(e) => setApplyToOrders(e.target.checked)}
+                        data-testid="customer-apply-orders"
+                      />
+                      <span className="min-w-0">
+                        <span className="block text-sm font-semibold text-stone-800">
+                          {t("customerApplyToOrders").replace("{n}", String(orderCountAll))}
+                        </span>
+                        <span className="block text-xs text-stone-500">
+                          {applyToOrders ? t("customerApplyToOrdersHint") : t("customerKeepOrdersHint")}
+                        </span>
+                      </span>
+                    </label>
+                  ) : null}
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-semibold text-emerald-700">{editMsg ?? ""}</p>
                     <button
                       type="button"
                       className="btn btn-sm shrink-0"
-                      disabled={busy || !name.trim() || name.trim() === customer.name}
-                      onClick={() => void run({ action: "rename", key: customer.id, name: name.trim() })}
+                      data-testid="customer-edit-save"
+                      disabled={
+                        busy ||
+                        !name.trim() ||
+                        Boolean(numberTaken) ||
+                        (!phoneChanged && !nameChanged && !(applyToOrders && name.trim()))
+                      }
+                      onClick={() => void saveEdit()}
                     >
                       {t("customerSave")}
                     </button>

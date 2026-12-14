@@ -44,7 +44,7 @@ export function CustomerPicker({
     if (q) return searchCustomers(customers, q, MAX_ROWS);
     // No search yet: the most recent customers first.
     return [...customers]
-      .filter((c) => c.orderCount > 0 || c.note)
+      .filter((c) => c.orderCount > 0 || c.note || c.name)
       .sort((a, b) => b.lastOrderAt.localeCompare(a.lastOrderAt))
       .slice(0, MAX_ROWS);
   }, [open, query, customers]);

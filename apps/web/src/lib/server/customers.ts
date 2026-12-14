@@ -1,6 +1,7 @@
 import { FieldValue, Timestamp, type DocumentData, type Firestore } from "firebase-admin/firestore";
 import {
   CUSTOMER_MAX_OTHER_NAMES,
+  formatPhone,
   historyMerge,
   otherNamesFor,
   phoneKey,
@@ -456,4 +457,166 @@ export async function renameCustomer(db: Firestore, rawKey: string, name: string
     );
   });
   return reconcileCustomer(db, key);
+}
+
+/** A clean name as the owner typed it ("" when blank). */
+const cleanName = (v: string | null | undefined) => (v ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
+
+/** Thrown when a number already belongs to a saved customer (the route answers 409 with it). */
+export class CustomerExistsError extends Error {
+  constructor(
+    readonly existing: { key: string; name: string },
+  ) {
+    super(`This number is already saved${existing.name ? `: ${existing.name}` : ""} (${existing.key})`);
+  }
+}
+
+/**
+ * The saved customer a number belongs to now — its own doc, the customer a merged
+ * stub points to, or the one that has it among their other numbers. null = free.
+ */
+async function customerOwning(
+  db: Firestore,
+  tx: FirebaseFirestore.Transaction,
+  key: string,
+): Promise<{ key: string; name: string } | null> {
+  const snap = await tx.get(db.collection(CUSTOMERS).doc(key));
+  const into = str(snap.data()?.mergedInto);
+  if (into) {
+    const owner = await tx.get(db.collection(CUSTOMERS).doc(into));
+    return { key: into, name: str(owner.data()?.name) };
+  }
+  if (snap.exists) return { key, name: str(snap.data()?.name) };
+  const alt = await tx.get(db.collection(CUSTOMERS).where("altPhones", "array-contains", key).limit(1));
+  const d = alt.docs[0];
+  return d ? { key: d.id, name: str(d.data().name) } : null;
+}
+
+/** Write `fields` on every order of these numbers (batches of 400). How many orders. */
+async function updateOrdersOf(
+  db: Firestore,
+  keys: readonly string[],
+  fields: (d: DocumentData) => Record<string, unknown> | null,
+): Promise<number> {
+  const list = [...new Set(keys.filter(Boolean))].slice(0, IN_MAX);
+  if (list.length === 0) return 0;
+  const snap = await db.collection("orders").where("customerKey", "in", list).get();
+  // Not marked as an order edit (updatedAt): the sale itself didn't change, only whose it is.
+  const writes = snap.docs.flatMap((d) => {
+    const data = fields(d.data());
+    return data ? [{ ref: d.ref, data }] : [];
+  });
+  for (let i = 0; i < writes.length; i += 400) {
+    const batch = db.batch();
+    for (const w of writes.slice(i, i + 400)) batch.update(w.ref, w.data);
+    await batch.commit();
+  }
+  return writes.length;
+}
+
+/**
+ * Owner: a customer typed in by hand (no order yet). Refused when the number is
+ * already someone's (their own, a merged one, or another number of theirs).
+ */
+export async function addCustomer(
+  db: Firestore,
+  input: { phone: string; name: string; note?: string },
+  by: { uid: string; name: string },
+): Promise<ReconcileResult> {
+  const key = phoneKey(input.phone);
+  if (!key) throw new Error("Not a phone number");
+  const name = cleanName(input.name);
+  if (!name) throw new Error("Enter a name");
+  const note = (input.note ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
+  const ref = db.collection(CUSTOMERS).doc(key);
+  await db.runTransaction(async (tx) => {
+    const taken = await customerOwning(db, tx, key);
+    if (taken) throw new CustomerExistsError(taken);
+    const at = new Date().toISOString();
+    tx.create(ref, {
+      phone: key,
+      name,
+      otherNames: [],
+      addresses: [],
+      orderCount: 0,
+      totalSpent: 0,
+      firstOrderAt: "",
+      lastOrderAt: "",
+      // A name the owner set: it leads until their first order (like a rename).
+      nameLocked: true,
+      ownerNames: [name],
+      ownerNameLog: [{ value: name, at }],
+      nameSetAt: at,
+      addedByHand: true,
+      addedAt: FieldValue.serverTimestamp(),
+      ...(note ? { note, noteUpdatedBy: by.uid, noteUpdatedByName: by.name, noteUpdatedAt: FieldValue.serverTimestamp() } : {}),
+    });
+  });
+  // Orders already on this number (none saved as a customer yet) count at once.
+  return reconcileCustomer(db, key);
+}
+
+/**
+ * Owner: give a customer another main number. `moveOrders`: their orders on the old
+ * number get the new one too (receipts, history) and the old number is let go;
+ * otherwise the orders stay as they are and the old number becomes one of the
+ * customer's other numbers (still counted, later sales on it count here). Refused
+ * when the new number is already another customer's (merge them instead).
+ */
+export async function changeCustomerPhone(
+  db: Firestore,
+  rawFrom: string,
+  rawTo: string,
+  moveOrders: boolean,
+): Promise<{ key: string; orders: number }> {
+  const from = phoneKey(rawFrom);
+  const to = phoneKey(rawTo);
+  if (!from || !to) throw new Error("Not a phone number");
+  if (from === to) return { key: from, orders: 0 };
+  const fromRef = db.collection(CUSTOMERS).doc(from);
+  const toRef = db.collection(CUSTOMERS).doc(to);
+  await db.runTransaction(async (tx) => {
+    const f = await tx.get(fromRef);
+    const fd = f.data();
+    if (!fd || str(fd.mergedInto)) throw new Error("Customer not found");
+    const taken = await customerOwning(db, tx, to);
+    // One of their own other numbers may become the main one.
+    if (taken && taken.key !== from) throw new CustomerExistsError(taken);
+    const oldAlts = ((fd.altPhones as unknown[]) ?? []).map(str).filter((p) => p && p !== to && p !== from);
+    const altPhones = moveOrders ? oldAlts : [from, ...oldAlts];
+    if (altPhones.length > IN_MAX - 1) throw new Error(`A customer can have at most ${IN_MAX} numbers`);
+    // Everything moves (note, hand-set names, stats — rebuilt below), under the new number.
+    const { mergedInto: _m, mergedAt: _a, ...rest } = fd;
+    void _m;
+    void _a;
+    tx.set(toRef, { ...rest, phone: to, altPhones, numberChangedAt: FieldValue.serverTimestamp() });
+    if (moveOrders) tx.delete(fromRef);
+    else tx.set(fromRef, { phone: from, mergedInto: to, mergedAt: FieldValue.serverTimestamp() });
+    // Their other numbers now point at the new one.
+    for (const old of oldAlts) tx.set(db.collection(CUSTOMERS).doc(old), { phone: old, mergedInto: to }, { merge: true });
+  });
+  const phone = formatPhone(to);
+  const orders = moveOrders
+    ? await updateOrdersOf(db, [from], () => ({ customerPhone: phone, customerKey: to }))
+    : 0;
+  // Both: a sale counted on the old number while this ran ends up in the right place.
+  await reconcileCustomers(db, [to, from]);
+  return { key: to, orders };
+}
+
+/**
+ * Owner: this name on every order of the customer (all their numbers) — receipts,
+ * order history and the customer's name from their orders all say it. How many orders.
+ */
+export async function renameCustomerOrders(db: Firestore, rawKey: string, name: string): Promise<number> {
+  const key = phoneKey(rawKey);
+  const clean = cleanName(name);
+  if (!key || !clean) return 0;
+  const data = (await db.collection(CUSTOMERS).doc(key).get()).data();
+  const keys = [key, ...((data?.altPhones as unknown[]) ?? []).map(str)];
+  const n = await updateOrdersOf(db, keys, (d) =>
+    str(d.customerName) === clean ? null : { customerName: clean, nameBy: "counter" },
+  );
+  await reconcileCustomer(db, key);
+  return n;
 }

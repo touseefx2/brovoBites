@@ -249,6 +249,14 @@ export function OrderDetailSheet({
         : null,
     [pickerCustomers, draftPhoneKey],
   );
+  // A number typed here that belongs to a saved customer: this order joins them (by number).
+  const numberChanged = Boolean(draftPhoneKey) && draftPhoneKey !== phoneKey(order.customerPhone ?? "");
+  useEffect(() => {
+    if (numberChanged) setWantCustomers(true);
+  }, [numberChanged]);
+  const linkedCustomer = numberChanged && pickedCustomerId
+    ? pickerCustomers.find((c) => c.id === pickedCustomerId) ?? null
+    : null;
   /** Same as checkout: a picked customer fills name, number and address. */
   function pickCustomer(c: Customer) {
     setDraftCustomerName(c.name);
@@ -1698,6 +1706,28 @@ export function OrderDetailSheet({
                       placeholder={t("customerPhonePlaceholder")}
                       onChange={(e) => setDraftCustomerPhone(e.target.value)}
                     />
+                    {linkedCustomer ? (
+                      <span className="mt-1 block text-xs text-emerald-800" data-testid="order-edit-linked-customer">
+                        <span className="font-semibold">
+                          {t("customerLinked").replace("{name}", linkedCustomer.name || t("customerNoName"))}
+                        </span>{" "}
+                        · {t("customerLinkedHint")}
+                        {linkedCustomer.name &&
+                        linkedCustomer.name.trim().toLowerCase() !== draftCustomerName.trim().toLowerCase() ? (
+                          <>
+                            {" "}
+                            <button
+                              type="button"
+                              className="font-semibold text-[var(--gold-deep)] underline"
+                              disabled={busy}
+                              onClick={() => setDraftCustomerName(linkedCustomer.name)}
+                            >
+                              {t("customerUseTheirName")}
+                            </button>
+                          </>
+                        ) : null}
+                      </span>
+                    ) : null}
                   </label>
                   {draftOrderType === "dine-in" ? (
                     <label className="block min-w-0">

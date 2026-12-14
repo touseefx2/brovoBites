@@ -160,8 +160,40 @@ export async function fetchCustomerOrders(
 
 export type CustomerManageAction =
   | { action: "rename"; key: string; name: string | null }
+  | {
+      action: "edit";
+      key: string;
+      /** New main number ("" = unchanged). */
+      phone?: string;
+      name?: string;
+      /** The name differs from the current one (set it as the owner's name). */
+      nameChanged?: boolean;
+      /** Also on every order of theirs: the name, and the new number on the old number's orders. */
+      applyToOrders?: boolean;
+    }
+  | { action: "add"; phone: string; name: string; note?: string }
   | { action: "merge"; from: string; into: string }
   | { action: "rebuild" };
+
+/** The server refused: this number is already a saved customer's. */
+export class CustomerExistsError extends Error {
+  constructor(
+    message: string,
+    readonly existing: { key: string; name: string },
+  ) {
+    super(message);
+  }
+}
+
+/**
+ * The saved customer a number belongs to, in this list (their own number or
+ * another number of theirs). null = not saved.
+ */
+export function customerWithPhone(customers: readonly Customer[], rawPhone: string): Customer | null {
+  const key = phoneKey(rawPhone);
+  if (!key) return null;
+  return customers.find((c) => c.id === key || c.altPhones?.includes(key)) ?? null;
+}
 
 /** Owner changes, done by the server (it rebuilds the numbers). Throws with the server's message. */
 export async function manageCustomer(body: CustomerManageAction): Promise<unknown> {
@@ -175,7 +207,13 @@ export async function manageCustomer(body: CustomerManageAction): Promise<unknow
     },
     { timeoutMs: 120_000 },
   );
-  const data = (await res.json().catch(() => null)) as { error?: string; result?: unknown } | null;
+  const data = (await res.json().catch(() => null)) as {
+    error?: string;
+    code?: string;
+    existing?: { key: string; name: string };
+    result?: unknown;
+  } | null;
+  if (data?.code === "exists" && data.existing) throw new CustomerExistsError(data.error || "Already saved", data.existing);
   if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
   return data?.result;
 }
