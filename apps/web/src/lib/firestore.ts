@@ -1198,6 +1198,10 @@ export async function updateOrderItems(params: {
     : {};
   // Moved to another number: the old number's saved name (altCustomerName) is not this customer's.
   const movedNumber = phoneKey(customerPhone) !== phoneKey(params.order.customerPhone ?? "");
+  // Name / number are written only when this edit changed them: an edit queued offline (or
+  // made on a stale screen) never puts back a name or number changed since in Customers.
+  const nameEdited = !sameText(customerName, params.order.customerName);
+  const phoneEdited = customerPhone !== (params.order.customerPhone ?? "").trim();
 
   params.signal?.throwIfAborted();
   if (!alreadyApplied) await setDoc(
@@ -1222,9 +1226,13 @@ export async function updateOrderItems(params: {
           }),
       total: totals.total,
       deliveryCharges: deliveryCharges > 0 ? deliveryCharges : deleteField(),
-      customerName: customerName ? customerName : deleteField(),
-      customerPhone: customerPhone ? customerPhone : deleteField(),
-      customerKey: phoneKey(customerPhone) || deleteField(),
+      ...(nameEdited ? { customerName: customerName ? customerName : deleteField() } : {}),
+      ...(phoneEdited
+        ? {
+            customerPhone: customerPhone ? customerPhone : deleteField(),
+            customerKey: phoneKey(customerPhone) || deleteField(),
+          }
+        : {}),
       ...(movedNumber ? { altCustomerName: deleteField() } : {}),
       deliveryAddress: deliveryAddress ? deliveryAddress : deleteField(),
       ...staffWrote,

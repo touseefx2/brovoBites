@@ -17,6 +17,7 @@ import {
 import { useLocale } from "@/i18n/locale-context";
 import { mapFirebaseError } from "@/lib/errors";
 import {
+  type CustomerChange,
   CustomerExistsError,
   customerWithPhone,
   fetchCustomerOrders,
@@ -36,6 +37,20 @@ export function shopDate(iso: string, locale: string): string {
     day: "numeric",
     month: "short",
     year: "numeric",
+    timeZone: "Asia/Karachi",
+  });
+}
+
+/** "25 Nov 2026, 3:40 pm" in shop time (the change history). */
+function shopDateTime(iso: string, locale: string): string {
+  const d = new Date(iso);
+  if (!iso || Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleString(locale === "ur" ? "ur-PK" : "en-PK", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
     timeZone: "Asia/Karachi",
   });
 }
@@ -132,6 +147,7 @@ export function CustomerDetailSheet({
   settings,
   onClose,
   onOpenCustomer,
+  message,
 }: {
   customer: Customer;
   /** Every customer (to pick the one to merge into). */
@@ -140,7 +156,9 @@ export function CustomerDetailSheet({
   settings: ShopSettings | null;
   onClose: () => void;
   /** Show another customer (their number changed, or the one a typed number belongs to). */
-  onOpenCustomer?: (key: string) => void;
+  onOpenCustomer?: (key: string, message?: string) => void;
+  /** Shown at the top on open (what was just saved, when the sheet followed the customer here). */
+  message?: string;
 }) {
   const { t, locale } = useLocale();
   const isOwner = user.role === "owner";
@@ -152,8 +170,12 @@ export function CustomerDetailSheet({
   const [name, setName] = useState(customer.name);
   const [phone, setPhone] = useState(formatPhone(customer.id));
   const [applyToOrders, setApplyToOrders] = useState(false);
-  const [editMsg, setEditMsg] = useState<string | null>(null);
+  const [editMsg, setEditMsg] = useState<string | null>(message ?? null);
   const [taken, setTaken] = useState<{ key: string; name: string } | null>(null);
+  // The owner's change history for this customer (with undo).
+  const [history, setHistory] = useState<CustomerChange[] | null>(null);
+  const [historyVersion, setHistoryVersion] = useState(0);
+  const [undoTarget, setUndoTarget] = useState<CustomerChange | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [mergeQuery, setMergeQuery] = useState("");
@@ -186,12 +208,50 @@ export function CustomerDetailSheet({
   }, [phoneKeys, ordersVersion, user.role, branchKeys]);
 
   useEffect(() => {
+    if (!isOwner) return;
+    let alive = true;
+    manageCustomer({ action: "history", key: customer.id })
+      .then((list) => alive && setHistory(Array.isArray(list) ? (list as CustomerChange[]) : []))
+      .catch(() => alive && setHistory([]));
+    return () => {
+      alive = false;
+    };
+  }, [isOwner, customer.id, historyVersion]);
+  /** Only the newest change can be undone (the server checks it too). */
+  const undoableId = history?.find((h) => h.kind !== "undo" && h.status !== "undone")?.id ?? null;
+
+  async function undo(change: CustomerChange) {
+    setBusy(true);
+    setError(null);
+    setEditMsg(null);
+    try {
+      const res = (await manageCustomer({ action: "undo", id: change.id })) as { restored?: number } | undefined;
+      setUndoTarget(null);
+      if (change.kind === "edit") {
+        setName(change.before.name);
+        setPhone(formatPhone(change.before.phone));
+      }
+      const msg = t("customerUndoDone").replace("{n}", String(res?.restored ?? 0));
+      setEditMsg(msg);
+      setHistoryVersion((v) => v + 1);
+      // Back under the number it had (a number change), or gone (a customer added by hand).
+      if (change.kind === "add") onClose();
+      else if (change.before.phone && change.before.phone !== customer.id) onOpenCustomer?.(change.before.phone, msg);
+    } catch (e) {
+      setUndoTarget(null);
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !openOrder && !mergeInto) onClose();
+      if (e.key === "Escape" && !openOrder && !mergeInto && !undoTarget) onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose, openOrder, mergeInto]);
+  }, [onClose, openOrder, mergeInto, undoTarget]);
 
   async function saveNote() {
     setNoteState("saving");
@@ -247,9 +307,11 @@ export function CustomerDetailSheet({
         applyToOrders,
       })) as { key?: string; orders?: number } | undefined;
       const n = res?.orders ?? 0;
-      setEditMsg(n > 0 ? t("customerEditSavedOrders").replace("{n}", String(n)) : t("customerEditSaved"));
+      const msg = n > 0 ? t("customerEditSavedOrders").replace("{n}", String(n)) : t("customerEditSaved");
+      setEditMsg(msg);
       setApplyToOrders(false);
-      if (res?.key && res.key !== customer.id) onOpenCustomer?.(res.key);
+      setHistoryVersion((v) => v + 1);
+      if (res?.key && res.key !== customer.id) onOpenCustomer?.(res.key, msg);
     } catch (e) {
       if (e instanceof CustomerExistsError) setTaken(e.existing);
       else setError(e instanceof Error ? e.message : String(e));
@@ -580,6 +642,76 @@ export function CustomerDetailSheet({
               </details>
             ) : null}
 
+            {/* Owner: what was changed here, by whom, when — and undo */}
+            {isOwner && history && history.length > 0 ? (
+              <details className="group overflow-hidden rounded-2xl bg-white ring-1 ring-stone-200" data-testid="customer-history">
+                <summary className="flex min-h-11 cursor-pointer items-center justify-between gap-2 px-3 text-sm font-bold text-stone-800">
+                  <span>{t("customerHistory").replace("{n}", String(history.length))}</span>
+                  <Chevron />
+                </summary>
+                <ul className="divide-y divide-stone-100 border-t border-stone-100">
+                  {history.map((h) => (
+                    <li key={h.id} className="flex items-start justify-between gap-3 px-3 py-2.5" data-testid="customer-history-row">
+                      <div className="min-w-0 space-y-0.5 text-sm text-stone-800">
+                        {h.kind === "add" ? (
+                          <p className="font-semibold">
+                            {t("customerHistoryAdded")}: <bdi>{h.after.name}</bdi> ·{" "}
+                            <span dir="ltr">{formatPhone(h.after.phone)}</span>
+                          </p>
+                        ) : h.kind === "undo" ? (
+                          <p className="font-semibold">
+                            {t("customerHistoryUndo")}
+                            {h.orders > 0 ? ` · ${t("customerHistoryUndoOrders").replace("{n}", String(h.orders))}` : ""}
+                          </p>
+                        ) : null}
+                        {h.kind !== "add" && h.before.name !== h.after.name ? (
+                          <p>
+                            {t("customerHistoryName")}: <bdi>{h.before.name || "—"}</bdi> → <bdi className="font-semibold">{h.after.name || "—"}</bdi>
+                          </p>
+                        ) : null}
+                        {h.kind !== "add" && h.before.phone !== h.after.phone ? (
+                          <p>
+                            {t("customerHistoryPhone")}: <span dir="ltr">{formatPhone(h.before.phone)}</span> →{" "}
+                            <span dir="ltr" className="font-semibold">{formatPhone(h.after.phone)}</span>
+                          </p>
+                        ) : null}
+                        {h.kind === "edit" && h.applyToOrders ? (
+                          <p className="text-xs text-stone-600">{t("customerHistoryOrders").replace("{n}", String(h.orders))}</p>
+                        ) : null}
+                        {h.skipped ? (
+                          <p className="text-xs text-amber-700">{t("customerHistorySkipped").replace("{n}", String(h.skipped))}</p>
+                        ) : null}
+                        <p className="text-xs text-stone-500">
+                          {[h.byName, shopDateTime(h.at, locale)].filter(Boolean).join(" · ")}
+                        </p>
+                        {h.status === "undone" ? (
+                          <p className="text-xs text-stone-500">
+                            {t("customerHistoryUndone")}
+                            {h.undoneAt ? ` · ${[h.undoneByName, shopDateTime(h.undoneAt, locale)].filter(Boolean).join(" · ")}` : ""}
+                          </p>
+                        ) : h.status === "failed" ? (
+                          <p className="text-xs font-semibold text-red-700">{t("customerHistoryFailed")}</p>
+                        ) : h.status === "pending" ? (
+                          <p className="text-xs text-stone-500">{t("customerHistoryPending")}</p>
+                        ) : null}
+                      </div>
+                      {h.id === undoableId ? (
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm shrink-0"
+                          disabled={busy}
+                          onClick={() => setUndoTarget(h)}
+                          data-testid="customer-undo"
+                        >
+                          {t("customerUndo")}
+                        </button>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            ) : null}
+
             {/* Their orders */}
             <section>
               <p className="mb-2 text-sm font-bold text-stone-800">{t("customerOrderHistory")}</p>
@@ -618,6 +750,17 @@ export function CustomerDetailSheet({
           }}
         />
       ) : null}
+
+      <ConfirmDialog
+        open={Boolean(undoTarget)}
+        title={t("customerUndo")}
+        message={t("customerUndoConfirm")}
+        confirmLabel={t("yes")}
+        cancelLabel={t("no")}
+        busy={busy}
+        onCancel={() => setUndoTarget(null)}
+        onConfirm={() => undoTarget && void undo(undoTarget)}
+      />
 
       <ConfirmDialog
         open={Boolean(mergeInto)}

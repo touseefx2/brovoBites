@@ -304,4 +304,127 @@ test.describe("customers", () => {
     expect((await customer(A.key))!.orderCount).toBe(1);
     await context.close();
   });
+
+  test("owner edits name + number on all orders (an offline item edit keeps them), history + undo; add by hand; linked in order edit", async ({ browser }) => {
+    test.setTimeout(360_000);
+    const { context, page } = await newSession(browser, "owner");
+    await page.route("http://127.0.0.1:17800/**", (r) => r.abort());
+    const pos = new Pos(page);
+    await pos.goto();
+    await pos.waitCounterReady();
+    const A = freshPhone();
+    const B = freshPhone();
+    const C = freshPhone();
+    const n1 = tag("Fix One");
+    const n2 = tag("Fix Two");
+    const fixed = `${n2} Khan`;
+    const ids: string[] = [];
+    for (const n of [n1, n2]) {
+      await pos.addProduct(ITEM);
+      const dlg = await openCheckout(page);
+      await dlg.locator("#checkout-customer-name").fill(n);
+      await dlg.locator("#checkout-customer-phone").fill(A.key);
+      await finishCheckout(page, dlg);
+      ids.push((await waitForOne("orders", { customerName: n }, (d) => Boolean(d.data.syncedAtServer))).id);
+    }
+    await expect.poll(async () => (await customer(A.key))?.orderCount, { timeout: 60_000 }).toBe(2);
+    await pos.waitAllSynced(60_000);
+
+    // The counter PC goes offline and edits the 1st sale's items (name / number untouched).
+    await context.setOffline(true);
+    await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(false);
+    {
+      const sheet = await pos.openOrder(n1);
+      await sheet.getByTestId("order-menu-search").fill("Mint Margarita");
+      await sheet.getByTestId("order-menu-item").filter({ hasText: "Mint Margarita" }).first().click();
+      await sheet.getByRole("button", { name: "Save changes" }).click();
+      await confirmAlert(page, "Save order changes?");
+      await acknowledgeSuccess(page, "Order updated");
+    }
+
+    // Meanwhile Admin → Customers (online): new name AND number, on all their orders.
+    const { context: ac, page: ap } = await newSession(browser, "owner");
+    await ap.goto("/admin/customers");
+    await ap.getByPlaceholder("Search name or phone…").fill(A.key);
+    await ap.locator(`[data-customer="${A.key}"]`).click();
+    let sheet = ap.getByRole("dialog", { name: n2, exact: true });
+    const edit = sheet.getByTestId("customer-edit");
+    await edit.locator("#customer-name").fill(fixed);
+    await edit.locator("#customer-phone").fill(B.typed);
+    await expect(sheet.getByTestId("customer-number-taken")).toHaveCount(0);
+    await sheet.getByTestId("customer-apply-orders").check();
+    await sheet.getByTestId("customer-edit-save").click();
+    // The sheet follows the customer to the new number.
+    sheet = ap.getByRole("dialog", { name: fixed, exact: true });
+    await expect(sheet.getByTestId("customer-history")).toBeVisible({ timeout: 30_000 });
+    await expect(sheet.getByText("Saved · 2 orders updated")).toBeVisible();
+    for (const id of ids) {
+      const o = (await getDoc(`orders/${id}`))!.data;
+      expect(o).toMatchObject({ customerName: fixed, customerKey: B.key });
+    }
+    expect(await customer(A.key)).toBeNull();
+    expect((await customer(B.key))!).toMatchObject({ name: fixed, orderCount: 2 });
+
+    // The PC comes back: its queued item edit lands, the new name / number stay.
+    await context.setOffline(false);
+    await expect
+      .poll(async () => ((await getDoc(`orders/${ids[0]}`))!.data.items as unknown[]).length, { timeout: 120_000 })
+      .toBe(2);
+    expect((await getDoc(`orders/${ids[0]}`))!.data).toMatchObject({ customerName: fixed, customerKey: B.key });
+    await expect.poll(async () => (await customer(B.key))?.orderCount, { timeout: 60_000 }).toBe(2);
+
+    // History: who / what, and undo puts every order and the customer back.
+    const hist = sheet.getByTestId("customer-history");
+    await hist.locator("summary").click();
+    await expect(hist.getByTestId("customer-history-row").first()).toContainText("Changed on 2 orders too");
+    await expect(hist.getByTestId("customer-history-row").first()).toContainText(fixed);
+    await hist.getByTestId("customer-undo").click();
+    await confirmAlert(ap, "Undo");
+    sheet = ap.getByRole("dialog", { name: n2, exact: true });
+    await expect(sheet).toBeVisible({ timeout: 30_000 });
+    await expect(sheet.getByText("Undone · 2 orders back as before")).toBeVisible({ timeout: 30_000 });
+    expect((await getDoc(`orders/${ids[0]}`))!.data).toMatchObject({ customerName: n1, customerKey: A.key });
+    expect((await getDoc(`orders/${ids[1]}`))!.data).toMatchObject({ customerName: n2, customerKey: A.key });
+    expect(((await getDoc(`orders/${ids[0]}`))!.data.items as unknown[]).length).toBe(2); // the item edit stays
+    await expect.poll(async () => (await customer(A.key))?.orderCount, { timeout: 30_000 }).toBe(2);
+    expect(await customer(B.key)).toBeNull();
+    const h2 = sheet.getByTestId("customer-history");
+    await h2.locator("summary").click();
+    await expect(h2).toContainText("Undid a change");
+    await expect(h2).toContainText("Undone");
+    await ap.keyboard.press("Escape");
+
+    // Add by hand: a saved number is refused (also typed another way); a new one is added.
+    await ap.getByTestId("customer-add-open").click();
+    const add = ap.getByTestId("customer-add");
+    await add.getByTestId("customer-add-phone").fill(A.typed);
+    await expect(add.getByTestId("customer-add-taken")).toContainText(n2);
+    await add.getByTestId("customer-add-name").fill("Someone");
+    await expect(add.getByTestId("customer-add-save")).toBeDisabled();
+    const cName = tag("Hand Added");
+    await add.getByTestId("customer-add-phone").fill(C.typed);
+    await expect(add.getByTestId("customer-add-taken")).toHaveCount(0);
+    await add.getByTestId("customer-add-name").fill(cName);
+    await add.getByTestId("customer-add-save").click();
+    await expect(ap.getByRole("dialog", { name: cName, exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(ap.getByRole("dialog", { name: cName, exact: true }).getByText("Customer added")).toBeVisible();
+    expect((await customer(C.key))!).toMatchObject({ name: cName, orderCount: 0, nameLocked: true });
+    await ap.keyboard.press("Escape");
+    await ap.getByPlaceholder("Search name or phone…").fill("");
+    await expect(ap.locator(`[data-customer="${C.key}"]`)).toBeVisible();
+    await ac.close();
+
+    // Order edit: a number that belongs to a saved customer says so, and offers their name.
+    {
+      const s = await pos.openOrder(n2);
+      await s.getByRole("textbox", { name: /Customer phone/ }).fill(C.key);
+      const linked = s.getByTestId("order-edit-linked-customer");
+      await expect(linked).toContainText(cName, { timeout: 30_000 });
+      await linked.getByRole("button", { name: "Use their name" }).click();
+      await expect(s.getByRole("textbox", { name: /Customer name/ })).toHaveValue(cName);
+      await s.getByRole("button", { name: "Close" }).last().click();
+      await expect(s).toBeHidden();
+    }
+    await context.close();
+  });
 });

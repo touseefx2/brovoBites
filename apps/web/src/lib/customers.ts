@@ -172,8 +172,29 @@ export type CustomerManageAction =
       applyToOrders?: boolean;
     }
   | { action: "add"; phone: string; name: string; note?: string }
+  | { action: "history"; key: string }
+  | { action: "undo"; id: string }
   | { action: "merge"; from: string; into: string }
   | { action: "rebuild" };
+
+/** One row of a customer's change history (the owner's edits / adds, and their undos). */
+export type CustomerChange = {
+  id: string;
+  kind: "edit" | "add" | "undo";
+  status: "pending" | "done" | "failed" | "undone";
+  at: string;
+  byName: string;
+  keys: string[];
+  before: { name: string; phone: string };
+  after: { name: string; phone: string };
+  applyToOrders: boolean;
+  orders: number;
+  undoneAt?: string;
+  undoneByName?: string;
+  undoOf?: string;
+  skipped?: number;
+  error?: string;
+};
 
 /** The server refused: this number is already a saved customer's. */
 export class CustomerExistsError extends Error {

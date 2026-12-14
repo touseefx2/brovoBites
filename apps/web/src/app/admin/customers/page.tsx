@@ -49,6 +49,12 @@ export default function CustomersPage() {
   const [recountBusy, setRecountBusy] = useState(false);
   const [recountMsg, setRecountMsg] = useState<string | null>(null);
   const [addOpen, setAddOpen] = useState(false);
+  /** A message for the sheet opened next (it followed the customer to another number). */
+  const [sheetMsg, setSheetMsg] = useState<string | undefined>(undefined);
+  const openCustomer = (key: string, message?: string) => {
+    setSheetMsg(message);
+    setSelectedId(key);
+  };
 
   useEffect(() => {
     if (!profile) return;
@@ -206,7 +212,7 @@ export default function CustomersPage() {
               <button
                 type="button"
                 className="flex w-full items-center gap-3 px-4 py-3 text-start transition hover:bg-[#fff6ea]"
-                onClick={() => setSelectedId(c.id)}
+                onClick={() => openCustomer(c.id)}
                 data-customer={c.id}
               >
                 <div className="min-w-0 flex-1">
@@ -252,8 +258,12 @@ export default function CustomersPage() {
           all={all}
           user={profile}
           settings={settings}
-          onClose={() => setSelectedId(null)}
-          onOpenCustomer={setSelectedId}
+          onClose={() => {
+            setSelectedId(null);
+            setSheetMsg(undefined);
+          }}
+          onOpenCustomer={openCustomer}
+          message={sheetMsg}
         />
       ) : null}
 
@@ -261,9 +271,9 @@ export default function CustomersPage() {
         <AddCustomerDialog
           all={all}
           onClose={() => setAddOpen(false)}
-          onOpen={(key) => {
+          onOpen={(key, added) => {
             setAddOpen(false);
-            setSelectedId(key);
+            openCustomer(key, added ? t("customerAdded") : undefined);
           }}
         />
       ) : null}
@@ -295,7 +305,7 @@ function AddCustomerDialog({
   all: Customer[];
   onClose: () => void;
   /** Open this customer (the one just added, or the one who already has the number). */
-  onOpen: (key: string) => void;
+  onOpen: (key: string, added?: boolean) => void;
 }) {
   const { t } = useLocale();
   const [phone, setPhone] = useState("");
@@ -324,7 +334,7 @@ function AddCustomerDialog({
     setError(null);
     try {
       await manageCustomer({ action: "add", phone: key, name: name.trim(), note: note.trim() });
-      onOpen(key);
+      onOpen(key, true);
     } catch (e) {
       if (e instanceof CustomerExistsError) setServerTaken(e.existing);
       else setError(e instanceof Error ? e.message : String(e));
