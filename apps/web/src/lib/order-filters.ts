@@ -1,5 +1,5 @@
 import type { Order } from "@bravobites/domain";
-import { formatOrderNumber, isOrderUnpaid } from "@bravobites/domain";
+import { formatOrderNumber, isOrderUnpaid, isWebSale } from "@bravobites/domain";
 
 /** Shared by admin Orders and the POS day report so both filter the same way. */
 export type OrderStatusFilter =
@@ -11,6 +11,13 @@ export type OrderStatusFilter =
   | "discounted"
   /** Payment pending (customer pays later) — never cancelled ones. */
   | "unpaid";
+
+/** Where the order came from: the website, or the counter itself. */
+export type OrderSourceFilter = "all" | "web" | "counter";
+
+export function matchesOrderSource(o: Pick<Order, "id">, filter: OrderSourceFilter): boolean {
+  return filter === "all" || isWebSale(o) === (filter === "web");
+}
 
 /** Order #, cashier name/email, or item name. */
 export function matchesOrderSearch(order: Order, raw: string): boolean {

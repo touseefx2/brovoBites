@@ -8,7 +8,8 @@ import { branchPlace, secretMatches, toPublicView } from "./web-order-view";
 
 /**
  * The customer's "My orders" (POST /api/public/web-order/lookup): only orders
- * whose secret this device holds; never staff names, the phone or the address.
+ * whose secret this device holds; never staff names or the phone. The delivery
+ * address goes back only to the device that placed the order.
  */
 
 /** The shop's WhatsApp number, read at most once a minute per instance (it rarely changes). */

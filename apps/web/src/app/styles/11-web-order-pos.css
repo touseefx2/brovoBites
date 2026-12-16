@@ -587,11 +587,26 @@ html[data-pos-theme="dark"] .wo-ready-num[aria-invalid="true"] {
   color: var(--muted);
 }
 .wo-card-addr {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 0.75rem;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.35rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.35;
   color: var(--ink);
+}
+.wo-card-addr > svg {
+  flex-shrink: 0;
+  margin-top: 0.1rem;
+  color: var(--gold-deep);
+}
+.wo-card-addr > bdi {
+  display: -webkit-box;
+  min-width: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 .wo-card-extra {
   display: flex;
@@ -850,18 +865,11 @@ html[data-pos-theme="dark"] .wo-step-btn {
   display: grid;
   gap: 0.25rem;
 }
-.wo-edit-name {
-  flex: 1 1 14rem;
-  max-width: 22rem;
-}
 .wo-edit-label {
   font-size: 0.6875rem;
   font-weight: 700;
   letter-spacing: 0.02em;
   color: var(--muted);
-}
-.modal-dark-head .wo-edit-label {
-  color: #d9bfa6;
 }
 .wo-edit-input {
   width: 100%;
@@ -877,17 +885,6 @@ html[data-pos-theme="dark"] .wo-step-btn {
 .wo-edit-input:focus {
   border-color: var(--bb-mustard-500, #f0b028);
   box-shadow: 0 0 0 3px rgba(240, 176, 40, 0.25);
-}
-.modal-dark-head .wo-edit-input {
-  border-color: rgba(255, 244, 232, 0.22);
-  background: rgba(255, 244, 232, 0.08);
-  color: var(--bb-cream-100, #fff4e8);
-}
-.modal-dark-head .wo-edit-input::placeholder {
-  color: rgba(217, 191, 166, 0.7);
-}
-.modal-dark-head .wo-edit-input[aria-invalid="true"] {
-  border-color: #ff8a80;
 }
 .wo-edit-textarea {
   resize: vertical;
@@ -1148,9 +1145,6 @@ html[data-pos-theme="dark"] .wo-edit-size {
 html[data-pos-theme="dark"] .wo-edit-label {
   color: var(--pd-faint);
 }
-html[data-pos-theme="dark"] .modal-dark-head .wo-edit-label {
-  color: #d9bfa6;
-}
 
 /* Edit order: customise a deal / custom deal / order discount (like the POS cart) */
 .wo-deal-chip {
@@ -1329,86 +1323,6 @@ html[data-pos-theme="dark"] .wo-disc-amount {
   font-variant-numeric: tabular-nums;
 }
 
-/* ── Edit order: compact customer form (type · name · phone · Done / address · note / badge · hint · reset) ── */
-.wo-cust-edit {
-  display: grid;
-  gap: 0.5rem;
-}
-/* type · name · phone, then "Done editing" at the end (the name does not stretch across the row) */
-.wo-edit-row.is-main {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem 0.75rem;
-}
-.wo-edit-row.is-main .wo-edit-name {
-  flex: 1 1 12rem;
-  max-width: 22rem;
-}
-.wo-edit-row.is-main .wo-cust-phone,
-.wo-edit-row.is-main .wo-edit-toggle {
-  min-height: 40px;
-  margin-inline-start: 0;
-}
-.wo-edit-row.is-main > .wo-edit-toggle {
-  margin-inline-start: auto;
-}
-.wo-cust-lock {
-  flex-shrink: 0;
-  opacity: 0.75;
-}
-.wo-edit-row.is-fields {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 0.75rem;
-}
-.wo-edit-row.is-fields.has-address {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-}
-/* Address textarea + note input: same line box, so their text sits on one line */
-.wo-cust-edit .wo-edit-input {
-  line-height: 1.25rem;
-  padding-block: calc((40px - 1.25rem - 2px) / 2);
-}
-.wo-cust-edit .wo-edit-textarea {
-  min-height: 40px;
-  max-height: 4.5rem;
-  resize: none;
-  field-sizing: content;
-}
-/* A small icon says what each field is once it is filled (the placeholder is gone by then) */
-.wo-edit-field.has-icon {
-  position: relative;
-}
-.wo-edit-field-icon {
-  position: absolute;
-  inset-inline-start: 0.75rem;
-  top: 12px;
-  color: var(--muted);
-  pointer-events: none;
-}
-.modal-dark-head .wo-edit-field-icon {
-  color: rgba(217, 191, 166, 0.75);
-}
-.wo-edit-field.has-icon .wo-edit-input {
-  padding-inline-start: 2.125rem;
-}
-.wo-edit-row.is-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.4rem 0.75rem;
-}
-.wo-edit-meta-end {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.25rem 0.75rem;
-  margin-inline-start: auto;
-}
-.wo-edit-meta-end .wo-edit-hint {
-  flex: none;
-}
 .wo-cust-badges {
   display: flex;
   flex-wrap: wrap;
@@ -1422,16 +1336,6 @@ html[data-pos-theme="dark"] .wo-disc-amount {
   padding: 0.2rem 0.7rem;
   font-size: 0.75rem;
 }
-@media (max-width: 639px) {
-  .wo-edit-row.is-fields.has-address {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .wo-edit-row.is-main .wo-edit-name {
-    flex-basis: 100%;
-    max-width: none;
-  }
-}
-
 /* ── A deal's pick ("Chilled Drink"): one-tap chips (Edit order) or a labelled value ── */
 .wo-pick-group {
   display: grid;
@@ -1685,28 +1589,459 @@ html[data-pos-theme="dark"] .wo-side-more::before {
   opacity: 0.75;
 }
 
-/* Short screens (a 1280x800 laptop): the right column fits down to the payment hint */
+/* ══ Confirm dialog layout ══
+   Phone: one scroll — customer, items, controls, slip.
+   Tablet: customer + items | controls, the slip under them.
+   Desktop: customer + items | slip at paper width | controls; each column scrolls by itself. */
+.wo-body {
+  display: flex;
+  min-height: 0;
+  flex: 1 1 0%;
+  flex-direction: column;
+  overflow-y: auto;
+}
+.wo-left,
+.wo-side-rail {
+  min-width: 0;
+  flex-shrink: 0;
+  padding: 0.75rem;
+}
+.wo-left-bar {
+  display: flex;
+  min-height: 36px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.5rem;
+}
+.wo-side-rail {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  border-top: 1px solid var(--border);
+}
+.wo-slip {
+  order: 9;
+  min-width: 0;
+  flex-shrink: 0;
+  padding: 0.75rem 0.5rem;
+}
+@media (min-width: 768px) {
+  .wo-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-content: start;
+  }
+  .wo-side-rail {
+    border-top: 0;
+    border-inline-start: 1px solid var(--border);
+  }
+  .wo-slip {
+    grid-column: 1 / -1;
+  }
+}
+@media (min-width: 1024px) {
+  .wo-body {
+    grid-template-columns: minmax(0, 1fr) 20.5rem minmax(0, 1.05fr);
+    grid-template-rows: minmax(0, 1fr);
+    align-content: stretch;
+    overflow: hidden;
+  }
+  .wo-body.is-edit {
+    grid-template-columns: minmax(0, 1.15fr) 20.5rem minmax(0, 1fr);
+  }
+  .wo-body.is-view {
+    grid-template-columns: minmax(0, 1.25fr) 20.5rem minmax(0, 0.9fr);
+  }
+  .wo-left {
+    display: flex;
+    min-height: 0;
+    flex-direction: column;
+    padding: 0;
+  }
+  .wo-left-bar {
+    margin: 0;
+    padding: 0.625rem 0.875rem 0.5rem;
+  }
+  .wo-left-scroll {
+    min-height: 0;
+    flex: 1 1 auto;
+    overflow-y: auto;
+    padding: 0.125rem 0.875rem 0.875rem;
+  }
+  .wo-side-rail {
+    min-height: 0;
+    overflow-y: auto;
+    padding: 0.875rem;
+  }
+  .wo-slip {
+    order: 0;
+    grid-column: auto;
+    min-height: 0;
+    overflow-y: auto;
+    border-inline-start: 1px solid var(--border);
+  }
+}
+html[data-pos-theme="dark"] .wo-side-rail,
+html[data-pos-theme="dark"] .wo-slip {
+  border-color: var(--pd-line-strong);
+}
+
+/* Below desktop the column does not scroll by itself: no fade */
+@media (max-width: 1023px) {
+  .wo-side-more {
+    display: none;
+  }
+}
+
+/* One group of things = one card */
+.wo-box {
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  border-radius: 0.9rem;
+  padding: 0.75rem;
+  background: #ffffff;
+}
+/* Must be chosen before Confirm */
+.wo-box.is-todo {
+  border-color: var(--bb-mustard-500);
+  box-shadow: 0 0 0 1px var(--bb-mustard-500);
+}
+html[data-pos-theme="dark"] .wo-box {
+  border-color: var(--pd-line-strong);
+  background: var(--pd-surface);
+}
+html[data-pos-theme="dark"] .wo-box.is-todo {
+  border-color: var(--bb-mustard-500);
+}
+html[data-pos-theme="dark"] .wo-box :is(.wo-input, .wo-ready-step, .wo-edit-input, .wo-disc-seg, .pos-paystat) {
+  background: var(--pd-sunken);
+}
+
+/* Customer card: name · phone / returning or new / delivery address / note */
+.wo-info {
+  display: grid;
+  gap: 0.625rem;
+}
+.wo-info-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem 0.625rem;
+}
+.wo-info .wo-cust-name {
+  font-size: 1.125rem;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+}
+/* The phone belongs to the name above it */
+.wo-info-phone {
+  margin-top: -0.25rem;
+}
+.wo-info .wo-cust-phone {
+  min-height: 36px;
+  color: var(--bb-brown-900);
+}
+.wo-info .wo-unverified,
+.wo-info .wo-names,
+.wo-info .wo-edit-hint {
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+.wo-info .pos-cust-badge {
+  border-radius: 0.6rem;
+  padding-block: 0.25rem;
+  color: var(--bb-brown-900);
+  white-space: normal;
+}
+.wo-cust-lock {
+  flex-shrink: 0;
+  opacity: 0.75;
+}
+.wo-deliver {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.625rem;
+  border: 1px solid color-mix(in srgb, var(--bb-red-500) 32%, transparent);
+  border-radius: 0.75rem;
+  padding: 0.625rem 0.75rem;
+  background: color-mix(in srgb, var(--bb-red-500) 6%, #ffffff);
+}
+.wo-deliver-icon {
+  display: flex;
+  width: 2rem;
+  height: 2rem;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: var(--bb-red-600);
+  color: #ffffff;
+}
+.wo-deliver-body {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  gap: 0.375rem;
+}
+/* "The customer changed the address" (website, before Confirm) */
+.wo-addr-changed {
+  margin: 0;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: #92400e;
+}
+.wo-addr-theirs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.125rem 0.75rem;
+  border-top: 1px dashed color-mix(in srgb, var(--bb-red-500) 40%, transparent);
+  padding-top: 0.375rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+}
+.wo-addr-chip {
+  flex-shrink: 0;
+  border-radius: 999px;
+  padding: 0.05rem 0.5rem;
+  background: rgba(240, 176, 40, 0.28);
+  font-size: 0.6875rem;
+  font-weight: 800;
+  color: var(--bb-brown-900);
+}
+html[data-pos-theme="dark"] .wo-addr-changed,
+html[data-pos-theme="dark"] .wo-addr-chip {
+  color: #f0b028;
+}
+.wo-deliver-label {
+  margin: 0;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--bb-red-700);
+}
+.wo-info .wo-address {
+  font-size: 1rem;
+  font-weight: 700;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  color: var(--ink);
+}
+.wo-info .wo-note {
+  overflow-wrap: anywhere;
+  color: var(--ink);
+}
+html[data-pos-theme="dark"] .wo-info :is(.wo-cust-phone, .pos-cust-badge) {
+  color: #f0b028;
+}
+html[data-pos-theme="dark"] .wo-deliver {
+  border-color: rgba(232, 90, 79, 0.45);
+  background: rgba(232, 90, 79, 0.12);
+}
+html[data-pos-theme="dark"] .wo-deliver-label {
+  color: #ffb4ab;
+}
+
+/* Edit order, in the same card: labelled fields, one under the other */
+.wo-left-bar .wo-edit-toggle {
+  min-height: 36px;
+  color: var(--bb-brown-900);
+}
+html[data-pos-theme="dark"] .wo-left-bar .wo-edit-toggle:not(.is-on) {
+  color: #f0b028;
+}
+.wo-info .wo-edit-label {
+  font-size: 0.75rem;
+}
+.wo-info .wo-edit-seg {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-color: var(--border);
+  background: var(--bb-cream-100);
+}
+.wo-info .wo-edit-seg-btn {
+  min-height: 40px;
+}
+.wo-info .wo-edit-seg-btn:not(.is-on) {
+  color: var(--muted);
+}
+html[data-pos-theme="dark"] .wo-info .wo-edit-seg {
+  border-color: var(--pd-line-strong);
+  background: var(--pd-sunken);
+}
+.wo-edit-control {
+  position: relative;
+  display: block;
+}
+.wo-edit-field-icon {
+  position: absolute;
+  inset-inline-start: 0.75rem;
+  top: 14px;
+  color: var(--muted);
+  pointer-events: none;
+}
+.wo-edit-control .wo-edit-input {
+  display: block;
+  min-height: 44px;
+  padding-inline-start: 2.125rem;
+  line-height: 1.25rem;
+}
+.wo-deliver .wo-edit-textarea {
+  display: block;
+  min-height: 3.5rem;
+  max-height: 7rem;
+  padding: 0.5rem 0.75rem;
+  resize: none;
+  field-sizing: content;
+  font-size: 1rem;
+  font-weight: 700;
+  line-height: 1.4;
+}
+.wo-info .wo-edit-input[aria-invalid="true"] {
+  border-color: var(--danger, var(--bb-red-600));
+}
+.wo-info .wo-edit-reset {
+  margin-inline-start: auto;
+  color: var(--bb-red-700);
+}
+html[data-pos-theme="dark"] .wo-info .wo-edit-reset {
+  color: #f0b028;
+}
+
+/* Right column: delivery charge | discount side by side · payment */
+.wo-charges {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9.75rem, 1fr));
+  gap: 0.75rem;
+}
+.wo-pay-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.375rem 0.75rem;
+  margin-bottom: 0.5rem;
+}
+.wo-pay-head .wo-chose {
+  border-radius: 999px;
+  padding: 0.15rem 0.625rem;
+  background: rgba(240, 176, 40, 0.2);
+  color: var(--bb-brown-900);
+}
+.wo-pay-head .wo-chose.is-online {
+  background: rgba(22, 163, 74, 0.16);
+  color: #166534;
+}
+html[data-pos-theme="dark"] .wo-pay-head .wo-chose {
+  color: var(--bb-mustard-500);
+}
+html[data-pos-theme="dark"] .wo-pay-head .wo-chose.is-online {
+  background: rgba(34, 197, 94, 0.2);
+  color: #86efac;
+}
+.wo-pay-methods {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+  margin-bottom: 0.625rem;
+}
+.wo-pay-method {
+  min-height: 3.25rem;
+  gap: 0.625rem;
+  border-radius: 0.8rem;
+  padding: 0.375rem 0.625rem;
+  font-size: 0.9375rem;
+  font-weight: 700;
+}
+.wo-pay-method .pos-opt-icon {
+  width: 2.125rem;
+  height: 2.125rem;
+  flex-shrink: 0;
+  font-size: 1.25rem;
+}
+.wo-box .pos-paystat-btn {
+  font-size: 0.8125rem;
+}
+.wo-box .wo-hint,
+.wo-box .wo-ready-chip-unit {
+  font-size: 0.75rem;
+}
+.wo-box .pos-paystat + .wo-hint {
+  margin-top: 0.5rem;
+}
+.wo-box .wo-ready-chip {
+  font-size: 0.9375rem;
+  font-weight: 700;
+}
+/* "Other" time: the number and Min | Hours on one row when they fit */
+.wo-box .wo-ready-custom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem 0.5rem;
+}
+.wo-box .wo-ready-custom > .wo-ready-stepper {
+  flex: 1 1 10rem;
+}
+.wo-box .wo-ready-custom > .pos-paystat {
+  flex: 1 1 8.5rem;
+  margin-top: 0;
+}
+.wo-box .wo-ready-custom > .wo-warn {
+  flex: 1 0 100%;
+  margin-top: 0;
+}
+.wo-view-lines .wo-view-line {
+  font-size: 0.875rem;
+}
+.wo-view-lines .wo-item-sub {
+  font-size: 0.75rem;
+}
+
+/* Footer: what still holds Confirm back (a tap goes to the times) */
+.wo-pick-ready {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  width: fit-content;
+  min-height: 32px;
+  margin: 0.375rem 0 0;
+  margin-inline-start: auto;
+  border: 0;
+  padding: 0 0.25rem;
+  background: transparent;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  color: var(--bb-red-700);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.wo-pick-ready:focus-visible {
+  outline: 2px solid var(--bb-mustard-500);
+  outline-offset: 2px;
+  border-radius: 0.4rem;
+}
+html[data-pos-theme="dark"] .wo-pick-ready {
+  color: var(--bb-mustard-400);
+}
+
+/* Short screens (a 1280x800 laptop): everything the counter sets fits without scrolling */
 @media (min-width: 1024px) and (max-height: 820px) {
   .wo-side-rail {
     gap: 0.5rem;
     padding-block: 0.625rem;
   }
-  .wo-side-rail .pos-rail-title {
+  .wo-side-rail .wo-box {
+    padding: 0.625rem 0.75rem;
+  }
+  .wo-side-rail .pos-rail-title.mb-2 {
     margin-bottom: 0.375rem;
-  }
-  .wo-side-rail .wo-ready-chip {
-    min-height: 40px;
-  }
-  .wo-side-rail .wo-input.h-11 {
-    height: 40px;
-  }
-  .wo-side-rail .pos-paystat-btn {
-    min-height: 2.5rem;
-  }
-  .wo-side-rail .wo-check {
-    margin-top: 0.375rem;
-  }
-  .wo-side-rail .wo-hint.mt-1\.5 {
-    margin-top: 0.25rem;
   }
 }

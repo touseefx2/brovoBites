@@ -53,6 +53,7 @@ export function parseWebOrder(id: string, d: Data): WebOrder {
   const status = d.status === "confirmed" || d.status === "cancelled" ? d.status : "new";
   const handledAt = tsToIso(d.handledAt);
   const fulfilledAt = tsToIso(d.fulfilledAt);
+  const addressChangedAt = tsToIso(d.addressChangedAt);
   const loc = parseLocation(d.deliveryLocation);
   const confirmedLines = cleanWebOrderBillLines(d.confirmedLines);
   return {
@@ -64,6 +65,7 @@ export function parseWebOrder(id: string, d: Data): WebOrder {
     customerName: str(d.customerName),
     customerPhone: str(d.customerPhone),
     ...(str(d.deliveryAddress) ? { deliveryAddress: str(d.deliveryAddress) } : {}),
+    ...(addressChangedAt ? { addressChangedAt } : {}),
     ...(loc ? { deliveryLocation: loc } : {}),
     ...(optNum(d.distanceKm) != null ? { distanceKm: optNum(d.distanceKm) } : {}),
     ...(typeof d.freeDelivery === "boolean" ? { freeDelivery: d.freeDelivery } : {}),

@@ -240,3 +240,12 @@ export function parseWebOrderKeyBody(raw: unknown): BodyResult<{ id: string; sec
   if (typeof raw.secret !== "string" || !WEB_ORDER_SECRET_RE.test(raw.secret)) return { ok: false, field: "secret" };
   return { ok: true, value: { id: raw.id, secret: raw.secret } };
 }
+
+/** `{id, secret, address}` — POST /api/public/web-order/address. The text's own rules: webOrderAddressIssue. */
+export function parseWebOrderAddressBody(raw: unknown): BodyResult<{ id: string; secret: string; address: string }> {
+  const key = parseWebOrderKeyBody(raw);
+  if (!key.ok) return key;
+  const { address } = raw as Obj;
+  if (typeof address !== "string" || address.length > RAW_CAP.address) return { ok: false, field: "address" };
+  return { ok: true, value: { ...key.value, address } };
+}

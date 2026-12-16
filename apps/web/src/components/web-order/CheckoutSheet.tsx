@@ -1409,7 +1409,7 @@ export default function CheckoutSheet({
 
       <fieldset ref={payRef} className="wo-group" data-testid="wo-pay">
         <legend className="wo-legend">{t("woPayTitle")}</legend>
-        <div className="wo-segment" role="radiogroup" aria-label={t("woPayTitle")}>
+        <div className="wo-segment is-pay" role="radiogroup" aria-label={t("woPayTitle")}>
           {(["cash", "easypaisa"] as const).map((way) => (
             <button
               key={way}

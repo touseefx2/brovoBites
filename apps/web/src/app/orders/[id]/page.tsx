@@ -8,7 +8,8 @@
  * not while the tab is hidden (unless a system notification can be shown).
  * Every answer goes through the same change detection as the background
  * watcher (toast, chime, notification). While the order still waits, the
- * customer can cancel it; after that, a call / WhatsApp does it.
+ * customer can cancel it or correct the delivery address; after that, a call /
+ * WhatsApp does it.
  */
 import { Fragment, useEffect, useRef, useState } from "react";
 import Link from "next/link";
@@ -17,7 +18,7 @@ import { formatPkr, WEB_ORDER_LIMITS, type WebOrderPublicStatus, webOrderRef } f
 import { useLocale } from "@/i18n/locale-context";
 import type { MessageKey } from "@/i18n/dictionaries";
 import type { PublicWebOrderView } from "@/lib/web-orders/api-types";
-import { useWebCart } from "@/lib/web-orders/cart";
+import { saveCustomer, useWebCart } from "@/lib/web-orders/cart";
 import { EXPIRED_POLL_FOR_MS, FINAL_STATUSES, lookupWebOrders } from "@/components/web-order/lookup";
 import { notificationsGranted, reportStatuses, WATCH_HIDDEN_EVERY_MS } from "@/components/web-order/order-alerts";
 import { NotifyMe } from "@/components/web-order/NotifyMe";
@@ -25,6 +26,9 @@ import { CustomerCancel, type CancelOutcome } from "@/components/web-order/Custo
 import { OrderPageShell, StatusChip } from "@/components/web-order/OrderPageShell";
 import { buildWhatsAppUrl, shopDateTime, telHref } from "@/components/web-order/links";
 import { CashDue, EasyPaisaDue, PaidLine } from "@/components/web-order/PayOnline";
+import { CallIcon, ChatIcon, ClockIcon } from "@/components/web-order/ClosedNotice";
+import { OrderTrack, type TrackStep } from "@/components/web-order/OrderTrack";
+import { DeliveryPlace } from "@/components/web-order/DeliveryPlace";
 import { PickupPlace } from "@/components/web-order/PickupPlace";
 import { ChefCooking } from "@/components/web-order/ChefCooking";
 import { RiderOnTheWay } from "@/components/web-order/RiderOnTheWay";
@@ -51,7 +55,7 @@ export default function WebOrderStatusPage() {
   const { t, locale } = useLocale();
   const params = useParams<{ id: string }>();
   const id = decodeURIComponent(String(params?.id ?? ""));
-  const { myOrders } = useWebCart();
+  const { myOrders, customer } = useWebCart();
   const mine = myOrders.find((o) => o.id === id) ?? null;
   // localStorage is read after hydration: until then "not on this phone" would be a lie.
   const [mounted, setMounted] = useState(false);
@@ -65,6 +69,8 @@ export default function WebOrderStatusPage() {
   // Arrived straight from Place order (?placed=1): offer alerts up front.
   const [justPlaced, setJustPlaced] = useState(false);
   const [cancelNote, setCancelNote] = useState<CancelOutcome | null>(null);
+  /** They were changing the address when the restaurant confirmed. */
+  const [addressTooLate, setAddressTooLate] = useState(false);
 
   useEffect(() => {
     tRef.current = t;
@@ -194,26 +200,26 @@ export default function WebOrderStatusPage() {
   const showCallHint = view.status === "waiting" && waitedMin >= WEB_ORDER_LIMITS.callHintMinutes;
   const step = STEP_INDEX[view.status];
   const readyLeft = minutesUntil(view.readyAt, now);
-  const steps: { key: string; label: string; detail?: string }[] = [
-    { key: "waiting", label: t("woStepWaiting") },
-    {
-      key: "confirmed",
-      label: t("woStepConfirmed"),
-      detail:
-        [
-          view.orderNumber ? t("woOrderNumber").replace("{n}", String(view.orderNumber)) : "",
-          view.readyAt ? t("woReadyAround").replace("{time}", readyClock(view.readyAt, now)) : "",
-          // A long wait (an hour or more still to go): "in about 2 hr 15 min" too.
-          view.status === "confirmed" && readyLeft >= 60
-            ? t("woReadyInAbout").replace("{d}", formatReadyIn(Math.ceil(readyLeft / 5) * 5, t))
-            : "",
-        ]
-          .filter(Boolean)
-          .join(" · ") || undefined,
-    },
-    { key: "third", label: isDelivery ? t("woStepOut") : t("woStepReady") },
-    { key: "completed", label: t("woStepCompleted") },
+  const steps: TrackStep[] = [
+    { key: "placed", label: t("woStepPlaced"), icon: "placed" },
+    { key: "confirmed", label: t("woStepConfirmed"), icon: "confirmed" },
+    isDelivery
+      ? { key: "third", label: t("woStepOut"), icon: "rider" }
+      : { key: "third", label: t("woStepReady"), icon: "bag" },
+    { key: "completed", label: t("woStepCompleted"), icon: "done" },
   ];
+  /** Where it is now, in words. Confirmed: the ready time's own box says it. */
+  const nowText: { title?: string; detail?: string } =
+    view.status === "waiting"
+      ? { title: t("woStepWaiting"), detail: showCallHint ? undefined : t("woWaitingHint") }
+      : view.status === "ready" || view.status === "out"
+        ? {
+            title: view.status === "ready" ? t("woStepReady") : t("woRiderOnWay"),
+            detail: view.readyAt ? t("woReadyAround").replace("{time}", readyClock(view.readyAt, now)) : undefined,
+          }
+        : view.status === "completed"
+          ? { title: isDelivery ? t("woSiteDelivered") : t("woSitePickedUp") }
+          : {};
 
   // Before Confirm there is no order number: the 4-digit ref the counter sees.
   const orderLabel = view.orderNumber ? `#${view.orderNumber}` : t("woOrderRef").replace("{n}", webOrderRef(id));
@@ -229,11 +235,13 @@ export default function WebOrderStatusPage() {
       <div className="wo-closed-actions">
         {phone ? (
           <a href={telHref(phone)} className="wo-chip-link">
-            {t("woCall")} <span dir="ltr">{phone}</span>
+            <CallIcon size={16} />
+            {t("woCall")} <span dir="ltr" className="wo-call-no">{phone}</span>
           </a>
         ) : null}
         {waHelpUrl ? (
           <a href={waHelpUrl} target="_blank" rel="noopener noreferrer" className="wo-chip-link wo-chip-wa">
+            <ChatIcon size={16} />
             {t("woWhatsApp")}
           </a>
         ) : null}
@@ -248,6 +256,7 @@ export default function WebOrderStatusPage() {
       ? "woSiteCallToChange"
       : "woSiteHelpLead";
   const canCancel = (view.status === "waiting" || view.status === "expired") && cancelNote !== "too_late";
+  const canChangeAddress = canCancel && isDelivery && !addressTooLate;
   const live = !FINAL_STATUSES.has(view.status);
 
   /** Still to pay: not once it is paid, over, or was never confirmed. */
@@ -263,7 +272,7 @@ export default function WebOrderStatusPage() {
   })();
 
   return (
-    <OrderPageShell title={t("woOrderTitle")}>
+    <OrderPageShell title={t("woOrderTitle")} wide>
       {/* First: they chose EasyPaisa, so this is what they came for. */}
       {payDue && view.payBy === "easypaisa" ? (
         <EasyPaisaDue
@@ -290,39 +299,30 @@ export default function WebOrderStatusPage() {
           )}
         </div>
         <p className="wo-status-meta">
-          {(isDelivery ? t("woDeliveryFrom") : t("woPickupAt")).replace("{branch}", view.branchName)}
-          {" · "}
+          <span>{(isDelivery ? t("woDeliveryFrom") : t("woPickupAt")).replace("{branch}", view.branchName)}</span>{" "}
           <span dir="ltr">{t("woPlacedAt").replace("{time}", shopDateTime(view.createdAt))}</span>
         </p>
+
+        {/* The one thing they came back to look at. */}
+        {view.status === "confirmed" && view.readyAt ? (
+          <p className="wo-status-eta" data-testid="wo-status-eta">
+            <ClockIcon size={22} />
+            <span>
+              {t("woReadyAround").replace("{time}", readyClock(view.readyAt, now))}
+              {readyLeft >= 1 ? (
+                <span className="wo-status-eta-in">
+                  {t("woReadyInAbout").replace("{d}", formatReadyIn(readyLeft >= 60 ? Math.ceil(readyLeft / 5) * 5 : Math.ceil(readyLeft), t))}
+                </span>
+              ) : null}
+            </span>
+          </p>
+        ) : null}
 
         {view.status === "confirmed" ? <ChefCooking label={t("woChefCooking")} /> : null}
         {isDelivery && view.status === "out" ? <RiderOnTheWay label={t("woRiderOnWay")} /> : null}
 
         {step >= 0 ? (
-          <ol className="wo-timeline">
-            {steps.map((s, i) => (
-              <li
-                key={s.key}
-                className="wo-step"
-                data-state={i < step ? "done" : i === step ? (view.status === "completed" ? "done" : "now") : "todo"}
-                aria-current={i === step ? "step" : undefined}
-              >
-                <span className="wo-step-dot" aria-hidden />
-                <span className="wo-step-text">
-                  <span className="wo-step-label">{s.label}</span>
-                  {s.detail && i <= step ? <span className="wo-step-detail">{s.detail}</span> : null}
-                  {s.key === "completed" && view.status === "completed" ? (
-                    <span className="wo-step-detail wo-step-detail-done">
-                      {isDelivery ? t("woSiteDelivered") : t("woSitePickedUp")}
-                    </span>
-                  ) : null}
-                  {i === 0 && step === 0 && !showCallHint ? (
-                    <span className="wo-step-detail">{t("woWaitingHint")}</span>
-                  ) : null}
-                </span>
-              </li>
-            ))}
-          </ol>
+          <OrderTrack steps={steps} current={step} finished={view.status === "completed"} {...nowText} />
         ) : (
           <div className="wo-status-end" data-status={view.status}>
             <p>
@@ -348,6 +348,31 @@ export default function WebOrderStatusPage() {
             mapsUrl={view.branchMapsUrl}
             testId="wo-status-place"
           />
+        ) : null}
+
+        {isDelivery && view.status !== "cancelled" && view.deliveryAddress ? (
+          <DeliveryPlace
+            id={id}
+            secret={secret}
+            address={view.deliveryAddress}
+            canChange={canChangeAddress}
+            onSaved={(address) => {
+              setView((v) => (v ? { ...v, deliveryAddress: address } : v));
+              // The next order starts from it too, like an address typed at checkout.
+              if (customer) saveCustomer({ ...customer, address });
+              setRetryKey((k) => k + 1);
+            }}
+            onTooLate={() => {
+              setAddressTooLate(true);
+              setRetryKey((k) => k + 1); // fresh status at once
+            }}
+          />
+        ) : null}
+
+        {addressTooLate && afterConfirm ? (
+          <p className="wo-cancel-note" role="alert" data-testid="wo-address-too-late">
+            {t("woAddrTooLate")}
+          </p>
         ) : null}
 
         {cancelNote === "too_late" && afterConfirm ? (
@@ -383,7 +408,7 @@ export default function WebOrderStatusPage() {
 
       {live ? <NotifyMe id={id} secret={secret} prominent={justPlaced} /> : null}
 
-      <section className="wo-card" aria-labelledby="wo-bill-title">
+      <section className="wo-card wo-bill-card" aria-labelledby="wo-bill-title">
         <h2 id="wo-bill-title" className="wo-card-title">
           {t("woBill")}
         </h2>

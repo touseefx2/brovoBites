@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { CUSTOM_DEAL_ID } from "@bravobites/domain";
-import { parseWebEdit } from "./pos";
+import { addressMoved, followSentAddress, parseWebEdit, type WebOrderEdit } from "./pos";
 
 const base = {
   orderType: "pickup",
@@ -78,5 +78,41 @@ describe("parseWebEdit", () => {
     assert.equal(parseWebEdit({ ...base, lines: [{ ...base.lines[0], qty: 0 }] }), null);
     assert.equal(parseWebEdit({ ...base, lines: [{ ...base.lines[0], parts: "x" }] }), null);
     assert.equal(parseWebEdit({ ...base, lines: [{ ...base.lines[0], changed: "yes" }] }), null);
+  });
+});
+
+describe("the customer changes the address while the counter edits", () => {
+  const edit = { ...base, orderType: "delivery", deliveryAddress: "House 1, Street 2", sentAddress: "House 1, Street 2" } as WebOrderEdit;
+
+  it("an address the counter didn't touch follows the customer's", () => {
+    const next = followSentAddress(edit, "House 9, Street 8");
+    assert.equal(next.deliveryAddress, "House 9, Street 8");
+    assert.equal(next.sentAddress, "House 9, Street 8");
+  });
+
+  it("the counter's own address stays, and later changes are still noticed", () => {
+    const typed = { ...edit, deliveryAddress: "House 1, Street 2, G-11" };
+    const next = followSentAddress(typed, "House 9, Street 8");
+    assert.equal(next.deliveryAddress, "House 1, Street 2, G-11");
+    assert.equal(next.sentAddress, "House 9, Street 8");
+  });
+
+  it("nothing changed, or an edit saved before this existed: as it is", () => {
+    assert.equal(followSentAddress(edit, "House 1, Street 2"), edit);
+    const { sentAddress: _s, ...old } = edit;
+    void _s;
+    assert.equal(followSentAddress(old, "House 9"), old);
+  });
+
+  it("a saved edit keeps the address it started from", () => {
+    assert.equal(parseWebEdit(edit)?.sentAddress, "House 1, Street 2");
+    assert.equal("sentAddress" in (parseWebEdit(base) ?? {}), false);
+  });
+
+  it("addressMoved: Confirm stops only when the doc's address isn't the one on screen", () => {
+    assert.equal(addressMoved({ deliveryAddress: "House 1" }, "House 1"), false);
+    assert.equal(addressMoved({ deliveryAddress: "House 2" }, "House 1"), true);
+    // A pickup made a delivery at the counter: no address was sent.
+    assert.equal(addressMoved({}, ""), false);
   });
 });

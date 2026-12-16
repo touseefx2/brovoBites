@@ -228,6 +228,8 @@ export type ClaimResult =
   | { mine: StoredClaim }
   | "cancelled"
   | "customer_cancelled"
+  /** The customer changed the address after this screen last saw it: nothing was confirmed. */
+  | "address_changed"
   | { taken: string };
 
 /** The order was cancelled — by the customer on the website, or by staff. */
@@ -328,6 +330,8 @@ export async function claimWebOrder(p: {
   confirmedTotal: number;
   /** The bill the sale will get (written as the claim's confirmed* snapshot). */
   bill?: WebClaimBill;
+  /** A delivery: the customer's address as the counter saw it (they can still change it on the website). */
+  seenAddress?: string;
 }): Promise<ClaimResult> {
   // 5 min – 12 h, whole minutes (the rules refuse anything else).
   if (!isValidReadyInMin(Math.round(p.readyInMin))) throw new Error("Ready time must be 5 min – 12 hours");
@@ -351,6 +355,9 @@ export async function claimWebOrder(p: {
             : {}),
         },
       };
+    }
+    if (p.seenAddress !== undefined && addressMoved(d, p.seenAddress)) {
+      return "address_changed" as const;
     }
     tx.update(ref, {
       status: "confirmed",
@@ -632,6 +639,8 @@ export type WebOrderEdit = {
   orderType: WebOrderType;
   customerName: string;
   deliveryAddress: string;
+  /** The customer's address this edit started from (see followSentAddress). */
+  sentAddress?: string;
   note: string;
   /** Cart lines, deal contents included (`parts`, `changed`; custom deals too). */
   lines: CartLine[];
@@ -642,6 +651,22 @@ export type WebOrderEdit = {
   deliveryText?: string;
   riderPays?: boolean;
 };
+
+/** The web order doc's address is no longer the one the counter's screen showed. */
+export function addressMoved(d: Record<string, unknown>, seenAddress: string): boolean {
+  return (typeof d.deliveryAddress === "string" ? d.deliveryAddress : "") !== seenAddress;
+}
+
+/**
+ * The customer changed the address on the website while the counter had edits
+ * open (or saved): the edit takes the new one, unless the counter had typed its
+ * own — that stays, and the dialog shows the customer's next to it.
+ */
+export function followSentAddress(e: WebOrderEdit, sentAddress: string): WebOrderEdit {
+  if (e.sentAddress === undefined || e.sentAddress === sentAddress) return e;
+  const untouched = e.deliveryAddress.trim() === e.sentAddress.trim();
+  return { ...e, sentAddress, ...(untouched ? { deliveryAddress: sentAddress } : {}) };
+}
 
 function isEditLine(l: unknown): l is CartLine {
   if (!l || typeof l !== "object") return false;
@@ -694,6 +719,7 @@ export function parseWebEdit(v: unknown): WebOrderEdit | null {
     orderType: e.orderType,
     customerName: e.customerName,
     deliveryAddress: e.deliveryAddress,
+    ...(typeof e.sentAddress === "string" ? { sentAddress: e.sentAddress } : {}),
     note: e.note,
     lines,
     ...discount,

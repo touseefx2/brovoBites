@@ -11,7 +11,16 @@ import { OrderWatcher } from "./OrderWatcher";
 import { WebAccount } from "./WebAccount";
 
 /** Same dark look as the landing: header with the logo, back to the menu, the account button, language. */
-export function OrderPageShell({ title, children }: { title: string; children: ReactNode }) {
+export function OrderPageShell({
+  title,
+  wide,
+  children,
+}: {
+  title: string;
+  /** Two columns on a computer (one order: the status beside the bill). */
+  wide?: boolean;
+  children: ReactNode;
+}) {
   const { t } = useLocale();
   return (
     <div className="landing wo-page">
@@ -32,7 +41,7 @@ export function OrderPageShell({ title, children }: { title: string; children: R
           </div>
         </div>
       </header>
-      <main className="wo-page-main">
+      <main className={`wo-page-main${wide ? " is-wide" : ""}`}>
         <h1 className="wo-page-title">{title}</h1>
         {children}
       </main>

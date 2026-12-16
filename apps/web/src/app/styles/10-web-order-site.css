@@ -1716,6 +1716,11 @@ html[dir="rtl"] .landing .wo-legend {
   border: 1px solid var(--landing-cream-14);
 }
 
+/* Cash | Online (EasyPaisa): the longer name gets the room */
+.landing .wo-segment.is-pay {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
+}
+
 .landing .wo-segment-btn {
   display: inline-flex;
   align-items: center;
@@ -3502,13 +3507,7 @@ html[dir="rtl"] .landing .wo-back-arrow {
   .landing .wo-chef-smoke-3 { transform: translate(-8px, -46px) scale(1.7); opacity: 0.15; }
 }
 
-/* Timeline */
-.landing .wo-timeline {
-  list-style: none;
-  margin: 1.1rem 0 0;
-  padding: 0;
-}
-
+/* The checkout sheet's steps (the status page's own: .wo-track) */
 .landing .wo-step {
   position: relative;
   display: flex;
@@ -3516,85 +3515,8 @@ html[dir="rtl"] .landing .wo-back-arrow {
   padding-bottom: 1rem;
 }
 
-/* The checkout sheet's step wrapper is also .wo-step (a column): timeline
-   steps are dot | text side by side. */
-.landing .wo-timeline > .wo-step {
-  flex-direction: row;
-  min-height: 0;
-}
-
 .landing .wo-step:last-child {
   padding-bottom: 0;
-}
-
-/* The line to the next step */
-.landing .wo-step:not(:last-child)::after {
-  content: "";
-  position: absolute;
-  top: 20px;
-  bottom: 0;
-  inset-inline-start: 8px;
-  width: 2px;
-  background: var(--landing-cream-14);
-}
-
-.landing .wo-step[data-state="done"]:not(:last-child)::after {
-  background: #4ade80;
-}
-
-.landing .wo-step-dot {
-  flex-shrink: 0;
-  width: 18px;
-  height: 18px;
-  margin-top: 2px;
-  border-radius: 50%;
-  border: 2px solid var(--landing-cream-24);
-  background: var(--bb-brown-850);
-}
-
-.landing .wo-step[data-state="done"] .wo-step-dot {
-  border-color: #4ade80;
-  background: #4ade80;
-}
-
-.landing .wo-step[data-state="now"] .wo-step-dot {
-  border-color: var(--bb-mustard-500);
-  background: var(--bb-mustard-500);
-  box-shadow: 0 0 0 5px var(--landing-mustard-35);
-  animation: wo-pulse 1.8s ease-in-out infinite;
-}
-
-@keyframes wo-pulse {
-  50% {
-    box-shadow: 0 0 0 9px transparent;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .landing .wo-step[data-state="now"] .wo-step-dot {
-    animation: none;
-  }
-}
-
-.landing .wo-step-text {
-  display: flex;
-  flex-direction: column;
-  gap: 0.15rem;
-}
-
-.landing .wo-step-label {
-  font-weight: 700;
-}
-
-.landing .wo-step[data-state="todo"] .wo-step-label {
-  color: var(--bb-muted-on-dark);
-  font-weight: 600;
-}
-
-.landing .wo-step-detail {
-  font-size: 0.875rem;
-  color: var(--bb-mustard-300);
-  font-weight: 600;
 }
 
 .landing .wo-status-end,
@@ -4112,10 +4034,6 @@ html[dir="rtl"] .landing .wo-place-maps svg {
   background: var(--bb-primary);
 }
 
-.landing .wo-step-detail-done {
-  color: #9af0bd;
-}
-
 .landing .wo-card .wo-status-thanks {
   margin-top: 1rem;
   padding: 0.7rem 0.9rem;
@@ -4491,4 +4409,293 @@ html[lang="ur"] .landing .wo-choice-hint {
   outline: 2px solid var(--bb-mustard-500);
   outline-offset: 2px;
   border-radius: 999px;
+}
+
+/* ───────────── One order's page: ready time, address, two columns ───────────── */
+.landing .wo-card .wo-status-eta {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  margin-top: 0.9rem;
+  padding: 0.75rem 0.9rem;
+  border-radius: 12px;
+  border: 1px solid var(--landing-mustard-35);
+  background: color-mix(in srgb, var(--bb-mustard-500) 12%, transparent);
+  font-size: 1.2rem;
+  font-weight: 800;
+  line-height: 1.35;
+  color: var(--bb-cream-100);
+}
+
+.landing .wo-status-eta > svg {
+  flex-shrink: 0;
+  color: var(--bb-mustard-500);
+}
+
+.landing .wo-status-eta-in {
+  display: block;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--bb-mustard-300);
+}
+
+/* Where it is now, in words, then Placed — Confirmed — On the way / Ready — Completed in one row */
+.landing .wo-timeline {
+  margin-top: 1rem;
+}
+
+.landing .wo-card .wo-track-now {
+  margin-bottom: 1.1rem;
+  font-size: 1.2rem;
+  font-weight: 800;
+  line-height: 1.35;
+  color: var(--bb-cream-100);
+}
+
+.landing .wo-track-detail {
+  display: block;
+  margin-top: 0.15rem;
+  font-size: 0.9375rem;
+  font-weight: 500;
+  color: var(--bb-muted-on-dark);
+}
+
+.landing .wo-track {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.landing .wo-track-step {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.45rem;
+  padding-inline: 2px;
+  text-align: center;
+}
+
+/* The line from the step before */
+.landing .wo-track-step:not(:first-child)::before {
+  content: "";
+  position: absolute;
+  top: 18px;
+  inset-inline-end: calc(50% + 24px);
+  width: calc(100% - 48px);
+  height: 3px;
+  border-radius: 2px;
+  background: var(--landing-cream-14);
+}
+
+.landing .wo-track-step:not([data-state="todo"])::before {
+  background: #4ade80;
+}
+
+.landing .wo-track-dot {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 2px solid var(--landing-cream-14);
+  background: var(--landing-cream-08);
+  color: var(--bb-muted-on-dark);
+}
+
+.landing .wo-track-step[data-state="done"] .wo-track-dot {
+  border-color: #4ade80;
+  background: #4ade80;
+  color: #052e16;
+}
+
+.landing .wo-track-step[data-state="now"] .wo-track-dot {
+  border-color: var(--bb-mustard-500);
+  background: var(--bb-mustard-500);
+  color: var(--bb-brown-900);
+  animation: wo-track-pulse 1.8s ease-in-out infinite;
+}
+
+@keyframes wo-track-pulse {
+  from {
+    box-shadow: 0 0 0 0 var(--landing-mustard-35);
+  }
+
+  70%,
+  to {
+    box-shadow: 0 0 0 9px transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landing .wo-track-step[data-state="now"] .wo-track-dot {
+    animation: none;
+    box-shadow: 0 0 0 4px var(--landing-mustard-35);
+  }
+}
+
+.landing .wo-track-label {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--bb-muted-on-dark);
+}
+
+.landing .wo-track-step:not([data-state="todo"]) .wo-track-label {
+  font-weight: 800;
+  color: var(--bb-cream-100);
+}
+
+/* Branch, then when: the time never breaks in the middle */
+.landing .wo-status-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.1rem 0.9rem;
+}
+
+.landing .wo-deliver-to {
+  margin-top: 1rem;
+}
+
+.landing .wo-deliver-to .wo-place-text {
+  flex: 1;
+  align-items: stretch;
+}
+
+.landing .wo-deliver-to .wo-place-addr {
+  font-size: 1rem;
+}
+
+/* "Deliver to" and Change on one line, the address under them on the full width */
+.landing .wo-addr-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.landing .wo-addr-change {
+  flex-shrink: 0;
+  min-height: 44px;
+  margin-block: -0.35rem 0.1rem;
+}
+
+.landing .wo-deliver-to:has(.wo-addr-change) .wo-place-icon {
+  margin-top: 0.4rem;
+}
+
+/* Typing a new one: the field takes the whole box */
+.landing .wo-deliver-to:has(.wo-addr-form) .wo-place-icon {
+  display: none;
+}
+
+.landing .wo-addr-form .wo-textarea {
+  max-height: 10rem;
+  field-sizing: content;
+}
+
+.landing .wo-addr-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.landing .wo-addr-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.35rem;
+}
+
+.landing .wo-addr-actions > * {
+  flex: 1 1 9rem;
+  justify-content: center;
+  min-height: 44px;
+  margin: 0;
+}
+
+.landing .wo-card .wo-addr-saved {
+  font-size: 0.8125rem;
+  font-weight: 700;
+  color: #9af0bd;
+}
+
+.landing .wo-page-main.is-wide .wo-help .wo-chip-link {
+  flex: 1 1 auto;
+  justify-content: center;
+  gap: 0.45rem;
+  min-height: 46px;
+  white-space: nowrap;
+}
+
+.landing .wo-page-main.is-wide .wo-help .wo-chip-link > svg {
+  flex-shrink: 0;
+}
+
+/* Phones: Call and WhatsApp side by side, Cancel beside its line */
+@media (max-width: 479px) {
+  .landing .wo-page-main.is-wide .wo-help .wo-closed-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .landing .wo-page-main.is-wide .wo-call-no {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
+.landing .wo-cancel:not(:has(.wo-forget-ask)) {
+  flex-wrap: nowrap;
+}
+
+.landing .wo-cancel-btn {
+  flex-shrink: 0;
+}
+
+.landing .wo-notify[data-state="on"],
+.landing .wo-notify[data-state="local"] {
+  align-items: center;
+}
+
+@media (min-width: 960px) {
+  .landing .wo-page-main.is-wide {
+    display: grid;
+    max-width: 1080px;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    grid-template-rows: auto auto auto auto 1fr;
+    align-items: start;
+    column-gap: 1.25rem;
+  }
+
+  /* Status on one side; what to pay, the bill and the alerts on the other. */
+  .landing .is-wide > .wo-page-title,
+  .landing .is-wide > .wo-page-links {
+    grid-column: 1 / -1;
+  }
+
+  .landing .is-wide > .wo-status-head {
+    grid-column: 1;
+    grid-row: 2 / 6;
+  }
+
+  .landing .is-wide > .wo-pay-due {
+    grid-column: 2;
+    grid-row: 2;
+  }
+
+  .landing .is-wide > .wo-bill-card {
+    grid-column: 2;
+    grid-row: 3;
+  }
+
+  .landing .is-wide > .wo-notify {
+    grid-column: 2;
+    grid-row: 4;
+  }
 }

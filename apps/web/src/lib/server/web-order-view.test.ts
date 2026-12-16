@@ -74,11 +74,22 @@ describe("toPublicView", () => {
       { name: "Pizza", size: "Large", qty: 1, lineTotal: 1200, note: "Extra cheese" },
     ]);
     const json = JSON.stringify(v);
-    for (const pii of ["Staff", "03001234567", "House 1", "Ali"]) assert.equal(json.includes(pii), false);
+    // The address goes back to the device that placed it (it can correct it there); nothing else about them does.
+    assert.equal(v.deliveryAddress, "House 1");
+    for (const pii of ["Staff", "03001234567", "Ali"]) assert.equal(json.includes(pii), false);
     assert.equal(v.readyAt, undefined);
     assert.equal(v.orderNumber, undefined);
     assert.equal(v.branchAddress, undefined);
     assert.equal(v.branchMapsUrl, undefined);
+  });
+
+  it("the delivery address: theirs, then the sale's; none for a pickup or while the sale is on its way", () => {
+    const done = { status: "confirmed" as const, handledAt: minsAgo(2), readyInMin: 20 };
+    const sale = { status: "completed", total: 2200, orderType: "delivery", deliveryAddress: "House 1, fixed" };
+    assert.equal(view(order({ ...done }), sale).deliveryAddress, "House 1, fixed");
+    assert.equal(view(order({ ...done })).deliveryAddress, undefined);
+    assert.equal(view(order({ ...done }), { ...sale, orderType: "pickup" }).deliveryAddress, undefined);
+    assert.equal(view(order({ orderType: "pickup" })).deliveryAddress, undefined);
   });
 
   it("carries where to pick up (branch address + maps link)", () => {

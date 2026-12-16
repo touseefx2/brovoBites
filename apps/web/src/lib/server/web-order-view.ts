@@ -157,6 +157,15 @@ export function toPublicView(
       : 0;
   // The items and type: the counter may have changed the order (after a call) before or after Confirm.
   const orderType = sale ? saleWebOrderType(o, sale) : snapLines ? (o.confirmedOrderType ?? o.orderType) : o.orderType;
+  // Confirmed but the sale not here yet: the counter may have changed the address, so none is shown.
+  const deliveryAddress =
+    orderType !== "delivery"
+      ? ""
+      : sale
+        ? String(sale.deliveryAddress ?? "").trim()
+        : confirmed
+          ? ""
+          : (o.deliveryAddress ?? "");
   const updated = sale ? saleDiffersFromWebOrder(o, sale) : snapLines ? confirmedDiffersFromWebOrder(o, snapLines) : false;
   const num = (v: unknown, fallback: number) => (Number.isFinite(Number(v)) && v != null ? Number(v) : fallback);
   const lines = soldLines ?? snapLines ?? publicLinesFromItems(o.lines);
@@ -173,6 +182,7 @@ export function toPublicView(
     id: o.id,
     status,
     orderType,
+    ...(deliveryAddress ? { deliveryAddress } : {}),
     payBy,
     ...(paid ? { paid: true } : {}),
     branchName: o.branchName,

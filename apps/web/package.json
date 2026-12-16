@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev --turbopack -p ${PORT:-3001}",
+    "dev": "node scripts/dev-drop-sw.mjs && next dev --turbopack -p ${PORT:-3001}",
     "build": "next build",
     "start": "next start -p ${PORT:-3001}",
     "lint": "next lint",

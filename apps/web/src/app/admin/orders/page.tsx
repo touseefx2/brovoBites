@@ -42,6 +42,8 @@ import { openDatePicker } from "@/lib/open-date-picker";
 import {
   matchesOrderSearch,
   matchesOrderStatus,
+  matchesOrderSource,
+  type OrderSourceFilter,
   type OrderStatusFilter,
 } from "@/lib/order-filters";
 import type { Unsubscribe } from "firebase/firestore";
@@ -107,6 +109,7 @@ export default function OrdersPage() {
   const [dateTo, setDateTo] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [orderTypeFilter, setOrderTypeFilter] = useState<OrderTypeFilter>("all");
+  const [sourceFilter, setSourceFilter] = useState<OrderSourceFilter>("all");
   const [paymentFilter, setPaymentFilter] = useState<PaymentFilter>("all");
   const [createdByFilter, setCreatedByFilter] = useState<CreatedByFilter>("all");
   const [staffUsers, setStaffUsers] = useState<{ uid: string; name: string; email: string; role: string }[]>([]);
@@ -322,7 +325,8 @@ export default function OrdersPage() {
     setDateTo(to ? toInputDate(to, dayHours) : "");
   }
 
-  const filtered = useMemo(() => {
+  /** Every filter except "Order from": its options show how many each would leave. */
+  const anySource = useMemo(() => {
     const { from, to } = unpaidMode ? { from: null, to: null } : dateRange;
     const source = unpaidMode ? unpaidOrders : orders;
 
@@ -363,6 +367,11 @@ export default function OrdersPage() {
     paymentFilter,
     createdByFilter,
   ]);
+  const filtered = useMemo(
+    () => anySource.filter((o) => matchesOrderSource(o, sourceFilter)),
+    [anySource, sourceFilter],
+  );
+  const webCount = useMemo(() => anySource.filter((o) => matchesOrderSource(o, "web")).length, [anySource]);
 
   const filteredTotalAmount = useMemo(
     () =>
@@ -393,6 +402,7 @@ export default function OrdersPage() {
     datePreset !== "today" ||
     statusFilter !== "all" ||
     orderTypeFilter !== "all" ||
+    sourceFilter !== "all" ||
     paymentFilter !== "all" ||
     createdByFilter !== "all";
 
@@ -400,6 +410,7 @@ export default function OrdersPage() {
     setQuery("");
     setStatusFilter("all");
     setOrderTypeFilter("all");
+    setSourceFilter("all");
     setPaymentFilter("all");
     setCreatedByFilter("all");
     applyPreset("today");
@@ -430,6 +441,12 @@ export default function OrdersPage() {
     { id: "takeaway", label: t("takeaway") },
     { id: "pickup", label: t("pickup") },
     { id: "delivery", label: t("delivery") },
+  ];
+
+  const sourceOptions: { id: OrderSourceFilter; label: string }[] = [
+    { id: "all", label: `${t("orderSource")}: ${t("all")}` },
+    { id: "web", label: `${t("orderSourceWeb")} (${webCount})` },
+    { id: "counter", label: `${t("orderSourceCounter")} (${anySource.length - webCount})` },
   ];
 
   const paymentOptions: { id: PaymentFilter; label: string }[] = [
@@ -488,8 +505,8 @@ export default function OrdersPage() {
         </div>
 
         <div className="p-3 sm:p-4">
-        {/* Filter grid — 2 cols on mobile, 3 on desktop */}
-        <div className="grid grid-cols-2 gap-2 lg:grid-cols-3">
+        {/* Filter grid — 2 cols on mobile (an odd last one takes the row), 4 on desktop */}
+        <div className="grid grid-cols-2 gap-2 max-lg:[&>*:last-child:nth-child(odd)]:col-span-2 lg:grid-cols-4">
           <select
             className="input w-full min-w-0 text-sm"
             value={datePreset}
@@ -523,6 +540,21 @@ export default function OrdersPage() {
             {orderTypeOptions.map((opt) => (
               <option key={opt.id} value={opt.id}>
                 {opt.id === "all" ? `${t("orderType")}: ${opt.label}` : opt.label}
+              </option>
+            ))}
+          </select>
+
+          <select
+            className="input w-full min-w-0 text-sm"
+            value={sourceFilter}
+            onChange={(e) => setSourceFilter(e.target.value as OrderSourceFilter)}
+            disabled={pageLoading || Boolean(loadError)}
+            aria-label={t("orderSource")}
+            data-testid="orders-source"
+          >
+            {sourceOptions.map((opt) => (
+              <option key={opt.id} value={opt.id}>
+                {opt.label}
               </option>
             ))}
           </select>
@@ -615,7 +647,7 @@ export default function OrdersPage() {
           <div className="flex flex-wrap items-end gap-x-5 gap-y-2 sm:gap-x-6">
             <div>
               <p className="admin-filter-muted text-[11px]">{t("totalOrders")}</p>
-              <p className="mt-0.5 text-2xl font-bold tabular-nums leading-none tracking-tight text-[#fff4e8]">
+              <p className="mt-0.5 text-2xl font-bold tabular-nums leading-none tracking-tight text-[#fff4e8]" data-testid="orders-count">
                 {filtered.length}
               </p>
             </div>

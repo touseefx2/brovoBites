@@ -329,6 +329,7 @@ export {
   webOrderLinesTooBig,
   WEB_ORDER_MAX_LINES_BYTES,
   validateWebOrderCustomer,
+  webOrderAddressIssue,
   webOrderCustomerIssues,
   webOrderAbuseRefusal,
   cleanWebOrderLimit,

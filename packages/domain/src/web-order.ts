@@ -191,6 +191,8 @@ export interface WebOrder {
   /** Phone key "03XXXXXXXXX" (NOT verified — no OTP). */
   customerPhone: string;
   deliveryAddress?: string;
+  /** The customer changed the address on the website after placing it (before Confirm). */
+  addressChangedAt?: string;
   deliveryLocation?: WebOrderLocation;
   /** Straight-line km from the branch pin (only with a usable location). */
   distanceKm?: number;
@@ -572,6 +574,13 @@ export function validateWebOrderCustomer(
   return { ok: true, value: { name, phone, orderType: c.orderType, address, note } };
 }
 
+/** What is wrong with a delivery address (null = fine): the checkout's and the status page's rule. */
+export function webOrderAddressIssue(raw: unknown): WebOrderCustomerIssue["reason"] | null {
+  const address = cleanWebText(raw, WEB_ORDER_LIMITS.addressMax);
+  if (hasArabicScript(address)) return "urdu";
+  return address.length < 5 ? (address ? "invalid" : "empty") : null;
+}
+
 /** One checkout field that would not pass `validateWebOrderCustomer`, and why. */
 export interface WebOrderCustomerIssue {
   field: "type" | "name" | "phone" | "address" | "note";
@@ -593,9 +602,8 @@ export function webOrderCustomerIssues(c: WebOrderCustomerInput): WebOrderCustom
   const phone = phoneKey(String(c.phone ?? ""));
   if (!isMobileKey(phone)) issues.push({ field: "phone", reason: phone ? "invalid" : "empty" });
   if (c.orderType === "delivery") {
-    const address = cleanWebText(c.address, WEB_ORDER_LIMITS.addressMax);
-    if (hasArabicScript(address)) issues.push({ field: "address", reason: "urdu" });
-    else if (address.length < 5) issues.push({ field: "address", reason: address ? "invalid" : "empty" });
+    const reason = webOrderAddressIssue(c.address);
+    if (reason) issues.push({ field: "address", reason });
   }
   if (hasArabicScript(cleanWebText(c.note, WEB_ORDER_LIMITS.noteMax))) issues.push({ field: "note", reason: "urdu" });
   return issues;

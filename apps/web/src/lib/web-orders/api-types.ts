@@ -77,6 +77,8 @@ export interface PublicWebOrderView {
   status: WebOrderPublicStatus;
   /** Once the sale exists: the sale's (delivery → delivery, anything else → pickup). */
   orderType: WebOrderType;
+  /** A delivery's address: the customer's own, or the sale's once it exists (the counter may have fixed it). */
+  deliveryAddress?: string;
   branchName: string;
   /** Branch phone for "please call" (may be empty). */
   branchPhone: string;
@@ -149,6 +151,18 @@ export interface CancelWebOrderBody {
 export type CancelWebOrderResponse =
   | { ok: true }
   | { ok: false; code: "too_late" | "not_found" | "invalid" | "rate" | "server" };
+
+/** POST — the customer changes their delivery address while the order is still waiting. */
+export const WEB_ORDER_ADDRESS_API = "/api/public/web-order/address";
+export interface ChangeWebOrderAddressBody {
+  id: string;
+  secret: string;
+  address: string;
+}
+/** Statuses as for cancel; "urdu" = Urdu letters (400). `address` = as saved (cleaned). */
+export type ChangeWebOrderAddressResponse =
+  | { ok: true; address: string }
+  | { ok: false; code: "too_late" | "not_found" | "invalid" | "urdu" | "rate" | "server" };
 
 /** GET /api/public/web-push/key */
 export type WebPushKeyResponse = { ok: true; publicKey: string } | { ok: false };

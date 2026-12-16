@@ -1114,6 +1114,9 @@ test.describe("web orders", () => {
 
     const { page: posP } = await posPage(browser);
     const dlg = await openWebOrder(posP, name);
+    // Where it goes is on the order itself, not only on the slip.
+    await expect(dlg.getByTestId("wo-deliver-to")).toContainText("Delivery address");
+    await expect(dlg.getByTestId("wo-edit-address")).toHaveValue("House 12, Street 4, G-11");
     // Ready in → Other: a long time, in hours (5 min – 12 hours).
     await dlg.getByRole("button", { name: "30 min", exact: true }).click();
     await expect(dlg.getByTestId("wo-ready-preview")).toContainText(/Ready around \d{1,2}:\d{2} [AP]M/);
@@ -1153,6 +1156,131 @@ test.describe("web orders", () => {
     // Two hours to go: the clock time and "in about 2 hr".
     await expect(page.locator(".wo-status-head")).toContainText(/Ready around \d{1,2}:\d{2} [AP]M/);
     await expect(page.locator(".wo-status-head")).toContainText(/in about (2 hr|1 hr 5[05] min)/);
+    await cust.close();
+  });
+
+  /* 6a ────────────────────────────────────────────────────────── */
+  test("the customer changes the address until Confirm; the counter sees it at once, can fix address and type itself, and never sells the old one", async ({
+    browser,
+  }) => {
+    test.setTimeout(240_000);
+    const name = freshName("Web Addr");
+    const phone = freshPhone();
+    const { context: cust, page } = await customerContext(browser);
+    await openLanding(page);
+    await addToCart(page, SIMPLE);
+    const sheet = await openCart(page);
+    await fillDetails(sheet, { type: "Delivery", name, phone, address: "House 12, Street 4, G-11" });
+    const id = await placeOrder(page, sheet);
+
+    const place = page.getByTestId("wo-deliver-to");
+    const change = async (to: string) => {
+      await place.getByTestId("wo-addr-change").click();
+      await place.getByTestId("wo-addr-field").fill(to);
+      await place.getByTestId("wo-addr-save").click();
+    };
+    await expect(place).toContainText("House 12, Street 4, G-11");
+    await change("abc");
+    await expect(place.getByRole("alert")).toHaveText("Please write your full delivery address.");
+    await place.getByTestId("wo-addr-field").fill("مکان نمبر 5 گلی 6");
+    await place.getByTestId("wo-addr-save").click();
+    await expect(place.getByRole("alert")).toContainText("English letters");
+    await page.screenshot({ path: shot("addr-1-customer-form") });
+    await place.getByTestId("wo-addr-field").fill("House 99, Street 7, F-10");
+    await place.getByTestId("wo-addr-save").click();
+    await expect(place).toContainText("House 99, Street 7, F-10");
+    await expect(place).toContainText("Address updated.");
+    expect((await getDoc(`webOrders/${id}`))?.data).toMatchObject({ status: "new", deliveryAddress: "House 99, Street 7, F-10" });
+
+    // The counter: told on the list and the order; the field holds the new address, no "Edit order" needed.
+    const { page: posP } = await posPage(browser);
+    const list = await openWebOrders(posP);
+    // Opened before the order had loaded, the list starts on Today.
+    await list.getByRole("tab", { name: /^New/ }).click();
+    await expect(list.locator(".wo-card", { hasText: name }).getByTestId("wo-card-address-changed")).toBeVisible({ timeout: 30_000 });
+    await closeWebOrders(posP);
+    const dlg = await openWebOrder(posP, name);
+    const field = dlg.getByTestId("wo-edit-address");
+    await expect(field).toHaveValue("House 99, Street 7, F-10");
+    await expect(dlg.getByTestId("wo-address-changed")).toContainText("Customer changed the address");
+
+    // Changed again while the counter has an edit open: an untouched address follows.
+    await dlg.getByTestId("wo-edit-discount-fixed").click();
+    await dlg.getByTestId("wo-edit-discount").fill("10");
+    await expect(dlg.getByTestId("wo-edited-chip")).toBeVisible();
+    await change("House 50, Street 1, E-7");
+    await expect(field).toHaveValue("House 50, Street 1, E-7", { timeout: 15_000 });
+
+    // The counter's own text stays; the customer's newer one is offered beside it.
+    await field.fill("House 50, Street 1, E-7, upper floor");
+    await change("House 51, Street 1, E-7");
+    await expect(dlg.getByTestId("wo-deliver-to")).toContainText("House 51, Street 1, E-7", { timeout: 15_000 });
+    await expect(field).toHaveValue("House 50, Street 1, E-7, upper floor");
+    await posP.screenshot({ path: shot("addr-2-pos") });
+    await dlg.getByTestId("wo-address-use").click();
+    await expect(field).toHaveValue("House 51, Street 1, E-7");
+
+    // Pickup | Delivery is right there too; back to delivery keeps the address.
+    await dlg.getByTestId("wo-edit-type-pickup").click();
+    await expect(field).toHaveCount(0);
+    await dlg.getByTestId("wo-edit-type-delivery").click();
+    await expect(field).toHaveValue("House 51, Street 1, E-7");
+
+    await dlg.getByRole("button", { name: "20 min", exact: true }).click();
+    await dlg.getByTestId("wo-confirm").click();
+    await expect(dlg).toBeHidden({ timeout: 30_000 });
+    await closeWebOrders(posP);
+    expect((await waitSale(id)).data).toMatchObject({ orderType: "delivery", deliveryAddress: "House 51, Street 1, E-7" });
+
+    // Confirmed: no Change any more (and the server refuses a page still open on it).
+    await expect(async () => {
+      await page.reload();
+      await expect(page.getByTestId("wo-status-eta")).toContainText(/Ready around/, { timeout: 5_000 });
+    }).toPass({ timeout: 60_000 });
+    await expect(place).toContainText("House 51, Street 1, E-7");
+    await expect(place.getByTestId("wo-addr-change")).toHaveCount(0);
+    const secret = await page.evaluate((oid) => {
+      for (let i = 0; i < localStorage.length; i++) {
+        const m = new RegExp(`"id":"${oid}","secret":"([^"]+)"`).exec(localStorage.getItem(localStorage.key(i)!) ?? "");
+        if (m) return m[1]!;
+      }
+      return "";
+    }, id);
+    const late = await page.evaluate(
+      async (body) =>
+        (
+          await fetch("/api/public/web-order/address", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(body),
+          })
+        ).status,
+      { id, secret, address: "House 1, Street 1" },
+    );
+    expect(late).toBe(409);
+    expect((await getDoc(`webOrders/${id}`))?.data?.deliveryAddress).toBe("House 51, Street 1, E-7");
+
+    // The next order: the counter writes another address before Confirm. The customer list leads with
+    // what was sold; the one before stays as history, the replaced one was never delivered to.
+    await expect.poll(async () => (await getDoc(`customers/${phone}`))?.data.addresses, { timeout: 60_000 }).toEqual([
+      "House 51, Street 1, E-7",
+    ]);
+    await openLanding(page);
+    await addToCart(page, SIMPLE);
+    const again = await openCart(page);
+    await fillDetails(again, { type: "Delivery", name, phone, address: "Shop 3, Markaz, F-8" });
+    const id2 = await placeOrder(page, again);
+    const dlg2 = await openWebOrder(posP, name);
+    await dlg2.getByTestId("wo-edit-address").fill("Shop 5, Markaz, F-8");
+    await dlg2.getByRole("button", { name: "20 min", exact: true }).click();
+    await dlg2.getByTestId("wo-confirm").click();
+    await expect(dlg2).toBeHidden({ timeout: 30_000 });
+    await closeWebOrders(posP);
+    expect((await waitSale(id2)).data.deliveryAddress).toBe("Shop 5, Markaz, F-8");
+    await expect.poll(async () => (await getDoc(`customers/${phone}`))?.data.addresses, { timeout: 60_000 }).toEqual([
+      "Shop 5, Markaz, F-8",
+      "House 51, Street 1, E-7",
+    ]);
     await cust.close();
   });
 
@@ -2341,6 +2469,25 @@ test.describe("web orders", () => {
       await addrCard.scrollIntoViewIfNeeded();
       await op.screenshot({ path: shot("16-admin-customer-history") });
       await expect(sheet.getByTestId("customer-orders")).toContainText("Ali Khan");
+
+      // Admin → Orders: "Order from" tells website orders from counter ones, with how many of each.
+      await op.goto("/admin/orders");
+      const source = op.getByTestId("orders-source");
+      await expect(source).toBeEnabled({ timeout: 30_000 });
+      await op.locator('.admin-filter-panel input[type="search"]').fill(phone);
+      await expect(source.locator('option[value="web"]')).toHaveText("Website (2)", { timeout: 30_000 });
+      await expect(source.locator('option[value="counter"]')).toHaveText("Counter (0)");
+      await source.selectOption("web");
+      await expect(op.getByTestId("orders-count")).toHaveText("2");
+      await source.selectOption("counter");
+      await expect(op.getByTestId("orders-count")).toHaveText("0");
+      await op.locator('.admin-filter-panel input[type="search"]').fill("");
+      await source.selectOption("web");
+      await op.screenshot({ path: shot("18-admin-orders-web") });
+      await op.setViewportSize({ width: 390, height: 844 });
+      await op.waitForTimeout(400);
+      expect(await op.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+      await op.screenshot({ path: shot("18b-admin-orders-web-390") });
     } finally {
       await owner.context.close().catch(() => {});
       await cust.close().catch(() => {});

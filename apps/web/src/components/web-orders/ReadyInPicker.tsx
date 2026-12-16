@@ -127,8 +127,8 @@ export function ReadyInPicker({
   const canMore = !disabled && (!Number.isFinite(n) || n < HIGH[unit]);
 
   return (
-    <section data-testid="wo-ready">
-      <p className="pos-rail-title mb-2 text-center">{t("woReadyIn")}</p>
+    <section data-testid="wo-ready" className={`wo-box${value == null ? " is-todo" : ""}`}>
+      <p className="pos-rail-title mb-2">{t("woReadyIn")}</p>
       <div className="grid grid-cols-4 gap-1.5">
         {WEB_ORDER_READY_MINUTES.map((m) => {
           const on = !custom && value === m;

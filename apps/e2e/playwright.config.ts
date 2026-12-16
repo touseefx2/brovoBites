@@ -11,6 +11,8 @@ export default defineConfig({
   use: {
     baseURL,
     trace: "retain-on-failure",
+    // A fake audio output: the sound tests never depend on (or play through) this computer's speakers.
+    launchOptions: { args: ["--disable-audio-output"] },
   },
   projects: [
     { name: "desktop", use: { ...devices["Desktop Chrome"] } },

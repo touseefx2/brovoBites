@@ -1456,8 +1456,10 @@ export function OrderDetailSheet({
                   </span>
                 ) : null}
                 {norm(order.deliveryAddress) ? (
-                  <span className="max-w-full truncate rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1 text-xs font-semibold text-stone-800">
-                    {norm(order.deliveryAddress)}
+                  <span className="flex max-w-full items-start gap-1.5 rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1 text-[13px] font-semibold leading-snug text-stone-800">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" className="mt-0.5 shrink-0" aria-hidden><path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z" /><circle cx="12" cy="9.5" r="2.5" /></svg>
+                    <span className="sr-only">{t("deliveryAddressLabel")}: </span>
+                    <bdi className="min-w-0 break-words">{norm(order.deliveryAddress)}</bdi>
                   </span>
                 ) : null}
               </section>

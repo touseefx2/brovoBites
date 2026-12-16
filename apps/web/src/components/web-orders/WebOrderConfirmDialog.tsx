@@ -58,6 +58,7 @@ import { applyDealEditToLines, withLinePicks } from "@/lib/cart-deal-edit";
 import { useStockLookup } from "@/lib/use-stock-lookup";
 import { resolveProductImage } from "@/lib/menu-images";
 import { cdnImageLoader, cdnThumb, isServedByImageKit } from "@/lib/image-cdn";
+import { OptIcon } from "@/components/PosOptIcon";
 import { ReadyInPicker } from "@/components/web-orders/ReadyInPicker";
 import { readyClock } from "@/lib/web-orders/ready-time";
 import {
@@ -80,6 +81,7 @@ import {
   cancelWebOrder,
   claimedSaleDiscount,
   claimWebOrder,
+  followSentAddress,
   forgetWebClaim,
   forgetWebEdit,
   getPosDeviceId,
@@ -162,6 +164,7 @@ function sentAsEdit(o: WebOrder): WebOrderEdit {
     orderType: o.orderType,
     customerName: o.customerName,
     deliveryAddress: o.deliveryAddress ?? "",
+    sentAddress: o.deliveryAddress ?? "",
     note: o.note ?? "",
     lines: o.lines,
   };
@@ -299,7 +302,9 @@ export function WebOrderConfirmDialog({
   const [saved] = useState<WebOrderEdit | null>(() =>
     order.status === "new" || (order.status === "confirmed" && needsFinish) ? readWebEdit(order.id) : null,
   );
-  const [edit, setEdit] = useState<WebOrderEdit | null>(() => (saved ? editCore(saved) : null));
+  const [ownEdit, setEdit] = useState<WebOrderEdit | null>(() => (saved ? editCore(saved) : null));
+  // The customer can still change the address on the website: an edit the counter didn't touch there follows it.
+  const edit = useMemo(() => ownEdit && followSentAddress(ownEdit, sent.deliveryAddress), [ownEdit, sent]);
   const [editing, setEditing] = useState(false);
   const cur = edit ?? sent;
   const edited = edit !== null && editKey(edit) !== editKey(sent);
@@ -389,6 +394,16 @@ export function WebOrderConfirmDialog({
       mo?.disconnect();
     };
   }, []);
+
+  /** "Choose Ready in first": bring the times into view and start there. */
+  function showReadyIn() {
+    const el = sideRef.current;
+    if (!el) return;
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el.scrollTop = 0;
+    el.scrollIntoView({ block: "start", behavior: still ? "auto" : "smooth" });
+    el.querySelector<HTMLButtonElement>('[data-testid="wo-ready"] button')?.focus({ preventScroll: true });
+  }
 
   // Next local number for the preview, like review bill (allocated for real at Confirm).
   useEffect(() => {
@@ -516,7 +531,8 @@ export function WebOrderConfirmDialog({
   const showEdit = editing && canEdit;
   /** Branch stock, only in Edit order: an option out of stock turns the pick chips into the choice sheet (its warning). */
   const editStock = useStockLookup(showEdit ? order.branchId : null);
-  const patch = (fn: (e: WebOrderEdit) => WebOrderEdit) => setEdit((prev) => fn(prev ?? sent));
+  const patch = (fn: (e: WebOrderEdit) => WebOrderEdit) => 
+    setEdit((prev) => fn(prev ? followSentAddress(prev, sent.deliveryAddress) : sent));
   function setType(type: WebOrderType) {
     if (type === cur.orderType) return;
     patch((e) => ({ ...e, orderType: type }));
@@ -970,6 +986,7 @@ export function WebOrderConfirmDialog({
           confirmedDeliveryCharges: dlvCharges,
           ...(isDelivery ? { deliveryPay: riderPays ? ("rider" as const) : ("bill" as const) } : {}),
           confirmedTotal: totals.total,
+          ...(isDelivery ? { seenAddress: order.deliveryAddress ?? "" } : {}),
           // Exactly what the sale below gets: the customer's page shows it until the sale is on the server.
           bill: {
             lines: saleLines,
@@ -982,6 +999,14 @@ export function WebOrderConfirmDialog({
         if (res === "customer_cancelled") {
           forgetWebClaim(order.id); // also drops the saved edits
           setClosingMsg(t("woPosCustomerCancelled"));
+          return;
+        }
+        if (res === "address_changed") {
+          // Nothing was confirmed: the new address shows by itself, the counter's other edits stay.
+          forgetWebClaim(order.id);
+          if (hasDraft) rememberWebEdit(order.id, draftToSave());
+          setClaimSent(false);
+          setError(t("woAddrJustChanged"));
           return;
         }
         if (res === "cancelled") {
@@ -1127,6 +1152,99 @@ export function WebOrderConfirmDialog({
       {showEdit ? t("woEdDone") : t("woEdEdit")}
     </button>
   ) : null;
+  /* Pickup | Delivery and the address are open to change without "Edit order": they are what a call is usually about. */
+  const typeSwitch = canEdit ? (
+    <div className="wo-edit-seg" role="radiogroup" aria-label={t("woEdType")}>
+      {(["pickup", "delivery"] as const).map((type) => (
+        <button
+          key={type}
+          type="button"
+          role="radio"
+          aria-checked={cur.orderType === type}
+          className={`wo-edit-seg-btn${cur.orderType === type ? " is-on" : ""}`}
+          data-testid={`wo-edit-type-${type}`}
+          onClick={() => setType(type)}
+        >
+          {type === "delivery" ? t("woDelivery") : t("woPickup")}
+        </button>
+      ))}
+    </div>
+  ) : null;
+  /** The customer's address while the counter has typed another one (they changed it on the website since). */
+  const theirAddress =
+    order.addressChangedAt && order.deliveryAddress && cur.deliveryAddress.trim() !== order.deliveryAddress.trim()
+      ? order.deliveryAddress
+      : "";
+  const addressField = isDelivery ? (
+    <div className="wo-deliver" data-testid="wo-deliver-to">
+      <span className="wo-deliver-icon" aria-hidden>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z" /><circle cx="12" cy="9.5" r="2.5" /></svg>
+      </span>
+      <div className="wo-deliver-body">
+        {canEdit ? (
+          <label className="wo-edit-field">
+            <span className="wo-deliver-label">
+              {t("woEdAddress")} <span aria-hidden>*</span>
+            </span>
+            <textarea
+              value={cur.deliveryAddress}
+              rows={2}
+              maxLength={WEB_ORDER_LIMITS.addressMax}
+              required
+              aria-invalid={!cur.deliveryAddress.trim()}
+              placeholder={t("woEdAddressPh")}
+              dir="auto"
+              onChange={(e) => patch((x) => ({ ...x, deliveryAddress: e.target.value }))}
+              className="wo-edit-input wo-edit-textarea"
+              data-testid="wo-edit-address"
+            />
+          </label>
+        ) : (
+          <>
+            <p className="wo-deliver-label">{t("woEdAddress")}</p>
+            <p className="wo-address">
+              <bdi>{cur.deliveryAddress || "—"}</bdi>
+            </p>
+          </>
+        )}
+        {order.addressChangedAt && isNew ? (
+          <p className="wo-addr-changed" role="status" data-testid="wo-address-changed">
+            {t("woAddrChanged").replace("{time}", woTime(order.addressChangedAt))}
+          </p>
+        ) : null}
+        {canEdit && theirAddress ? (
+          <div className="wo-addr-theirs">
+            <p>
+              <bdi>{t("woAddrTheirs").replace("{address}", theirAddress)}</bdi>
+            </p>
+            <button
+              type="button"
+              className="wo-edit-reset"
+              data-testid="wo-address-use"
+              onClick={() => patch((x) => ({ ...x, deliveryAddress: theirAddress }))}
+            >
+              {t("woAddrUse")}
+            </button>
+          </div>
+        ) : null}
+      </div>
+    </div>
+  ) : null;
+  /** "Kept on this PC" + back to what the customer sent. */
+  const draftRow = (
+    <div className="wo-info-row">
+      <span className="wo-edit-hint">{t("woEdHint")}</span>
+      <button
+        type="button"
+        className="wo-edit-reset"
+        disabled={!hasDraft}
+        data-testid="wo-edit-reset"
+        onClick={resetEdit}
+      >
+        {t("woEdReset")}
+      </button>
+    </div>
+  );
   /** Returning customer (+ the name saved before) or the red "NEW customer" note (a pill in Edit order). */
   function customerBadge(compact: boolean) {
     if (known && known.orderCount > 0) {
@@ -1179,13 +1297,9 @@ export function WebOrderConfirmDialog({
         disabled={busy}
         onClick={onClose}
       />
-      <div className="pos-dialog relative z-10 flex max-h-[min(96dvh,52rem)] w-full max-w-4xl flex-col overflow-hidden xl:max-w-6xl rounded-t-2xl shadow-[0_25px_80px_rgba(0,0,0,0.45)] sm:rounded-2xl">
-        {/* Header — title + print controls (as review bill) + the customer */}
-        <div
-          className={`modal-dark-head shrink-0 px-4 pb-3.5 pt-4 sm:px-5 sm:pt-[1.125rem]${
-            showEdit ? " max-h-[48dvh] overflow-y-auto" : ""
-          }`}
-        >
+      <div className="pos-dialog relative z-10 flex max-h-[min(96dvh,52rem)] w-full max-w-6xl flex-col overflow-hidden rounded-t-2xl shadow-[0_25px_80px_rgba(0,0,0,0.45)] sm:rounded-2xl">
+        {/* Header — title + print controls (as review bill) */}
+        <div className="modal-dark-head shrink-0 px-4 pb-3.5 pt-4 sm:px-5 sm:pt-[1.125rem]">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0">
               <h2 id="wo-confirm-title" className="pos-dialog-title text-xl sm:text-[1.375rem]">
@@ -1211,7 +1325,9 @@ export function WebOrderConfirmDialog({
                 {(isNew ? t("woSubtitle") : t("woViewSubtitle")).replace("{time}", formatOrderDateTime(order.createdAt))}
               </p>
             </div>
-            <div className="flex shrink-0 flex-wrap items-center gap-3 pt-0.5">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 pt-0.5 sm:shrink-0">
+              {/* These ticks say which slips print */}
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="modal-dark-muted shrink-0" aria-hidden><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
               {(["customer", "branch", "kitchen"] as const).map((copy) => (
                 <label key={copy} className="flex cursor-pointer items-center gap-1.5 select-none">
                   <input
@@ -1230,7 +1346,7 @@ export function WebOrderConfirmDialog({
               ))}
               {/* Print "Cash - PENDING" on the slip — on for web orders, so the rider knows to collect. */}
               <label
-                className="flex cursor-pointer items-center gap-1.5 border-s border-white/15 ps-3 select-none"
+                className="flex cursor-pointer items-center gap-1.5 border-white/15 select-none sm:border-s sm:ps-3"
                 title={t("receiptPaymentStatusHint")}
               >
                 <input
@@ -1244,513 +1360,477 @@ export function WebOrderConfirmDialog({
               </label>
             </div>
           </div>
-
-          {/* Customer — Edit order: a compact form (type · name · phone · Done / address · note / badge · hint · reset) */}
-          {showEdit ? (
-            <div className="wo-cust wo-cust-edit mt-2.5" data-testid="wo-edit-panel">
-              <div className="wo-edit-row is-main">
-                <div className="wo-edit-seg" role="radiogroup" aria-label={t("woEdType")}>
-                  {(["pickup", "delivery"] as const).map((type) => (
-                    <button
-                      key={type}
-                      type="button"
-                      role="radio"
-                      aria-checked={cur.orderType === type}
-                      className={`wo-edit-seg-btn${cur.orderType === type ? " is-on" : ""}`}
-                      data-testid={`wo-edit-type-${type}`}
-                      onClick={() => setType(type)}
-                    >
-                      {type === "delivery" ? t("woDelivery") : t("woPickup")}
-                    </button>
-                  ))}
-                </div>
-                <label className="wo-edit-field has-icon wo-edit-name">
-                  <span className="sr-only">{t("woEdName")}</span>
-                  <svg className="wo-edit-field-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></svg>
-                  <input
-                    type="text"
-                    value={cur.customerName}
-                    placeholder={t("woEdNamePh")}
-                    title={t("woEdName")}
-                    maxLength={WEB_ORDER_LIMITS.nameMax}
-                    autoComplete="off"
-                    onChange={(e) => patch((x) => ({ ...x, customerName: e.target.value }))}
-                    className="wo-edit-input"
-                    data-testid="wo-edit-name"
-                  />
-                </label>
-                <a
-                  className="wo-cust-phone"
-                  href={`tel:${order.customerPhone}`}
-                  dir="ltr"
-                  title={t("woEdPhoneFixed")}
-                >
-                  {phoneIcon}
-                  {formatPhone(order.customerPhone)}
-                  <svg className="wo-cust-lock" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden><rect x="4" y="11" width="16" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></svg>
-                  <span className="sr-only">{t("woEdPhoneFixed")}</span>
-                </a>
-                {editToggle}
-              </div>
-              <div className={`wo-edit-row is-fields${isDelivery ? " has-address" : ""}`}>
-                {isDelivery ? (
-                  <label className="wo-edit-field has-icon">
-                    <span className="sr-only">{t("woEdAddress")}</span>
-                    <svg className="wo-edit-field-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z" /><circle cx="12" cy="9.5" r="2.5" /></svg>
-                    <textarea
-                      value={cur.deliveryAddress}
-                      rows={1}
-                      maxLength={WEB_ORDER_LIMITS.addressMax}
-                      required
-                      aria-invalid={!cur.deliveryAddress.trim()}
-                      placeholder={`${t("woEdAddress")} * — ${t("woEdAddressPh")}`}
-                      title={t("woEdAddress")}
-                      onChange={(e) => patch((x) => ({ ...x, deliveryAddress: e.target.value }))}
-                      className="wo-edit-input wo-edit-textarea"
-                      data-testid="wo-edit-address"
-                    />
-                  </label>
-                ) : null}
-                <label className="wo-edit-field has-icon">
-                  <span className="sr-only">{t("woEdNote")}</span>
-                  <svg className="wo-edit-field-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-5A8 8 0 1 1 21 12z" /><path d="M8.5 10.5h7M8.5 13.5h4.5" /></svg>
-                  <input
-                    type="text"
-                    value={cur.note}
-                    maxLength={WEB_ORDER_LIMITS.noteMax}
-                    autoComplete="off"
-                    placeholder={`${t("woEdNote")} — ${t("woEdNotePh")}`}
-                    title={t("woEdNote")}
-                    onChange={(e) => patch((x) => ({ ...x, note: e.target.value }))}
-                    className="wo-edit-input"
-                    data-testid="wo-edit-note"
-                  />
-                </label>
-              </div>
-              <div className="wo-edit-row is-meta">
-                {customerBadge(true)}
-                <span className="wo-edit-meta-end">
-                  <span className="wo-edit-hint">{t("woEdHint")}</span>
-                  <button
-                    type="button"
-                    className="wo-edit-reset"
-                    disabled={!hasDraft}
-                    data-testid="wo-edit-reset"
-                    onClick={resetEdit}
-                  >
-                    {t("woEdReset")}
-                  </button>
-                </span>
-              </div>
-            </div>
-          ) : (
-            <div className="wo-cust mt-3">
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-                <p className="wo-cust-name">
-                  <bdi>{saleName || "—"}</bdi>
-                </p>
-                <a className="wo-cust-phone" href={`tel:${order.customerPhone}`} dir="ltr">
-                  {phoneIcon}
-                  {formatPhone(order.customerPhone)}
-                </a>
-                <span className="wo-unverified">{t("woPhoneNotVerified")}</span>
-                {editToggle}
-              </div>
-              <div className="mt-2">{customerBadge(false)}</div>
-              {isDelivery ? (
-                <p className="wo-address mt-2">
-                  <bdi>{cur.deliveryAddress || "—"}</bdi>
-                </p>
-              ) : null}
-              {cur.note.trim() ? (
-                <p className="wo-note mt-2">
-                  <span className="font-bold">{t("woCustomerNote")}:</span> <bdi>{cur.note}</bdi>
-                </p>
-              ) : null}
-            </div>
-          )}
         </div>
 
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
-          {/* Left — the items as ordered (deal parts + notes) */}
-          <div
-            className={`pos-rail flex shrink-0 flex-col overflow-y-auto border-b px-3 py-3 sm:px-3.5 lg:max-h-none lg:border-b-0 lg:border-e lg:py-4 ${
-              showEdit ? "max-h-[46dvh] lg:w-[21rem] xl:w-[24rem]" : "max-h-[30dvh] lg:w-[18rem]"
-            }`}
-          >
-            <p className="pos-rail-title mb-2.5 shrink-0 text-center">{t("woItemsTitle")}</p>
-            {showEdit ? (
-              <ul className="wo-items wo-edit-lines">
-                {cur.lines.map((l) => {
-                  const gone = goneLines.includes(l);
-                  const label = `${l.productName}${l.variationLabel ? ` (${l.variationLabel})` : ""}`;
-                  const custom = l.productId === CUSTOM_DEAL_ID;
-                  const picks = linePicks(l);
-                  const sub = partsLine(l, picks);
-                  return (
-                    <li key={l.key} className={`wo-edit-line${gone ? " is-gone" : ""}`} data-testid={`wo-edit-line-${l.key}`}>
-                      <div className="wo-edit-head">
-                        <p className="wo-item-name wo-edit-title">
-                          <bdi>{label}</bdi>
-                          {custom ? (
-                            <span className="wo-deal-chip ms-1.5" data-testid="wo-edit-custom-chip">
-                              {t("woEdCustomDeal")}
-                            </span>
-                          ) : l.changed ? (
-                            <span className="wo-deal-chip ms-1.5" data-testid="wo-edit-customised-chip">
-                              {t("woEdCustomised")}
-                            </span>
-                          ) : null}
-                        </p>
-                        <span className="wo-edit-price" dir="ltr">
-                          {formatPkr(l.unitPrice * l.qty)}
-                        </span>
-                      </div>
-                      {sub || l.qty > 1 ? (
-                        <div className="wo-edit-sub">
-                          <p className="wo-edit-parts">{sub}</p>
-                          {l.qty > 1 ? (
-                            <span className="wo-edit-each" dir="ltr">
-                              {t("woEdEach").replace("{price}", formatPkr(l.unitPrice))}
-                            </span>
-                          ) : null}
-                        </div>
-                      ) : null}
-                      {pickRows(l, picks, true)}
-                      <div className="wo-edit-qty-row">
-                        <div className="wo-edit-stepper" dir="ltr">
-                          <button
-                            type="button"
-                            className="wo-edit-icon"
-                            aria-label={t("woEdLess")}
-                            disabled={l.qty <= 1}
-                            data-testid="wo-edit-minus"
-                            onClick={() => setQty(l.key, l.qty - 1)}
-                          >
-                            −
-                          </button>
-                          <span className="wo-edit-qty" data-testid="wo-edit-qty">
-                            {l.qty}
+        {/* Who + what · the slip · what the counter sets. Phones: one scroll, the slip last. */}
+        <div className={`wo-body${showEdit ? " is-edit" : ""}${canRun ? "" : " is-view"}`}>
+          {/* Left — the customer, where it goes, and the items */}
+          <div className="pos-rail wo-left">
+            <div className="wo-left-bar">
+              <p className="pos-rail-title">{t("woCustomerTitle")}</p>
+              {editToggle}
+            </div>
+            <div className="wo-left-scroll">
+              {/* Who, where to, and the note — Edit order: the same card as a form */}
+              {showEdit ? (
+                <section className="wo-box wo-info" data-testid="wo-edit-panel">
+                  {typeSwitch}
+                  <label className="wo-edit-field">
+                    <span className="wo-edit-label">{t("woEdName")}</span>
+                    <span className="wo-edit-control">
+                      <svg className="wo-edit-field-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></svg>
+                      <input
+                        type="text"
+                        value={cur.customerName}
+                        placeholder={t("woEdNamePh")}
+                        maxLength={WEB_ORDER_LIMITS.nameMax}
+                        autoComplete="off"
+                        onChange={(e) => patch((x) => ({ ...x, customerName: e.target.value }))}
+                        className="wo-edit-input"
+                        data-testid="wo-edit-name"
+                      />
+                    </span>
+                  </label>
+                  {addressField}
+                  <label className="wo-edit-field">
+                    <span className="wo-edit-label">{t("woEdNote")}</span>
+                    <span className="wo-edit-control">
+                      <svg className="wo-edit-field-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-5A8 8 0 1 1 21 12z" /><path d="M8.5 10.5h7M8.5 13.5h4.5" /></svg>
+                      <input
+                        type="text"
+                        value={cur.note}
+                        maxLength={WEB_ORDER_LIMITS.noteMax}
+                        autoComplete="off"
+                        placeholder={t("woEdNotePh")}
+                        onChange={(e) => patch((x) => ({ ...x, note: e.target.value }))}
+                        className="wo-edit-input"
+                        data-testid="wo-edit-note"
+                      />
+                    </span>
+                  </label>
+                  <div className="wo-info-row">
+                    <a
+                      className="wo-cust-phone"
+                      href={`tel:${order.customerPhone}`}
+                      dir="ltr"
+                      title={t("woEdPhoneFixed")}
+                    >
+                      {phoneIcon}
+                      {formatPhone(order.customerPhone)}
+                      <svg className="wo-cust-lock" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden><rect x="4" y="11" width="16" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></svg>
+                      <span className="sr-only">{t("woEdPhoneFixed")}</span>
+                    </a>
+                    {customerBadge(true)}
+                  </div>
+                  {draftRow}
+                </section>
+              ) : (
+                <section className="wo-box wo-info">
+                  <p className="wo-cust-name">
+                    <bdi>{saleName || "—"}</bdi>
+                  </p>
+                  <div className="wo-info-row wo-info-phone">
+                    <a className="wo-cust-phone" href={`tel:${order.customerPhone}`} dir="ltr">
+                      {phoneIcon}
+                      {formatPhone(order.customerPhone)}
+                    </a>
+                    <span className="wo-unverified">{t("woPhoneNotVerified")}</span>
+                  </div>
+                  {customerBadge(false)}
+                  {typeSwitch}
+                  {addressField}
+                  {cur.note.trim() ? (
+                    <p className="wo-note">
+                      <span className="font-bold">{t("woCustomerNote")}:</span> <bdi>{cur.note}</bdi>
+                    </p>
+                  ) : null}
+                  {canEdit && edited ? draftRow : null}
+                </section>
+              )}
+
+              <p className="pos-rail-title mb-2 mt-4">{t("woItemsTitle")}</p>
+              {showEdit ? (
+                <ul className="wo-items wo-edit-lines">
+                  {cur.lines.map((l) => {
+                    const gone = goneLines.includes(l);
+                    const label = `${l.productName}${l.variationLabel ? ` (${l.variationLabel})` : ""}`;
+                    const custom = l.productId === CUSTOM_DEAL_ID;
+                    const picks = linePicks(l);
+                    const sub = partsLine(l, picks);
+                    return (
+                      <li key={l.key} className={`wo-edit-line${gone ? " is-gone" : ""}`} data-testid={`wo-edit-line-${l.key}`}>
+                        <div className="wo-edit-head">
+                          <p className="wo-item-name wo-edit-title">
+                            <bdi>{label}</bdi>
+                            {custom ? (
+                              <span className="wo-deal-chip ms-1.5" data-testid="wo-edit-custom-chip">
+                                {t("woEdCustomDeal")}
+                              </span>
+                            ) : l.changed ? (
+                              <span className="wo-deal-chip ms-1.5" data-testid="wo-edit-customised-chip">
+                                {t("woEdCustomised")}
+                              </span>
+                            ) : null}
+                          </p>
+                          <span className="wo-edit-price" dir="ltr">
+                            {formatPkr(l.unitPrice * l.qty)}
                           </span>
-                          <button
-                            type="button"
-                            className="wo-edit-icon"
-                            aria-label={t("woEdMore")}
-                            disabled={l.qty >= EDIT_MAX_QTY}
-                            data-testid="wo-edit-plus"
-                            onClick={() => setQty(l.key, l.qty + 1)}
-                          >
-                            +
-                          </button>
                         </div>
-                        <div className="wo-edit-actions">
-                          {canCustomizeLine(l) ? (
+                        {sub || l.qty > 1 ? (
+                          <div className="wo-edit-sub">
+                            <p className="wo-edit-parts">{sub}</p>
+                            {l.qty > 1 ? (
+                              <span className="wo-edit-each" dir="ltr">
+                                {t("woEdEach").replace("{price}", formatPkr(l.unitPrice))}
+                              </span>
+                            ) : null}
+                          </div>
+                        ) : null}
+                        {pickRows(l, picks, true)}
+                        <div className="wo-edit-qty-row">
+                          <div className="wo-edit-stepper" dir="ltr">
                             <button
                               type="button"
-                              className="wo-edit-customise"
-                              aria-label={t(custom ? "woEdEditItemsName" : "woEdCustomiseName").replace("{name}", label)}
-                              title={t(custom ? "woEdEditItemsName" : "woEdCustomiseName").replace("{name}", label)}
-                              disabled={busy}
-                              data-testid="wo-edit-customise"
-                              onClick={() => openDealEditor(l)}
+                              className="wo-edit-icon"
+                              aria-label={t("woEdLess")}
+                              disabled={l.qty <= 1}
+                              data-testid="wo-edit-minus"
+                              onClick={() => setQty(l.key, l.qty - 1)}
                             >
-                              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>
-                              {t(custom ? "woEdEditItems" : "woEdCustomise")}
+                              −
                             </button>
-                          ) : null}
-                          <button
-                            type="button"
-                            className="wo-edit-icon is-danger"
-                            aria-label={t("woEdRemove").replace("{name}", label)}
-                            title={t("woEdRemove").replace("{name}", label)}
-                            data-testid="wo-edit-remove"
-                            onClick={() => removeLine(l.key)}
-                          >
-                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/></svg>
-                          </button>
+                            <span className="wo-edit-qty" data-testid="wo-edit-qty">
+                              {l.qty}
+                            </span>
+                            <button
+                              type="button"
+                              className="wo-edit-icon"
+                              aria-label={t("woEdMore")}
+                              disabled={l.qty >= EDIT_MAX_QTY}
+                              data-testid="wo-edit-plus"
+                              onClick={() => setQty(l.key, l.qty + 1)}
+                            >
+                              +
+                            </button>
+                          </div>
+                          <div className="wo-edit-actions">
+                            {canCustomizeLine(l) ? (
+                              <button
+                                type="button"
+                                className="wo-edit-customise"
+                                aria-label={t(custom ? "woEdEditItemsName" : "woEdCustomiseName").replace("{name}", label)}
+                                title={t(custom ? "woEdEditItemsName" : "woEdCustomiseName").replace("{name}", label)}
+                                disabled={busy}
+                                data-testid="wo-edit-customise"
+                                onClick={() => openDealEditor(l)}
+                              >
+                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>
+                                {t(custom ? "woEdEditItems" : "woEdCustomise")}
+                              </button>
+                            ) : null}
+                            <button
+                              type="button"
+                              className="wo-edit-icon is-danger"
+                              aria-label={t("woEdRemove").replace("{name}", label)}
+                              title={t("woEdRemove").replace("{name}", label)}
+                              data-testid="wo-edit-remove"
+                              onClick={() => removeLine(l.key)}
+                            >
+                              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/></svg>
+                            </button>
+                          </div>
                         </div>
-                      </div>
-                      <div className="wo-edit-note-wrap">
-                        <svg className="wo-edit-note-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
-                        <input
-                          type="text"
-                          value={l.note ?? ""}
-                          maxLength={WEB_ORDER_LIMITS.lineNoteMax}
-                          autoComplete="off"
-                          placeholder={t("woEdLineNote")}
-                          aria-label={`${t("woEdLineNote")} — ${label}`}
-                          onChange={(e) => setLineNote(l.key, e.target.value)}
-                          className="wo-edit-input wo-edit-line-note"
-                          data-testid="wo-edit-note-input"
-                        />
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            ) : soldSnap ? (
-              <ul className="wo-items wo-view-lines" data-testid="wo-sold-lines">
-                {soldSnap.map((l, i) => (
-                  <li key={i} className="wo-view-line">
-                    <span className="wo-item-qty" dir="ltr">{l.qty}×</span>
-                    <span className="wo-item-name">
-                      <bdi>
-                        {l.name}
-                        {l.size ? ` (${l.size})` : ""}
-                      </bdi>
-                    </span>
-                    <span className="wo-view-price" dir="ltr">{formatPkr(l.lineTotal)}</span>
-                    {l.custom || l.parts?.length ? (
-                      <p className="wo-item-sub">
-                        {l.custom ? <span className="wo-deal-chip">{t("woEdCustomised")}</span> : null}
-                        {l.parts?.length ? partsList(l.parts) : null}
-                      </p>
-                    ) : null}
-                    {l.note ? <p className="wo-item-sub is-note">{l.note}</p> : null}
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <ul className="wo-items wo-view-lines">
-                {cur.lines.map((l) => {
-                  const gone = editable && goneLines.includes(l);
-                  const picks = linePicks(l);
-                  const sub = partsLine(l, picks);
-                  // "Custom deal" / "Customised" leads the parts row (same place on every line).
-                  const chip =
-                    l.productId === CUSTOM_DEAL_ID ? (
-                      <span className="wo-deal-chip">{t("woEdCustomDeal")}</span>
-                    ) : l.changed ? (
-                      <span className="wo-deal-chip">{t("woEdCustomised")}</span>
-                    ) : null;
-                  return (
-                    <li key={l.key} className={`wo-view-line${gone ? " is-gone" : ""}`}>
+                        <div className="wo-edit-note-wrap">
+                          <svg className="wo-edit-note-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+                          <input
+                            type="text"
+                            value={l.note ?? ""}
+                            maxLength={WEB_ORDER_LIMITS.lineNoteMax}
+                            autoComplete="off"
+                            placeholder={t("woEdLineNote")}
+                            aria-label={`${t("woEdLineNote")} — ${label}`}
+                            onChange={(e) => setLineNote(l.key, e.target.value)}
+                            className="wo-edit-input wo-edit-line-note"
+                            data-testid="wo-edit-note-input"
+                          />
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : soldSnap ? (
+                <ul className="wo-items wo-view-lines wo-box" data-testid="wo-sold-lines">
+                  {soldSnap.map((l, i) => (
+                    <li key={i} className="wo-view-line">
                       <span className="wo-item-qty" dir="ltr">{l.qty}×</span>
                       <span className="wo-item-name">
                         <bdi>
-                          {l.productName}
-                          {l.variationLabel ? ` (${l.variationLabel})` : ""}
+                          {l.name}
+                          {l.size ? ` (${l.size})` : ""}
                         </bdi>
                       </span>
-                      <span className="wo-view-price" dir="ltr">{formatPkr(l.unitPrice * l.qty)}</span>
-                      {chip || sub ? (
+                      <span className="wo-view-price" dir="ltr">{formatPkr(l.lineTotal)}</span>
+                      {l.custom || l.parts?.length ? (
                         <p className="wo-item-sub">
-                          {chip}
-                          {sub}
+                          {l.custom ? <span className="wo-deal-chip">{t("woEdCustomised")}</span> : null}
+                          {l.parts?.length ? partsList(l.parts) : null}
                         </p>
                       ) : null}
-                      {picks ? <div className="wo-view-picks">{pickRows(l, picks, false)}</div> : null}
                       {l.note ? <p className="wo-item-sub is-note">{l.note}</p> : null}
                     </li>
-                  );
-                })}
-              </ul>
-            )}
-            {cur.lines.length === 0 && !soldSnap ? <p className="wo-hint text-center">{t("woEdNoItems")}</p> : null}
-            {showEdit ? (
-              <section className="wo-edit-add mt-3" aria-label={t("woEdAddItem")}>
-                <div className="flex items-center justify-between gap-2">
-                  <label className="wo-edit-label" htmlFor="wo-edit-search">
-                    {t("woEdAddItem")}
-                  </label>
-                  <button
-                    type="button"
-                    className="wo-edit-custom-deal"
-                    title={t("woEdCustomDealHint")}
-                    disabled={busy}
-                    data-testid="wo-edit-custom-deal"
-                    onClick={() => openDealEditor()}
-                  >
-                    <span className="wo-edit-plus" aria-hidden>
-                      +
-                    </span>
-                    {t("woEdNewCustomDeal")}
-                  </button>
-                </div>
-                <input
-                  id="wo-edit-search"
-                  type="search"
-                  value={menuQuery}
-                  autoComplete="off"
-                  placeholder={t("woEdSearch")}
-                  onChange={(e) => {
-                    setMenuQuery(e.target.value);
-                    setSizeFor(null);
-                  }}
-                  className="wo-edit-input mt-1"
-                  data-testid="wo-edit-search"
-                />
-                {menuQuery.trim() ? (
-                  menuMatches.length === 0 ? (
-                    <p className="wo-hint mt-1.5">{t("woEdNoMatch")}</p>
-                  ) : (
-                    <ul className="wo-edit-results mt-1.5">
-                      {menuMatches.map((p) => {
-                        const sized = p.type === "sized";
-                        const from = sized && p.variations.length ? Math.min(...p.variations.map((v) => v.price)) : p.basePrice;
-                        const open = sizeFor?.id === p.id;
-                        return (
-                          <li key={p.id}>
-                            <button
-                              type="button"
-                              className={`wo-edit-result${open ? " is-open" : ""}`}
-                              aria-expanded={sized ? open : undefined}
-                              data-testid={`wo-edit-result-${p.id}`}
-                              onClick={() => (open ? setSizeFor(null) : addProduct(p))}
-                            >
-                              <span className="min-w-0 flex-1 truncate">{p.name}</span>
-                              <span className="wo-edit-price" dir="ltr">
-                                {sized ? t("woEdFrom").replace("{price}", formatPkr(from)) : formatPkr(from)}
-                              </span>
-                              <span className="wo-edit-plus" aria-hidden>
-                                +
-                              </span>
-                            </button>
-                            {open ? (
-                              <div className="wo-edit-sizes" role="group" aria-label={t("woEdPickSize").replace("{name}", p.name)}>
-                                {p.variations.map((v) => (
-                                  <button
-                                    key={v.id}
-                                    type="button"
-                                    className="wo-edit-size"
-                                    data-testid={`wo-edit-size-${v.id}`}
-                                    onClick={() => addProduct(p, v.id)}
-                                  >
-                                    <span>{v.label}</span>
-                                    <span dir="ltr">{formatPkr(v.price)}</span>
-                                  </button>
-                                ))}
-                              </div>
-                            ) : null}
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )
-                ) : null}
-              </section>
-            ) : null}
-            {itemGone ? <p className="wo-warn mt-2.5">{t("woEdItemGone")}</p> : null}
+                  ))}
+                </ul>
+              ) : (
+                <ul className="wo-items wo-view-lines wo-box">
+                  {cur.lines.map((l) => {
+                    const gone = editable && goneLines.includes(l);
+                    const picks = linePicks(l);
+                    const sub = partsLine(l, picks);
+                    // "Custom deal" / "Customised" leads the parts row (same place on every line).
+                    const chip =
+                      l.productId === CUSTOM_DEAL_ID ? (
+                        <span className="wo-deal-chip">{t("woEdCustomDeal")}</span>
+                      ) : l.changed ? (
+                        <span className="wo-deal-chip">{t("woEdCustomised")}</span>
+                      ) : null;
+                    return (
+                      <li key={l.key} className={`wo-view-line${gone ? " is-gone" : ""}`}>
+                        <span className="wo-item-qty" dir="ltr">{l.qty}×</span>
+                        <span className="wo-item-name">
+                          <bdi>
+                            {l.productName}
+                            {l.variationLabel ? ` (${l.variationLabel})` : ""}
+                          </bdi>
+                        </span>
+                        <span className="wo-view-price" dir="ltr">{formatPkr(l.unitPrice * l.qty)}</span>
+                        {chip || sub ? (
+                          <p className="wo-item-sub">
+                            {chip}
+                            {sub}
+                          </p>
+                        ) : null}
+                        {picks ? <div className="wo-view-picks">{pickRows(l, picks, false)}</div> : null}
+                        {l.note ? <p className="wo-item-sub is-note">{l.note}</p> : null}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+              {cur.lines.length === 0 && !soldSnap ? <p className="wo-hint text-center">{t("woEdNoItems")}</p> : null}
+              {showEdit ? (
+                <section className="wo-edit-add mt-3" aria-label={t("woEdAddItem")}>
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="wo-edit-label" htmlFor="wo-edit-search">
+                      {t("woEdAddItem")}
+                    </label>
+                    <button
+                      type="button"
+                      className="wo-edit-custom-deal"
+                      title={t("woEdCustomDealHint")}
+                      disabled={busy}
+                      data-testid="wo-edit-custom-deal"
+                      onClick={() => openDealEditor()}
+                    >
+                      <span className="wo-edit-plus" aria-hidden>
+                        +
+                      </span>
+                      {t("woEdNewCustomDeal")}
+                    </button>
+                  </div>
+                  <input
+                    id="wo-edit-search"
+                    type="search"
+                    value={menuQuery}
+                    autoComplete="off"
+                    placeholder={t("woEdSearch")}
+                    onChange={(e) => {
+                      setMenuQuery(e.target.value);
+                      setSizeFor(null);
+                    }}
+                    className="wo-edit-input mt-1"
+                    data-testid="wo-edit-search"
+                  />
+                  {menuQuery.trim() ? (
+                    menuMatches.length === 0 ? (
+                      <p className="wo-hint mt-1.5">{t("woEdNoMatch")}</p>
+                    ) : (
+                      <ul className="wo-edit-results mt-1.5">
+                        {menuMatches.map((p) => {
+                          const sized = p.type === "sized";
+                          const from = sized && p.variations.length ? Math.min(...p.variations.map((v) => v.price)) : p.basePrice;
+                          const open = sizeFor?.id === p.id;
+                          return (
+                            <li key={p.id}>
+                              <button
+                                type="button"
+                                className={`wo-edit-result${open ? " is-open" : ""}`}
+                                aria-expanded={sized ? open : undefined}
+                                data-testid={`wo-edit-result-${p.id}`}
+                                onClick={() => (open ? setSizeFor(null) : addProduct(p))}
+                              >
+                                <span className="min-w-0 flex-1 truncate">{p.name}</span>
+                                <span className="wo-edit-price" dir="ltr">
+                                  {sized ? t("woEdFrom").replace("{price}", formatPkr(from)) : formatPkr(from)}
+                                </span>
+                                <span className="wo-edit-plus" aria-hidden>
+                                  +
+                                </span>
+                              </button>
+                              {open ? (
+                                <div className="wo-edit-sizes" role="group" aria-label={t("woEdPickSize").replace("{name}", p.name)}>
+                                  {p.variations.map((v) => (
+                                    <button
+                                      key={v.id}
+                                      type="button"
+                                      className="wo-edit-size"
+                                      data-testid={`wo-edit-size-${v.id}`}
+                                      onClick={() => addProduct(p, v.id)}
+                                    >
+                                      <span>{v.label}</span>
+                                      <span dir="ltr">{formatPkr(v.price)}</span>
+                                    </button>
+                                  ))}
+                                </div>
+                              ) : null}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )
+                  ) : null}
+                </section>
+              ) : null}
+              {itemGone ? <p className="wo-warn mt-2.5">{t("woEdItemGone")}</p> : null}
+            </div>
           </div>
 
           {/* Center — the exact slips that print */}
-          <div className="pos-receipt-stage order-last min-h-0 min-w-0 flex-1 overflow-y-auto lg:min-w-[20rem] px-2 py-3 lg:order-none sm:px-3">
+          <div className="pos-receipt-stage wo-slip">
             <ReceiptPreview html={previewHtml} title={t("receiptPreview")} />
           </div>
 
           {/* Right — ready time, delivery charge, payment (or the status when handled) */}
           <div
             ref={sideRef}
-            className="pos-rail wo-side-rail relative flex shrink-0 flex-col gap-3 overflow-y-auto border-b px-3 py-3 sm:px-3.5 lg:w-[15rem] lg:border-b-0 lg:border-s lg:py-4"
+            className="pos-rail wo-side-rail"
           >
             {canRun ? (
               <>
                 <ReadyInPicker value={readyIn} onChange={setReadyIn} disabled={!editable} />
 
-                {isDelivery ? (
-                  <section>
-                    <label htmlFor="wo-dlv" className="pos-rail-title mb-2 block text-center">
-                      {t("woDeliveryCharge")}
-                    </label>
-                    <input
-                      id="wo-dlv"
-                      type="text"
-                      inputMode="decimal"
-                      dir="ltr"
-                      value={riderPays ? "0" : dlvText}
-                      disabled={!editable || riderPays}
-                      onChange={(e) => {
-                        setDlvText(e.target.value.replace(/[^\d.]/g, ""));
-                        setDlvTouched(true);
-                      }}
-                      className="wo-input h-11 w-full rounded-xl px-3 text-base tabular-nums outline-none sm:text-sm"
-                    />
-                    <label className="wo-check mt-2">
+                {isDelivery || saleDiscount || (canDiscount && editable) ? (
+                  <div className="wo-box wo-charges">
+                  {isDelivery ? (
+                    <section>
+                      <label htmlFor="wo-dlv" className="pos-rail-title mb-2 block">
+                        {t("woDeliveryCharge")}
+                      </label>
                       <input
-                        type="checkbox"
-                        checked={riderPays}
-                        disabled={!editable}
-                        onChange={(e) => {
-                          setRiderPays(e.target.checked);
-                          setDlvTouched(true);
-                        }}
-                        className="size-4 shrink-0 rounded accent-amber-600"
-                      />
-                      <span>{t("woRiderPays")}</span>
-                    </label>
-                  </section>
-                ) : null}
-
-                {saleDiscount || (canDiscount && editable) ? (
-                  <section data-testid="wo-discount">
-                    <label htmlFor="wo-edit-discount" className="pos-rail-title mb-2 block text-center">
-                      {t("woEdDiscount")}
-                      {/* "−Rs 100" in the title row (no extra line in a short column) */}
-                      {totals.discountAmount > 0 ? (
-                        <span className="wo-disc-amount is-inline" dir="ltr" data-testid="wo-discount-amount">
-                          {"−"}
-                          {formatPkr(totals.discountAmount)}
-                        </span>
-                      ) : null}
-                    </label>
-                    <div className="flex gap-1.5">
-                      <div className="wo-disc-seg" role="radiogroup" aria-label={t("woEdDiscount")}>
-                        {(["percent", "fixed"] as const).map((m) => (
-                          <button
-                            key={m}
-                            type="button"
-                            role="radio"
-                            aria-checked={shownDiscMode === m}
-                            aria-label={m === "percent" ? t("woEdDiscountPct") : t("woEdDiscountRs")}
-                            className={`wo-disc-seg-btn${shownDiscMode === m ? " is-on" : ""}`}
-                            disabled={!editable || !canDiscount}
-                            data-testid={`wo-edit-discount-${m}`}
-                            onClick={() => {
-                              if (m === discMode) return;
-                              setDiscMode(m);
-                              setDiscount(m, 0);
-                            }}
-                          >
-                            {m === "percent" ? "%" : "Rs"}
-                          </button>
-                        ))}
-                      </div>
-                      <input
-                        id="wo-edit-discount"
+                        id="wo-dlv"
                         type="text"
                         inputMode="decimal"
                         dir="ltr"
-                        value={discount && discount.type === shownDiscMode ? String(discount.value) : ""}
-                        placeholder="0"
-                        disabled={!editable || !canDiscount}
+                        value={riderPays ? "0" : dlvText}
+                        disabled={!editable || riderPays}
                         onChange={(e) => {
-                          const n = Math.max(0, Number(e.target.value.replace(/[^\d.]/g, "")) || 0);
-                          setDiscount(discMode, discMode === "percent" ? Math.min(100, n) : Math.min(totals.subtotal, n));
+                          setDlvText(e.target.value.replace(/[^\d.]/g, ""));
+                          setDlvTouched(true);
                         }}
-                        className="wo-input h-11 min-w-0 flex-1 rounded-xl px-3 text-base tabular-nums outline-none sm:text-sm"
-                        data-testid="wo-edit-discount"
+                        className="wo-input h-11 w-full rounded-xl px-3 text-base tabular-nums outline-none sm:text-sm"
                       />
-                    </div>
-                    {discountBlocked && editable ? (
-                      <button
-                        type="button"
-                        className="wo-edit-reset mt-1.5"
-                        disabled={busy}
-                        data-testid="wo-edit-discount-remove"
-                        onClick={() => setDiscount(discMode, 0)}
-                      >
-                        {t("woEdDiscRemove")}
-                      </button>
-                    ) : null}
-                  </section>
+                      <label className="wo-check mt-2">
+                        <input
+                          type="checkbox"
+                          checked={riderPays}
+                          disabled={!editable}
+                          onChange={(e) => {
+                            setRiderPays(e.target.checked);
+                            setDlvTouched(true);
+                          }}
+                          className="size-4 shrink-0 rounded accent-amber-600"
+                        />
+                        <span>{t("woRiderPays")}</span>
+                      </label>
+                    </section>
+                  ) : null}
+
+                  {saleDiscount || (canDiscount && editable) ? (
+                    <section data-testid="wo-discount">
+                      <label htmlFor="wo-edit-discount" className="pos-rail-title mb-2 block">
+                        {t("woEdDiscount")}
+                        {/* "−Rs 100" in the title row (no extra line in a short column) */}
+                        {totals.discountAmount > 0 ? (
+                          <span className="wo-disc-amount is-inline" dir="ltr" data-testid="wo-discount-amount">
+                            {"−"}
+                            {formatPkr(totals.discountAmount)}
+                          </span>
+                        ) : null}
+                      </label>
+                      <div className="flex gap-1.5">
+                        <div className="wo-disc-seg" role="radiogroup" aria-label={t("woEdDiscount")}>
+                          {(["percent", "fixed"] as const).map((m) => (
+                            <button
+                              key={m}
+                              type="button"
+                              role="radio"
+                              aria-checked={shownDiscMode === m}
+                              aria-label={m === "percent" ? t("woEdDiscountPct") : t("woEdDiscountRs")}
+                              className={`wo-disc-seg-btn${shownDiscMode === m ? " is-on" : ""}`}
+                              disabled={!editable || !canDiscount}
+                              data-testid={`wo-edit-discount-${m}`}
+                              onClick={() => {
+                                if (m === discMode) return;
+                                setDiscMode(m);
+                                setDiscount(m, 0);
+                              }}
+                            >
+                              {m === "percent" ? "%" : "Rs"}
+                            </button>
+                          ))}
+                        </div>
+                        <input
+                          id="wo-edit-discount"
+                          type="text"
+                          inputMode="decimal"
+                          dir="ltr"
+                          value={discount && discount.type === shownDiscMode ? String(discount.value) : ""}
+                          placeholder="0"
+                          disabled={!editable || !canDiscount}
+                          onChange={(e) => {
+                            const n = Math.max(0, Number(e.target.value.replace(/[^\d.]/g, "")) || 0);
+                            setDiscount(discMode, discMode === "percent" ? Math.min(100, n) : Math.min(totals.subtotal, n));
+                          }}
+                          className="wo-input h-11 min-w-0 flex-1 rounded-xl px-3 text-base tabular-nums outline-none sm:text-sm"
+                          data-testid="wo-edit-discount"
+                        />
+                      </div>
+                      {discountBlocked && editable ? (
+                        <button
+                          type="button"
+                          className="wo-edit-reset mt-1.5"
+                          disabled={busy}
+                          data-testid="wo-edit-discount-remove"
+                          onClick={() => setDiscount(discMode, 0)}
+                        >
+                          {t("woEdDiscRemove")}
+                        </button>
+                      ) : null}
+                    </section>
+                  ) : null}
+                  </div>
                 ) : null}
 
-                <section>
-                  <p className="pos-rail-title mb-2 text-center">{t("paymentMethod")}</p>
-                  <p className="wo-chose mb-2" data-testid="wo-customer-chose">
-                    {customerChose}
-                  </p>
-                  <div className="pos-paystat mb-2" role="radiogroup" aria-label={t("paymentMethod")}>
+                <section className="wo-box">
+                  <div className="wo-pay-head">
+                    <p className="pos-rail-title">{t("paymentMethod")}</p>
+                    <p
+                      className={`wo-chose${order.payBy === "easypaisa" ? " is-online" : ""}`}
+                      data-testid="wo-customer-chose"
+                    >
+                      {customerChose}
+                    </p>
+                  </div>
+                  <div className="wo-pay-methods" role="radiogroup" aria-label={t("paymentMethod")}>
                     {(["cash", "digital"] as const).map((m) => (
                       <button
                         key={m}
@@ -1759,9 +1839,12 @@ export function WebOrderConfirmDialog({
                         aria-checked={payMethod === m}
                         data-testid={`wo-method-${m}`}
                         title={m === "digital" ? t("digitalHint") : undefined}
-                        className={`pos-paystat-btn${payMethod === m ? " is-on" : ""}`}
+                        className={`pos-opt wo-pay-method${payMethod === m ? " is-active" : ""}`}
                         onClick={() => setPayMethod(m)}
                       >
+                        <span className="pos-opt-icon" aria-hidden>
+                          <OptIcon kind={m} />
+                        </span>
                         {t(m)}
                       </button>
                     ))}
@@ -1785,7 +1868,7 @@ export function WebOrderConfirmDialog({
                 </section>
               </>
             ) : (
-              <section className="wo-status-box">
+              <section className="wo-box wo-status-box">
                 <p className={`wo-status-label${order.status === "cancelled" || saleCancelled ? " is-cancelled" : ""}`}>
                   {statusLabel}
                 </p>
@@ -1936,7 +2019,13 @@ export function WebOrderConfirmDialog({
               )}
             </div>
           </div>
-          {canRun && !readyIn ? <p className="wo-hint mt-2 text-end">{t("woPickReadyIn")}</p> : null}
+          {canRun && !readyIn ? (
+            // On a phone the times are further down: this takes them there.
+            <button type="button" className="wo-pick-ready" data-testid="wo-pick-ready" onClick={showReadyIn}>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3.2 2" /></svg>
+              {t("woPickReadyIn")}
+            </button>
+          ) : null}
         </div>
 
         {cancelOpen ? (
