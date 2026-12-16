@@ -54,6 +54,16 @@ describe("parsePlaceWebOrderBody", () => {
     assert.equal(r.value.address, "");
   });
 
+  it("payBy: EasyPaisa only when sent as such; missing or unknown → cash, never refused", () => {
+    const payBy = (v: unknown) => {
+      const r = parsePlaceWebOrderBody(body({ payBy: v }));
+      assert.ok(r.ok);
+      return r.value.payBy;
+    };
+    assert.equal(payBy("easypaisa"), "easypaisa");
+    for (const v of ["cash", undefined, null, "jazzcash", 5, {}]) assert.equal(payBy(v), "cash");
+  });
+
   it("treats missing / null optional fields as empty", () => {
     const r = parsePlaceWebOrderBody(body({ address: null, note: undefined }));
     assert.ok(r.ok);

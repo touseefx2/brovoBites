@@ -40,6 +40,7 @@ import {
   type Product,
   type WebOrderCustomerError,
   type WebOrderCustomerIssue,
+  type WebOrderPayBy,
   type WebOrderType,
 } from "@bravobites/domain";
 import { useLocale } from "@/i18n/locale-context";
@@ -81,6 +82,7 @@ import { LineThumb } from "./LineThumb";
 import { MinusIcon, PlusIcon } from "./MenuControls";
 import { CallIcon, ChatIcon, ClockIcon, ContactChips, closingSoonText, withTime } from "./ClosedNotice";
 import { buildWhatsAppUrl, formatTime12h, telHref } from "./links";
+import { CashIcon, EasyPaisaAccount, PhonePayIcon } from "./PayOnline";
 import { PickupPlace } from "./PickupPlace";
 import { askPushOnPlace, pushAfterPlace, willAskOnPlace } from "./push-client";
 import { displayPhone, onLoggedOut } from "./account";
@@ -168,7 +170,7 @@ const BackIcon = () => (
 function whatsappOrderText(
   greeting: string,
   priced: PricedCart,
-  d: { name: string; phone: string; orderType: WebOrderType; address: string; note: string },
+  d: { name: string; phone: string; orderType: WebOrderType; address: string; note: string; payBy: WebOrderPayBy },
   labels: { pickup: string; delivery: string; total: string },
 ): string {
   const rows = priced.lines.map((l) => {
@@ -186,6 +188,7 @@ function whatsappOrderText(
     d.name ? `Name: ${d.name}` : null,
     d.phone ? `Phone: ${d.phone}` : null,
     d.note ? `Note: ${d.note}` : null,
+    d.payBy === "easypaisa" ? "Payment: EasyPaisa" : null,
   ].filter((s): s is string => s !== null);
   return [greeting, ...rows, `${labels.total}: ${formatPkr(priced.total)}`, "", ...who].join("\n");
 }
@@ -259,6 +262,8 @@ export default function CheckoutSheet({
   const [phone, setPhone] = useState(draft?.phone ?? customer?.phone ?? "");
   const [address, setAddress] = useState(draft?.address ?? customer?.address ?? "");
   const [note, setNote] = useState(draft?.note ?? "");
+  /** Only a choice: cash, or EasyPaisa (paid by the customer now or after ordering). */
+  const [payBy, setPayBy] = useState<WebOrderPayBy>(draft?.payBy ?? "cash");
   const [branchPick, setBranchPick] = useState<string>("");
   /**
    * Returning customer: name + number sit in a compact "Ordering as" card until
@@ -272,8 +277,8 @@ export default function CheckoutSheet({
   const placedRef = useRef(false);
   useEffect(() => {
     if (placedRef.current) return;
-    writeCheckoutDraft({ orderType, name, phone, address, note, contactOpen, basePhone: customer?.phone ?? "" });
-  }, [orderType, name, phone, address, note, contactOpen, customer?.phone]);
+    writeCheckoutDraft({ orderType, name, phone, address, note, payBy, contactOpen, basePhone: customer?.phone ?? "" });
+  }, [orderType, name, phone, address, note, payBy, contactOpen, customer?.phone]);
   /** The fields marked red after Place order (all bad ones at once), with their message. */
   const [fieldErrs, setFieldErrs] = useState<Partial<Record<Field, MessageKey>>>({});
   const [submitError, setSubmitError] = useState<SubmitError | null>(null);
@@ -294,6 +299,7 @@ export default function CheckoutSheet({
   const continueRef = useRef<HTMLButtonElement>(null);
   const backRef = useRef<HTMLButtonElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
+  const payRef = useRef<HTMLFieldSetElement>(null);
   const choiceRefs = useRef<Record<string, HTMLInputElement | null>>({});
   const fieldRefs = useRef<Partial<Record<Field, HTMLInputElement | HTMLTextAreaElement | null>>>({});
 
@@ -322,7 +328,7 @@ export default function CheckoutSheet({
     untilOpen,
   });
 
-  const details = { name, phone, orderType, address, note };
+  const details = { name, phone, orderType, address, note, payBy };
   const waUrl = buildWhatsAppUrl(
     waNumber,
     locale,
@@ -507,6 +513,7 @@ export default function CheckoutSheet({
       phone: c.phone,
       ...(c.orderType === "delivery" ? { address: c.address } : {}),
       ...(c.note ? { note: c.note } : {}),
+      ...(payBy === "easypaisa" ? { payBy } : {}),
       lines: priced.items,
       expectedTotal: priced.total,
     };
@@ -730,16 +737,33 @@ export default function CheckoutSheet({
     </div>
   ) : null;
 
+  /** Footer "Change": bring the Payment choice into view, focus on the chosen one. */
+  function showPay() {
+    const el = payRef.current;
+    if (!el) return;
+    el.querySelector<HTMLElement>('[aria-checked="true"]')?.focus({ preventScroll: true });
+    el.scrollIntoView({
+      block: "center",
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+    });
+  }
+
   const footer = empty ? null : onDetails ? (
     <>
       {errorBox}
       {!shownError ? (
-        // How to pay and what happens after the tap; the notifications heads-up in the same line.
+        // One short line: the chosen way to pay (Change goes to it) + the notifications heads-up.
         <p className="wo-cta-note">
-          <span data-testid="wo-pay-note">{t(isDelivery ? "woPayNoteDelivery" : "woPayNotePickup")}</span>
+          <span>
+            {t("woPayFoot")} <strong>{t(payBy === "easypaisa" ? "woPayEasyPaisa" : "woPayCash")}</strong>
+          </span>
+          {" · "}
+          <button type="button" className="wo-pay-change" onClick={showPay} aria-label={t("woPayChangeLabel")}>
+            {t("woContactChange")}
+          </button>
           {asksAlerts ? (
             <>
-              {" "}
+              {" · "}
               <span data-testid="wo-alerts-note">{t("woAlertsAskNote")}</span>
             </>
           ) : null}
@@ -1382,6 +1406,33 @@ export default function CheckoutSheet({
       </fieldset>
 
       {isDelivery ? <div className="wo-bill">{bill(true)}</div> : null}
+
+      <fieldset ref={payRef} className="wo-group" data-testid="wo-pay">
+        <legend className="wo-legend">{t("woPayTitle")}</legend>
+        <div className="wo-segment" role="radiogroup" aria-label={t("woPayTitle")}>
+          {(["cash", "easypaisa"] as const).map((way) => (
+            <button
+              key={way}
+              type="button"
+              role="radio"
+              aria-checked={payBy === way}
+              className={`wo-segment-btn${payBy === way ? " is-on" : ""}`}
+              onClick={() => setPayBy(way)}
+            >
+              {way === "cash" ? <CashIcon /> : <PhonePayIcon />}
+              <span>{t(way === "cash" ? "woPayCash" : "woPayOnline")}</span>
+            </button>
+          ))}
+        </div>
+        {payBy === "easypaisa" ? (
+          <>
+            <EasyPaisaAccount />
+            <p className="wo-pay-hint">{t("woPayEasyHint")}</p>
+          </>
+        ) : (
+          <p className="wo-pay-hint">{t(isDelivery ? "woPayCashHintDelivery" : "woPayCashHintPickup")}</p>
+        )}
+      </fieldset>
     </form>
   );
 

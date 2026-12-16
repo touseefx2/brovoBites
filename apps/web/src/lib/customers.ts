@@ -57,6 +57,7 @@ export function asCustomer(id: string, d: DocumentData): Customer {
     firstOrderAt: str(d.firstOrderAt, 40),
     lastOrderAt: str(d.lastOrderAt, 40),
   };
+  if (typeof d.webOrderCount === "number") c.webOrderCount = Math.min(c.orderCount, Math.max(0, Math.floor(d.webOrderCount)));
   if (d.lastOrderId) c.lastOrderId = str(d.lastOrderId, 64);
   if (d.lastBranchId) c.lastBranchId = str(d.lastBranchId, 64);
   if (d.noteUpdatedByName) c.noteUpdatedByName = str(d.noteUpdatedByName, 120);

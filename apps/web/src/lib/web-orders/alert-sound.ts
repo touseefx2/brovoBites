@@ -1,8 +1,8 @@
 /**
  * The POS "new web order" sound. Main: the bundled clip
- * /sounds/web-order.m4a — Uzma (Microsoft's Urdu (Pakistan) voice, via edge-tts),
- * excited: "Batu oye! Order aaya hai!", then "tan tana tan tan" in a high cartoon
- * voice over a dhol beat (owner's pick, Dec 2026; ~3.6 s; ffmpeg, loudness-normalised).
+ * /sounds/web-order-chime.m4a — a bright bell chime, G5 C6 E6 → a ringing C major
+ * chord, three times (~4.6 s; synthesised, mastered loud for a noisy counter:
+ * about -9 LUFS, peaks under 0 dB so it never clips).
  * It is a plain public file, so the staff build's service worker precaches it
  * and it plays offline. It is decoded once into the shared AudioContext.
  * Fallback (clip not loaded yet / failed): a synthesised bright 4-note
@@ -12,35 +12,9 @@
  * must run from one (see useWebOrderAlert); it also starts loading the clip.
  */
 
-export const RINGTONE_URL = "/sounds/web-order.m4a";
-/**
- * A customer cancelled their web order: "dong-dong", then the same voice says
- * "Oho! Order number <2 2 3 1> customer ne cancel kar diya hai!". One file of
- * pieces (a sprite, 0.3 s of silence around each); CANCEL_PARTS = [start, length]
- * in seconds. The digits are said one by one, so any ref works.
- */
-export const CANCEL_SOUND_URL = "/sounds/web-order-cancel.m4a";
-const CANCEL_PARTS: Record<string, readonly [number, number]> = {
-  bell: [0.3, 1.2],
-  intro: [1.8, 1.8041],
-  d0: [3.9041, 0.3336],
-  d1: [4.5377, 0.1325],
-  d2: [4.9702, 0.2387],
-  d3: [5.509, 0.2988],
-  d4: [6.1077, 0.2369],
-  d5: [6.6446, 0.3569],
-  d6: [7.3015, 0.2489],
-  d7: [7.8504, 0.2339],
-  d8: [8.3844, 0.2663],
-  d9: [8.9506, 0.2264],
-  outro: [9.477, 1.5764],
-};
-
-/** The pieces to say for a ref ("2231" → bell, intro, d2, d2, d3, d1, outro); no digits → no number. */
-export function cancelPieces(ref: string): string[] {
-  const digits = [...ref].filter((ch) => ch >= "0" && ch <= "9").map((d) => `d${d}`);
-  return ["bell", "intro", ...digits, "outro"];
-}
+export const RINGTONE_URL = "/sounds/web-order-chime.m4a";
+/** A customer cancelled their web order: a lower, falling chime (E6 C6 G5), twice (~3 s). The banner says which order. */
+export const CANCEL_SOUND_URL = "/sounds/web-order-cancelled.m4a";
 /** The clip is already loudness-normalised; this is just headroom. */
 const CLIP_GAIN = 1;
 
@@ -154,32 +128,12 @@ function playSynthCancel(c: AudioContext): void {
   [783.99, 659.25, 523.25].forEach((hz, i) => note(c, out, hz, t0 + i * 0.16, RINGTONE_PEAK * 0.8, i === 2 ? 0.6 : 0.3));
 }
 
-/** Say the pieces one after another (a short breath between, none inside the number). */
-function playCancelPieces(c: AudioContext, b: AudioBuffer, ref: string): void {
-  let at = c.currentTime + 0.03;
-  // A tiny margin each side: the file's encoder may shift it by a few ms (the gaps are silent).
-  const EDGE = 0.015;
-  for (const name of cancelPieces(ref)) {
-    const part = CANCEL_PARTS[name];
-    if (!part) continue;
-    const [start, len] = part;
-    const src = c.createBufferSource();
-    src.buffer = b;
-    src.connect(c.destination);
-    src.start(at, Math.max(0, start - EDGE), len + 2 * EDGE);
-    at += len + (name.startsWith("d") ? 0.06 : 0.12);
-  }
-}
-
-/**
- * A customer cancelled a web order: "Oho! Order number <ref> customer ne cancel
- * kar diya hai!" (or the falling notes). No-op while audio is locked.
- */
-export function playCustomerCancelSound(ref = ""): void {
+/** A customer cancelled a web order: the falling chime (or the synth notes). No-op while audio is locked. */
+export function playCustomerCancelSound(): void {
   const c = running();
   if (!c) return;
   if (cancelClip) {
-    playCancelPieces(c, cancelClip, ref);
+    playClip(c, cancelClip);
     return;
   }
   let done = false;
@@ -190,7 +144,7 @@ export function playCustomerCancelSound(ref = ""): void {
   void loadCancelClip(c).then((b) => {
     if (done) return;
     window.clearTimeout(fallback);
-    if (b) playCancelPieces(c, b, ref);
+    if (b) playClip(c, b);
     else playSynthCancel(c);
   });
 }
@@ -250,7 +204,7 @@ function playSynthRingtone(c: AudioContext): void {
   motif(c, out, t0 + REPEAT_AT_S, RINGTONE_PEAK, 0.45);
 }
 
-/** NEW order: the "Baatuu oyyy! Order aaya hai!" clip (or the synth tone). No-op while audio is locked. */
+/** NEW order: the bell chime (or the synth tone). No-op while audio is locked. */
 export function playNewOrderRingtone(): void {
   const c = running();
   if (!c) return;

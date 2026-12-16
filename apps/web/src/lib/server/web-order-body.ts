@@ -10,6 +10,7 @@ import {
   WEB_ORDER_REF_RE,
   type DealPick,
   type WebOrderLineInput,
+  type WebOrderPayBy,
   type WebOrderType,
 } from "@bravobites/domain";
 
@@ -85,6 +86,7 @@ export interface PlaceWebOrderInput {
   phone: string;
   address: string;
   note: string;
+  payBy: WebOrderPayBy;
   lines: WebOrderLineInput[];
   expectedTotal: number;
 }
@@ -207,6 +209,8 @@ export function parsePlaceWebOrderBody(raw: unknown): BodyResult<PlaceWebOrderIn
       // Pickup has no address — never stored.
       address: b.orderType === "delivery" ? address : "",
       note,
+      // Missing (an older page) or anything else → cash: never a reason to refuse an order.
+      payBy: b.payBy === "easypaisa" ? "easypaisa" : "cash",
       lines,
       expectedTotal: b.expectedTotal,
     },

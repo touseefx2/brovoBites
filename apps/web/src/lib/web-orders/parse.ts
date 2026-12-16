@@ -68,6 +68,7 @@ export function parseWebOrder(id: string, d: Data): WebOrder {
     ...(optNum(d.distanceKm) != null ? { distanceKm: optNum(d.distanceKm) } : {}),
     ...(typeof d.freeDelivery === "boolean" ? { freeDelivery: d.freeDelivery } : {}),
     ...(str(d.note) ? { note: str(d.note) } : {}),
+    ...(d.payBy === "easypaisa" ? { payBy: "easypaisa" as const } : {}),
     lines: Array.isArray(d.lines) ? (d.lines as CartLine[]) : [],
     subtotal: num(d.subtotal),
     taxPercent: num(d.taxPercent),

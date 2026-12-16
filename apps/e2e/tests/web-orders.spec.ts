@@ -1080,7 +1080,7 @@ test.describe("web orders", () => {
     }
     await expect(sheet.getByLabel("Name", { exact: true })).toHaveAccessibleDescription("Please enter your name.");
     await expect(sheet.getByLabel("Delivery address", { exact: true })).toBeFocused();
-    await expect(sheet.getByTestId("wo-pay-note")).toHaveCount(0);
+    await expect(sheet.locator(".wo-cta-note")).toHaveCount(0);
     await sheet.getByLabel("Delivery address", { exact: true }).fill("House 12, Street 4, G-11");
     await sheet.getByLabel("Name", { exact: true }).fill(name);
     // Only the field still empty stays red.
@@ -1092,13 +1092,20 @@ test.describe("web orders", () => {
     await expect(sheet.getByTestId("wo-free-within")).toHaveText(
       "Free delivery within 2 km of the restaurant. Further than 2 km, you pay the rider (Bykea) fare.",
     );
-    // The total isn't final beyond the free km; how to pay and what comes next sit over Place order.
+    // The total isn't final beyond the free km; the Payment choice sits under the bill.
     await expect(sheet.getByTestId("wo-delivery-charge")).toHaveText("Free within 2 km · further: confirmed by the restaurant");
     await expect(sheet.locator(".wo-totals .wo-total-row dt")).toHaveText("Total (before delivery)");
-    await expect(sheet.getByTestId("wo-pay-note")).toHaveText(
-      "Pay cash on delivery, no online payment. The restaurant confirms your order on the next page.",
-    );
+    // Cash unless they choose otherwise: no account number in the way.
+    await expect(sheet.getByRole("radio", { name: "Cash", exact: true })).toHaveAttribute("aria-checked", "true");
+    await expect(sheet.getByTestId("wo-pay")).toContainText("Pay cash when your order arrives.");
+    await expect(sheet.getByTestId("wo-pay-account")).toHaveCount(0);
     const id = await placeOrder(page, sheet);
+    // Changed their mind: the account is one tap away under the bill.
+    const cash = page.getByTestId("wo-pay-cash");
+    await expect(cash).toContainText("Cash on delivery");
+    await expect(page.getByTestId("wo-pay-due")).toHaveCount(0);
+    await cash.getByRole("button", { name: "Pay with EasyPaisa" }).click();
+    await expect(cash.getByTestId("wo-pay-account")).toContainText("0320 3600842");
 
     const web = await getDoc(`webOrders/${id}`);
     expect(web?.data).toMatchObject({ orderType: "delivery", deliveryAddress: "House 12, Street 4, G-11" });
@@ -1146,6 +1153,169 @@ test.describe("web orders", () => {
     // Two hours to go: the clock time and "in about 2 hr".
     await expect(page.locator(".wo-status-head")).toContainText(/Ready around \d{1,2}:\d{2} [AP]M/);
     await expect(page.locator(".wo-status-head")).toContainText(/in about (2 hr|1 hr 5[05] min)/);
+    await cust.close();
+  });
+
+  /* 6b ────────────────────────────────────────────────────────── */
+  test("EasyPaisa chosen: the order goes in unpaid, its page says how much and where; the counter gets it as Online; Paid there → Payment received", async ({
+    browser,
+  }) => {
+    test.setTimeout(240_000);
+    const name = freshName("Web Easy");
+    const { context: cust, page } = await customerContext(browser);
+    await openLanding(page);
+    await addToCart(page, SIMPLE);
+    const sheet = await openCart(page);
+    await fillDetails(sheet, { type: "Pickup", name, phone: freshPhone() });
+    // The line over Place order names the way to pay; Change goes to the choice.
+    const foot = sheet.locator(".wo-cta-note");
+    await expect(foot).toContainText("Payment: Cash");
+    await foot.getByRole("button", { name: "Change payment method" }).click();
+    await expect(sheet.getByRole("radio", { name: "Cash", exact: true })).toBeFocused();
+    await expect(sheet.getByRole("radio", { name: "Online (EasyPaisa)", exact: true })).toBeInViewport();
+    await sheet.getByRole("radio", { name: "Online (EasyPaisa)", exact: true }).click();
+    await expect(foot).toContainText("Payment: EasyPaisa");
+    const account = sheet.getByTestId("wo-pay-account");
+    await expect(account).toContainText("0320 3600842");
+    await expect(account.getByRole("link", { name: /screenshot/ })).toHaveAttribute("href", /wa\.me\/923149930219/);
+    await account.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: shot("pay-1-checkout") });
+    // Nothing has to be paid first: the order goes in.
+    const id = await placeOrder(page, sheet);
+    expect((await getDoc(`webOrders/${id}`))?.data).toMatchObject({ status: "new", payBy: "easypaisa" });
+    const due = page.getByTestId("wo-pay-due");
+    await expect(due.getByRole("heading")).toHaveText("Send Rs 400 with EasyPaisa");
+    await expect(due).toContainText("0320 3600842");
+    await expect(due.getByRole("link", { name: /screenshot/ })).toHaveAttribute("href", /wa\.me\/923149930219\?text=.*Ref/);
+    await expect(page.getByTestId("wo-pay-cash")).toHaveCount(0);
+    await page.screenshot({ path: shot("pay-2-order-page") });
+
+    const { page: posP } = await posPage(browser);
+    const list = await openWebOrders(posP);
+    await expect(list.locator(".wo-card", { hasText: name }).getByTestId("wo-card-payby")).toHaveText("Online (EasyPaisa)");
+    await closeWebOrders(posP);
+    const dlg = await openWebOrder(posP, name);
+    await expect(dlg.getByTestId("wo-payby")).toHaveText("Online (EasyPaisa)");
+    await expect(dlg.getByTestId("wo-customer-chose")).toHaveText("Customer chose: Online (EasyPaisa)");
+    // Online, as chosen — and still Pending until the counter has seen the money.
+    await expect(dlg.getByTestId("wo-method-digital")).toHaveAttribute("aria-checked", "true");
+    await expect(dlg.getByTestId("wo-payment-pending")).toHaveAttribute("aria-checked", "true");
+    await posP.screenshot({ path: shot("pay-3-pos-confirm") });
+    await dlg.getByTestId("wo-payment-paid").click();
+    await dlg.getByRole("button", { name: "20 min", exact: true }).click();
+    await dlg.getByTestId("wo-confirm").click();
+    await expect(dlg).toBeHidden({ timeout: 30_000 });
+    await closeWebOrders(posP);
+    const sale = await waitSale(id);
+    expect(sale.data.paymentMethod).toBe("digital");
+    expect(sale.data.paymentStatus).toBeUndefined();
+
+    await expect(async () => {
+      await page.reload();
+      await expect(page.getByTestId("wo-pay-paid")).toHaveText("Payment received", { timeout: 5_000 });
+    }).toPass({ timeout: 60_000, intervals: [2_000, 4_000] });
+    await expect(page.getByTestId("wo-pay-due")).toHaveCount(0);
+    await cust.close();
+  });
+
+  /* 6b-2 ──────────────────────────────────────────────────────── */
+  test("payment changed by the counter: the POS says what the customer chose (cash too); it can be switched on the call and later in the sale; Mark as paid → Payment received", async ({
+    browser,
+  }) => {
+    test.setTimeout(300_000);
+    // One customer leaves it on Cash, one picks Online.
+    const cashName = freshName("Web PayCash");
+    const { context: cashCust, page: cashPage } = await customerContext(browser);
+    const cashId = await quickOrder(cashPage, { type: "Pickup", name: cashName, phone: freshPhone() });
+    expect((await getDoc(`webOrders/${cashId}`))?.data.payBy).toBeUndefined();
+
+    const name = freshName("Web PaySwap");
+    const { context: cust, page } = await customerContext(browser);
+    await openLanding(page);
+    await addToCart(page, SIMPLE);
+    const cart = await openCart(page);
+    await fillDetails(cart, { type: "Pickup", name, phone: freshPhone() });
+    await cart.getByRole("radio", { name: "Online (EasyPaisa)", exact: true }).click();
+    const id = await placeOrder(page, cart);
+
+    const { page: posP } = await posPage(browser);
+    let list = await openWebOrders(posP);
+    const card = (n: string) => list.locator(".wo-card", { hasText: n });
+    await expect(card(cashName).getByTestId("wo-card-payby")).toHaveText("Cash");
+    await expect(card(name).getByTestId("wo-card-payby")).toHaveText("Online (EasyPaisa)");
+    await posP.screenshot({ path: shot("pay-4-pos-list") });
+    await closeWebOrders(posP);
+
+    // Chose Cash, says on the call that they will send it online.
+    let dlg = await openWebOrder(posP, cashName);
+    await expect(dlg.getByTestId("wo-customer-chose")).toHaveText("Customer chose: Cash");
+    await expect(dlg.getByTestId("wo-method-cash")).toHaveAttribute("aria-checked", "true");
+    await posP.screenshot({ path: shot("pay-5-pos-cash") });
+    await dlg.getByTestId("wo-method-digital").click();
+    await dlg.getByRole("button", { name: "20 min", exact: true }).click();
+    await dlg.getByTestId("wo-confirm").click();
+    await expect(dlg).toBeHidden({ timeout: 30_000 });
+    await closeWebOrders(posP);
+    expect((await waitSale(cashId)).data).toMatchObject({ paymentMethod: "digital", paymentStatus: "pending" });
+    const sees = (p: Page, testId: string) =>
+      expect(async () => {
+        await p.reload();
+        await expect(p.getByTestId(testId)).toBeVisible({ timeout: 5_000 });
+      }).toPass({ timeout: 60_000, intervals: [2_000, 4_000] });
+    await sees(cashPage, "wo-pay-due");
+
+    // The other way round: chose Online, will pay cash.
+    dlg = await openWebOrder(posP, name);
+    await dlg.getByTestId("wo-method-cash").click();
+    await expect(dlg.getByTestId("wo-customer-chose")).toHaveText("Customer chose: Online (EasyPaisa)");
+    await dlg.getByRole("button", { name: "20 min", exact: true }).click();
+    await dlg.getByTestId("wo-confirm").click();
+    await expect(dlg).toBeHidden({ timeout: 30_000 });
+    await closeWebOrders(posP);
+    expect((await waitSale(id)).data).toMatchObject({ paymentMethod: "cash", paymentStatus: "pending" });
+    await sees(page, "wo-pay-cash");
+
+    // Today: the card shows how it will be paid now; the order still says what the customer chose.
+    list = await openWebOrders(posP);
+    await list.getByRole("tab", { name: /^Today/ }).click();
+    await expect(card(name).getByTestId("wo-card-payby")).toHaveText("Cash");
+    await expect(card(cashName).getByTestId("wo-card-payby")).toHaveText("Online (EasyPaisa)");
+    await card(name).locator(".wo-card-main").click();
+    dlg = posP.getByTestId("web-order-confirm");
+    await expect(dlg.getByTestId("wo-customer-chose")).toHaveText("Customer chose: Online (EasyPaisa)");
+    await expect(dlg.getByTestId("wo-sale-payment")).toHaveText("Payment: Cash · Payment pending");
+    await posP.screenshot({ path: shot("pay-6-pos-today") });
+
+    // After Confirm it can still be changed, in the sale.
+    await dlg.getByTestId("wo-change-sale").click();
+    const sheet = orderSheet(posP);
+    await expect(sheet).toBeVisible({ timeout: 30_000 });
+    await sheet.getByRole("button", { name: "Online", exact: true }).click();
+    await sheet.getByRole("button", { name: "Save changes" }).click();
+    await confirmAlert(posP, "Save order changes?");
+    await acknowledgeSuccess(posP, "Order updated");
+    const saleField = async (k: string) => (await getDoc(`orders/web_${id}`))?.data[k];
+    await expect.poll(() => saleField("paymentMethod"), { timeout: 60_000 }).toBe("digital");
+    expect(await saleField("paymentStatus")).toBe("pending");
+    await sees(page, "wo-pay-due");
+
+    // The money came: Mark as paid there, Online already picked.
+    await closeWebOrders(posP);
+    list = await openWebOrders(posP);
+    await list.getByRole("tab", { name: /^Today/ }).click();
+    await card(name).locator(".wo-card-main").click();
+    await dlg.getByTestId("wo-change-sale").click();
+    const row = sheet.getByTestId("order-payment-row");
+    await row.getByRole("button", { name: "Mark as paid", exact: true }).click();
+    await expect(row.getByRole("button", { name: "Online", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await row.getByRole("button", { name: "Mark as paid", exact: true }).click();
+    await confirmAlert(posP, "Mark as paid");
+    await acknowledgeSuccess(posP, "Payment received");
+    await closeWebOrders(posP);
+    await expect.poll(() => saleField("paymentStatus"), { timeout: 60_000 }).toBeUndefined();
+    expect(await saleField("paymentMethod")).toBe("digital");
+    await sees(page, "wo-pay-paid");
+    await cashCust.close();
     await cust.close();
   });
 
@@ -2039,6 +2209,7 @@ test.describe("web orders", () => {
 
     const dlg = await openWebOrder(posP, webName);
     await expect(dlg).toContainText(/Returning customer · 1 order · last /);
+    await expect(dlg.getByTestId("wo-order-split")).toHaveText("Website 0 · Counter 1");
     // The name given on this order is the one used; the old one is shown small.
     await expect(dlg.locator(".wo-cust-name")).toHaveText(webName);
     await expect(dlg.getByTestId("wo-saved-as")).toHaveText(`Saved as: ${savedName}`);
@@ -2055,6 +2226,21 @@ test.describe("web orders", () => {
     const c = (await getDoc(`customers/${phone}`))!.data;
     expect(c.name).toBe(webName);
     expect(c.otherNames).toEqual([savedName]);
+    expect(c.webOrderCount).toBe(1);
+
+    // A customer saved before website orders were counted apart: opening their order has it recounted.
+    await commitAdmin([updateWrite(`customers/${phone}`, {}, { mask: ["webOrderCount"] })]);
+    expect((await getDoc(`customers/${phone}`))!.data.webOrderCount).toBeUndefined();
+    await quickOrder(page, { type: "Pickup", name: webName, phone });
+    const again = await openWebOrder(posP, webName);
+    await expect(again).toContainText(/Returning customer · 2 orders · last /);
+    await expect(again.getByTestId("wo-order-split")).toHaveText("Website 1 · Counter 1", { timeout: 30_000 });
+    await posP.screenshot({ path: shot("pay-8-pos-returning") });
+    // Leave nothing open or waiting for the next test (the POS page is shared).
+    await again.getByRole("button", { name: "Cancel order", exact: true }).click();
+    await again.getByRole("button", { name: "Busy", exact: true }).click();
+    await expect(again).toBeHidden({ timeout: 20_000 });
+    await closeWebOrders(posP);
     await cust.close();
   });
 
@@ -2089,6 +2275,12 @@ test.describe("web orders", () => {
 
       // 1st order: "Ali Khan", address A.
       const id1 = await delivery("Ali Khan", addrA);
+      // Only a website order so far: nobody in the customer list before Confirm.
+      const row = owner.page.locator(`[data-customer="${phone}"]`);
+      await owner.page.goto("/admin/customers");
+      await owner.page.getByPlaceholder("Search name or phone…").fill(phone.slice(-7));
+      await expect(owner.page.locator("[data-customer]")).toHaveCount(0, { timeout: 30_000 });
+      expect(await getDoc(`customers/${phone}`)).toBeNull();
       const sale1 = await confirm(id1);
       expect(sale1.data).toMatchObject({ customerName: "Ali Khan", deliveryAddress: addrA, customerKey: phone });
       await expect.poll(async () => (await getDoc(`customers/${phone}`))?.data.orderCount, { timeout: 60_000 }).toBe(1);
@@ -2097,6 +2289,8 @@ test.describe("web orders", () => {
       const id2 = await delivery("Ali", addrB);
       const dlg = await openWebOrder(posP, shown);
       await expect(dlg).toContainText(/Returning customer · 1 order · last /);
+      // Waiting for Confirm: the saved customer still has the old name and address, one order.
+      expect((await getDoc(`customers/${phone}`))!.data).toMatchObject({ name: "Ali Khan", addresses: [addrA], orderCount: 1 });
       await expect(dlg.locator(".wo-cust-name")).toHaveText("Ali");
       await expect(dlg.getByTestId("wo-saved-as")).toHaveText("Saved as: Ali Khan");
       await dlg.getByRole("button", { name: "30 min", exact: true }).click();
@@ -2117,7 +2311,6 @@ test.describe("web orders", () => {
       const op = owner.page;
       await op.goto("/admin/customers");
       await op.getByPlaceholder("Search name or phone…").fill(phone.slice(-7));
-      const row = op.locator(`[data-customer="${phone}"]`);
       await expect(row).toBeVisible({ timeout: 30_000 });
       await expect(row).toContainText("Ali");
       await row.click();
@@ -2152,6 +2345,62 @@ test.describe("web orders", () => {
       await owner.context.close().catch(() => {});
       await cust.close().catch(() => {});
     }
+  });
+
+  /* 8c ────────────────────────────────────────────────────────── */
+  test("never confirmed → the customer list is untouched: a new number is not added, a saved one keeps name, address and count", async ({
+    browser,
+  }) => {
+    test.setTimeout(240_000);
+    const phone = freshPhone();
+    const shown = `${phone.slice(0, 4)} ${phone.slice(4)}`;
+    const addrA = `House 5, Street 7, F-8 (${phone.slice(-4)})`;
+    const { context: cust, page } = await customerContext(browser);
+    const { page: posP } = await posPage(browser);
+    const delivery = async (name: string, address: string) => {
+      await openLanding(page);
+      await addToCart(page, SIMPLE);
+      const sheet = await openCart(page);
+      await fillDetails(sheet, { type: "Delivery", name, phone, address });
+      return placeOrder(page, sheet);
+    };
+    const cancelAtCounter = async (id: string) => {
+      const dlg = await openWebOrder(posP, shown);
+      await dlg.getByRole("button", { name: "Cancel order", exact: true }).click();
+      await dlg.getByRole("button", { name: "Busy", exact: true }).click();
+      await expect(dlg).toBeHidden({ timeout: 20_000 });
+      await expect.poll(async () => (await getDoc(`webOrders/${id}`))?.data.status, { timeout: 30_000 }).toBe("cancelled");
+      await closeWebOrders(posP);
+      expect(await getDoc(`orders/web_${id}`)).toBeNull();
+    };
+    const token = await staffToken();
+    /** The counter's own "recount" for this number: finds nothing to add from an unconfirmed order. */
+    const recount = async () => {
+      const res = await posP.request.post("/api/customers/reconcile", {
+        headers: { authorization: `Bearer ${token.idToken}` },
+        data: { keys: [phone] },
+      });
+      expect(res.status(), await res.text()).toBe(200);
+    };
+
+    await cancelAtCounter(await delivery("Nobody Yet", addrA));
+    await recount();
+    expect(await getDoc(`customers/${phone}`)).toBeNull();
+
+    // Now a saved customer (confirmed once), then another order that is cancelled unconfirmed.
+    const id = await delivery("Sana", addrA);
+    const dlg = await openWebOrder(posP, shown);
+    await dlg.getByRole("button", { name: "30 min", exact: true }).click();
+    await dlg.getByTestId("wo-confirm").click();
+    await expect(dlg).toBeHidden({ timeout: 30_000 });
+    await closeWebOrders(posP);
+    await waitSale(id);
+    await expect.poll(async () => (await getDoc(`customers/${phone}`))?.data.orderCount, { timeout: 60_000 }).toBe(1);
+    await cancelAtCounter(await delivery("Someone Else", `Other House 9 (${phone.slice(-4)})`));
+    await recount();
+    const c = (await getDoc(`customers/${phone}`))!.data;
+    expect(c).toMatchObject({ name: "Sana", addresses: [addrA], otherNames: [], orderCount: 1 });
+    await cust.close();
   });
 
   /* 9 ─────────────────────────────────────────────────────────── */
@@ -2732,7 +2981,7 @@ test.describe("web orders", () => {
       await fillDetails(sheet, { type: "Pickup", name, phone: freshPhone() });
       // A quiet heads-up before the browser's prompt.
       await expect(sheet.getByTestId("wo-alerts-note")).toHaveText(
-        "Your phone will ask to send notifications. Tap Allow to know when your order is confirmed and ready. Your order goes through either way.",
+        "Tap Allow for order alerts",
       );
       expect(await page.evaluate(() => (window as Window & { __e2eAsk?: unknown }).__e2eAsk ?? null)).toBeNull();
       await page.screenshot({ path: shot("14-checkout-alerts-note") });

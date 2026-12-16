@@ -166,10 +166,15 @@ export function toPublicView(
       ? (o.confirmedSubtotal ?? snapLines.reduce((sum, l) => sum + l.lineTotal, 0))
       : o.subtotal;
   const taxAmount = soldLines ? num(sale!.taxAmount, 0) : snapLines ? (o.confirmedTaxAmount ?? o.taxAmount) : o.taxAmount;
+  // The counter may have changed the method on the call ("digital" = Online); paid = no pending mark.
+  const payBy = sale ? (sale.paymentMethod === "digital" ? "easypaisa" : "cash") : (o.payBy ?? "cash");
+  const paid = !!sale && !saleCancelled && sale.paymentStatus !== "pending";
   return {
     id: o.id,
     status,
     orderType,
+    payBy,
+    ...(paid ? { paid: true } : {}),
     branchName: o.branchName,
     branchPhone: opts.branchPhone,
     ...(opts.branchAddress ? { branchAddress: opts.branchAddress } : {}),

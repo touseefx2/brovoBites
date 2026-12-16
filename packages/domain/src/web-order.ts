@@ -177,6 +177,9 @@ export interface WebOrderLineInput {
   picks?: DealPick[];
 }
 
+/** How the customer said they will pay. Only their choice: nothing is charged by the site. */
+export type WebOrderPayBy = "cash" | "easypaisa";
+
 /** The web order doc (dates as ISO strings once parsed). */
 export interface WebOrder {
   id: string;
@@ -194,6 +197,8 @@ export interface WebOrder {
   /** Inside the free radius (a hint — the counter decides the charge at Confirm). */
   freeDelivery?: boolean;
   note?: string;
+  /** Set when the customer chose EasyPaisa; absent = cash (older orders too). */
+  payBy?: WebOrderPayBy;
   /** Lines priced by the server from the menu when the order was placed. */
   lines: CartLine[];
   subtotal: number;

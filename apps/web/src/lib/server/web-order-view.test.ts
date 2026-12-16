@@ -48,6 +48,23 @@ describe("secretMatches", () => {
 });
 
 describe("toPublicView", () => {
+  it("payment: the customer's choice, then the sale's method; paid only once the sale isn't pending", () => {
+    const pay = (o: WebOrder, sale?: Record<string, unknown>) => {
+      const v = view(o, sale);
+      return [v.payBy, v.paid ?? false];
+    };
+    const easy = order({ payBy: "easypaisa" });
+    assert.deepEqual(pay(order()), ["cash", false]);
+    assert.deepEqual(pay(easy), ["easypaisa", false]);
+    const done = { ...easy, status: "confirmed" as const, handledAt: minsAgo(2), readyInMin: 20 };
+    assert.deepEqual(pay(done), ["easypaisa", false]); // the sale is still on its way
+    const sale = { status: "completed", total: 2200, paymentMethod: "digital" };
+    assert.deepEqual(pay(done, { ...sale, paymentStatus: "pending" }), ["easypaisa", false]);
+    assert.deepEqual(pay(done, sale), ["easypaisa", true]);
+    assert.deepEqual(pay(done, { ...sale, paymentMethod: "cash", paymentStatus: "pending" }), ["cash", false]);
+    assert.deepEqual(pay(done, { ...sale, status: "cancelled" }), ["easypaisa", false]);
+  });
+
   it("shows a waiting order without staff or customer details", () => {
     const v = view(order({ handledByName: "Staff" }));
     assert.equal(v.status, "waiting");

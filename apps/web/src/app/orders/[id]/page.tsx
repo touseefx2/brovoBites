@@ -24,6 +24,7 @@ import { NotifyMe } from "@/components/web-order/NotifyMe";
 import { CustomerCancel, type CancelOutcome } from "@/components/web-order/CustomerCancel";
 import { OrderPageShell, StatusChip } from "@/components/web-order/OrderPageShell";
 import { buildWhatsAppUrl, shopDateTime, telHref } from "@/components/web-order/links";
+import { CashDue, EasyPaisaDue, PaidLine } from "@/components/web-order/PayOnline";
 import { PickupPlace } from "@/components/web-order/PickupPlace";
 import { ChefCooking } from "@/components/web-order/ChefCooking";
 import { RiderOnTheWay } from "@/components/web-order/RiderOnTheWay";
@@ -214,13 +215,14 @@ export default function WebOrderStatusPage() {
     { key: "completed", label: t("woStepCompleted") },
   ];
 
+  // Before Confirm there is no order number: the 4-digit ref the counter sees.
+  const orderLabel = view.orderNumber ? `#${view.orderNumber}` : t("woOrderRef").replace("{n}", webOrderRef(id));
   const waHelpUrl = buildWhatsAppUrl(
     view.whatsappNumber || phone,
     locale,
     t("woSiteWaHelp")
       .replace("{time}", shopDateTime(view.createdAt))
-      // Before Confirm there is no order number: the 4-digit ref the counter sees.
-      .replace("{ref}", ` (${view.orderNumber ? `#${view.orderNumber}` : t("woOrderRef").replace("{n}", webOrderRef(id))})`),
+      .replace("{ref}", ` (${orderLabel})`),
   );
   const contact =
     phone || waHelpUrl ? (
@@ -248,6 +250,9 @@ export default function WebOrderStatusPage() {
   const canCancel = (view.status === "waiting" || view.status === "expired") && cancelNote !== "too_late";
   const live = !FINAL_STATUSES.has(view.status);
 
+  /** Still to pay: not once it is paid, over, or was never confirmed. */
+  const payDue = live && view.status !== "expired" && !view.paid;
+
   const deliveryCell = (() => {
     if (view.deliveryPay === "rider") return { text: t("woPayRider"), cls: "wo-muted" };
     if (view.deliveryCharges != null && view.deliveryCharges > 0) {
@@ -259,6 +264,14 @@ export default function WebOrderStatusPage() {
 
   return (
     <OrderPageShell title={t("woOrderTitle")}>
+      {/* First: they chose EasyPaisa, so this is what they came for. */}
+      {payDue && view.payBy === "easypaisa" ? (
+        <EasyPaisaDue
+          amount={view.confirmedTotal ?? view.total}
+          deliveryOpen={isDelivery && view.status === "waiting"}
+          orderLabel={orderLabel}
+        />
+      ) : null}
       <div className="wo-card wo-status-head">
         {view.updatedByRestaurant ? (
           <p className="wo-updated-note" role="note" data-testid="wo-updated-note">
@@ -442,6 +455,11 @@ export default function WebOrderStatusPage() {
             <dd dir="ltr">{formatPkr(view.confirmedTotal ?? view.total)}</dd>
           </div>
         </dl>
+        {view.paid ? (
+          <PaidLine />
+        ) : payDue && view.payBy !== "easypaisa" ? (
+          <CashDue isDelivery={isDelivery} orderLabel={orderLabel} />
+        ) : null}
       </section>
 
       <p className="wo-page-links">

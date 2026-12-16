@@ -261,6 +261,7 @@ export async function placeWebOrder(
     customerPhone: c.phone,
     ...(isDelivery ? { deliveryAddress: c.address } : {}),
     ...(c.note ? { note: c.note } : {}),
+    ...(input.payBy === "easypaisa" ? { payBy: "easypaisa" } : {}),
     lines,
     subtotal,
     taxPercent,

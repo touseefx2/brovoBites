@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import type {
   AppUser,
   Category,
@@ -290,6 +290,7 @@ export function OrderDetailSheet({
   // Payment status is its own saved action — never part of the edit draft, so a
   // reprint can't print an unsaved status.
   const [payFormOpen, setPayFormOpen] = useState(false);
+  const payMethodRef = useRef<HTMLDivElement>(null);
   const [payMethod, setPayMethod] = useState<PaymentMethod>(() => order.paymentMethod);
   const [confirmPaid, setConfirmPaid] = useState(false);
   const [confirmUnpaid, setConfirmUnpaid] = useState(false);
@@ -1312,6 +1313,26 @@ export function OrderDetailSheet({
                         {formatPkr(amountDue)}
                       </span>
                     ) : null}
+                    <span className="text-sm font-semibold text-stone-700" data-testid="order-pay-method">
+                      {payLabelOf(draftPayment)}
+                    </span>
+                    {/* The choice itself is down in Order details: go there (any day's order the user may edit). */}
+                    {allowEdit && !payFormOpen ? (
+                      <button
+                        type="button"
+                        className="min-h-9 px-1 text-xs font-bold text-[var(--gold-deep)] underline underline-offset-2 disabled:opacity-50 pointer-coarse:min-h-11"
+                        disabled={busy}
+                        aria-label={t("changePaymentMethod")}
+                        data-testid="order-pay-change"
+                        onClick={() => {
+                          const el = payMethodRef.current;
+                          el?.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus({ preventScroll: true });
+                          el?.scrollIntoView({ block: "center" });
+                        }}
+                      >
+                        {t("woContactChange")}
+                      </button>
+                    ) : null}
                   </div>
                   {!payFormOpen && (allowMarkPaid || allowMarkUnpaid) ? (
                     <div className="flex flex-wrap gap-2">
@@ -1643,7 +1664,7 @@ export function OrderDetailSheet({
                       ))}
                     </div>
                   </div>
-                  <div>
+                  <div ref={payMethodRef} data-testid="order-pay-options">
                     <p className={fieldLabel}>{t("paymentMethod")}</p>
                     <div className={segWrap}>
                       {payOptions.map((opt) => (

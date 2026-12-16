@@ -33,6 +33,8 @@ export interface Customer {
   /** Counter note ("extra spicy", "gate 2"). */
   note: string;
   orderCount: number;
+  /** How many of orderCount came from the website (absent: not counted yet for this customer). */
+  webOrderCount?: number;
   totalSpent: number;
   firstOrderAt: string;
   lastOrderAt: string;
@@ -180,6 +182,8 @@ export interface CustomerVisit {
   address?: string;
   total: number;
   at: string;
+  /** Sold from a website order. */
+  web?: boolean;
 }
 
 /**
@@ -201,6 +205,7 @@ export function applyVisit(prev: Customer | null, v: CustomerVisit): Customer {
     addresses: [],
     note: "",
     orderCount: 0,
+    webOrderCount: 0,
     totalSpent: 0,
     firstOrderAt: v.at,
     lastOrderAt: v.at,
@@ -234,6 +239,8 @@ export function applyVisit(prev: Customer | null, v: CustomerVisit): Customer {
     otherNames,
     addresses,
     orderCount: base.orderCount + 1,
+    // Not counted yet on the saved customer: stays unknown rather than wrong.
+    ...(base.webOrderCount === undefined ? {} : { webOrderCount: base.webOrderCount + (v.web ? 1 : 0) }),
     totalSpent: Math.round((base.totalSpent + (Number(v.total) || 0)) * 100) / 100,
     // A customer with only a note so far has no first order yet.
     firstOrderAt: !base.firstOrderAt || v.at < base.firstOrderAt ? v.at : base.firstOrderAt,
@@ -269,6 +276,7 @@ export interface CustomerStats {
   otherNames: string[];
   addresses: string[];
   orderCount: number;
+  webOrderCount: number;
   totalSpent: number;
   firstOrderAt: string;
   lastOrderAt: string;
@@ -347,6 +355,7 @@ export function statsFromOrders(orders: readonly CustomerOrderLike[]): CustomerS
     otherNames: names.slice(1, 1 + CUSTOMER_MAX_OTHER_NAMES),
     addresses,
     orderCount: counted.length,
+    webOrderCount: counted.filter((o) => orderSource(o) === "web").length,
     totalSpent: Math.round(spent * 100) / 100,
     firstOrderAt: dated[dated.length - 1]!.createdAt,
     lastOrderAt: newest.createdAt,

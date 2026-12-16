@@ -787,7 +787,8 @@ export async function webSalesLocally(webOrderIds: string[]): Promise<Map<string
 /**
  * A confirmed web order shown as it was sold: the sale's type, name, address
  * and items (the order note is already on the sale's first line). Anything
- * else (not confirmed, no sale known) as it is.
+ * else (not confirmed, no sale known) as it is. `payBy` stays what the customer
+ * chose on the website; how it was really paid is the sale's paymentMethod.
  */
 export function webOrderAsSold(o: WebOrder, sale: Order | undefined): WebOrder {
   if (!sale || o.status !== "confirmed" || !Array.isArray(sale.items) || sale.items.length === 0) return o;

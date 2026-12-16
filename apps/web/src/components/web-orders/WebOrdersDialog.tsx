@@ -252,6 +252,9 @@ export function WebOrdersDialog(props: Props) {
   function card(sent: WebOrder, extra?: React.ReactNode, muted = false) {
     const o = webOrderAsSold(sent, localSales.get(sent.id));
     const isDelivery = o.orderType === "delivery";
+    // As the customer chose; once sold, the sale's method (the counter may have changed it).
+    const sale = sent.status === "confirmed" ? localSales.get(sent.id) : undefined;
+    const online = sale ? sale.paymentMethod === "digital" : o.payBy === "easypaisa";
     return (
       <div className={`wo-card${muted ? " is-muted" : ""}`}>
         <button type="button" className="wo-card-main" onClick={() => setOpened(o)}>
@@ -266,6 +269,9 @@ export function WebOrdersDialog(props: Props) {
           <span className="wo-card-meta">
             <span className={`wo-type-pill${isDelivery ? " is-delivery" : ""}`}>
               {isDelivery ? t("woDelivery") : t("woPickup")}
+            </span>
+            <span className={`wo-type-pill ${online ? "is-online" : "is-cash"}`} data-testid="wo-card-payby">
+              {online ? t("woPayByOnline") : t(sale?.paymentMethod === "card" ? "card" : "cash")}
             </span>
             <span className="wo-ref" data-testid="wo-ref" dir="ltr">
               {t("woRef").replace("{n}", webOrderRef(o.id))}

@@ -73,6 +73,7 @@ import { mapFirebaseError } from "@/lib/errors";
 import { orderItemsTotal } from "@/lib/firestore";
 import { enqueueCheckout, kickSync, peekLocalNextOrderNumber } from "@/lib/pos-queue";
 import { assertPcClockUsable, PcClockWrongError, shopNowIso } from "@/lib/shop-clock";
+import { flushCustomerUpdates, queueCustomerUpdate } from "@/lib/customer-outbox";
 import { fetchCustomerByPhone } from "@/lib/customers";
 import {
   billLinesAsItems,
@@ -326,6 +327,8 @@ export function WebOrderConfirmDialog({
 
   const [showPayStatus, setShowPayStatus] = useState(true);
   const [paymentPending, setPaymentPending] = useState(true);
+  /** Starts as the customer chose on the website (EasyPaisa = Online); the counter can change it on the call. */
+  const [payMethod, setPayMethod] = useState<"cash" | "digital">(order.payBy === "easypaisa" ? "digital" : "cash");
   const [readyIn, setReadyIn] = useState<number | null>(order.readyInMin ?? null);
   /** The counter typed a delivery charge / ticked rider pays (kept with the edits; the type switch resets it). */
   const [dlvTouched, setDlvTouched] = useState(() => isNew && saved?.deliveryText != null);
@@ -448,6 +451,13 @@ export function WebOrderConfirmDialog({
       });
   }, [listed, canRun, order.customerPhone]);
   const known = listed ?? fetched;
+  // Saved before website orders were counted apart: ask the server to recount this one (the live list then has it).
+  const splitMissing = Boolean(listed && listed.orderCount > 0 && listed.webOrderCount === undefined);
+  useEffect(() => {
+    if (!splitMissing) return;
+    queueCustomerUpdate(order.customerPhone);
+    void flushCustomerUpdates();
+  }, [splitMissing, order.customerPhone]);
   /** The name the customer gave on this order (or the counter's fix after the call). */
   const webName = cur.customerName.trim() || order.customerName.trim();
   /**
@@ -855,7 +865,7 @@ export function WebOrderConfirmDialog({
     ...(totals.deliveryCharges > 0 ? { deliveryCharges: totals.deliveryCharges } : {}),
     ...(saleDiscount ? { ...saleDiscount, discountAmount: totals.discountAmount } : {}),
     total: totals.total,
-    paymentMethod: "cash" as const,
+    paymentMethod: payMethod,
     ...(paymentPending ? { paymentStatus: "pending" as const } : {}),
     customerName: saleName,
     customerPhone: order.customerPhone,
@@ -878,7 +888,7 @@ export function WebOrderConfirmDialog({
       ...(dlv > 0 ? { deliveryCharges: dlv } : {}),
       ...(disc > 0 ? { discountType: "fixed" as const, discountValue: disc, discountAmount: disc } : {}),
       total: order.confirmedTotal ?? Math.max(0, subtotal + tax + dlv - disc),
-      paymentMethod: "cash",
+      paymentMethod: payMethod,
       ...(paymentPending ? { paymentStatus: "pending" as const } : {}),
       customerName: draft.customerName,
       customerPhone: draft.customerPhone,
@@ -1019,7 +1029,7 @@ export function WebOrderConfirmDialog({
           branchId: order.branchId,
           ...(posBranchName?.trim() ? { branchName: posBranchName.trim() } : {}),
           lines: saleLines,
-          paymentMethod: "cash",
+          paymentMethod: payMethod,
           ...(paymentPending ? { paymentStatus: "pending" as const } : {}),
           orderType: isDelivery ? "delivery" : "pickup",
           ...(finalName ? { customerName: finalName } : {}),
@@ -1086,6 +1096,10 @@ export function WebOrderConfirmDialog({
     onClose();
   }
 
+  const chosenWay = t(order.payBy === "easypaisa" ? "woPayByOnline" : "cash");
+  const customerChose = t("woCustomerChose").replace("{way}", chosenWay);
+  // The pill in the title, like the list: once sold, the sale's method.
+  const nowOnline = soldSale ? soldSale.paymentMethod === "digital" : order.payBy === "easypaisa";
   const missed = isWebOrderMissed(order);
   const readyAt = webOrderReadyAt(order);
   const statusLabel = saleCancelled && order.status === "confirmed" ? t("woPosSaleCancelled") : t(woStateKey(order));
@@ -1123,6 +1137,13 @@ export function WebOrderConfirmDialog({
               .replace("{n}", String(known.orderCount))
               .replace("{date}", known.lastOrderAt ? formatOrderDateTime(known.lastOrderAt).split(" · ")[0]! : "—")}
           </span>
+          {known.webOrderCount !== undefined ? (
+            <span className="wo-names" data-testid="wo-order-split">
+              {t("woOrderSplit")
+                .replace("{web}", String(known.webOrderCount))
+                .replace("{counter}", String(known.orderCount - known.webOrderCount))}
+            </span>
+          ) : null}
           {nameDiffers ? (
             <span className="wo-names" data-testid="wo-saved-as">
               {t("woSavedAs")}: <bdi>{savedName}</bdi>
@@ -1171,6 +1192,13 @@ export function WebOrderConfirmDialog({
                 {t("woTitle")}
                 <span className={`wo-type-pill ms-2 align-middle${isDelivery ? " is-delivery" : ""}`}>
                   {isDelivery ? t("woDelivery") : t("woPickup")}
+                </span>
+                <span
+                  className={`wo-type-pill ms-1.5 align-middle ${nowOnline ? "is-online" : "is-cash"}`}
+                  title={customerChose}
+                  data-testid="wo-payby"
+                >
+                  {nowOnline ? t("woPayByOnline") : t(soldSale?.paymentMethod === "card" ? "card" : "cash")}
                 </span>
                 {missed ? <span className="wo-missed-chip ms-1.5 align-middle">{t("woMissed")}</span> : null}
                 {edited && canRun ? (
@@ -1718,7 +1746,26 @@ export function WebOrderConfirmDialog({
                 ) : null}
 
                 <section>
-                  <p className="pos-rail-title mb-2 text-center">{t("paymentStatusLabel")}</p>
+                  <p className="pos-rail-title mb-2 text-center">{t("paymentMethod")}</p>
+                  <p className="wo-chose mb-2" data-testid="wo-customer-chose">
+                    {customerChose}
+                  </p>
+                  <div className="pos-paystat mb-2" role="radiogroup" aria-label={t("paymentMethod")}>
+                    {(["cash", "digital"] as const).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        role="radio"
+                        aria-checked={payMethod === m}
+                        data-testid={`wo-method-${m}`}
+                        title={m === "digital" ? t("digitalHint") : undefined}
+                        className={`pos-paystat-btn${payMethod === m ? " is-on" : ""}`}
+                        onClick={() => setPayMethod(m)}
+                      >
+                        {t(m)}
+                      </button>
+                    ))}
+                  </div>
                   <div className="pos-paystat" role="radiogroup" aria-label={t("paymentStatusLabel")}>
                     {([false, true] as const).map((pending) => (
                       <button
@@ -1734,7 +1781,7 @@ export function WebOrderConfirmDialog({
                       </button>
                     ))}
                   </div>
-                  <p className="wo-hint mt-1.5">{t("woPaymentPendingHint")}</p>
+                  <p className="wo-hint mt-1.5">{t(payMethod === "digital" ? "woPaymentOnlineHint" : "woPaymentPendingHint")}</p>
                 </section>
               </>
             ) : (
@@ -1752,6 +1799,15 @@ export function WebOrderConfirmDialog({
                 ) : null}
                 {order.status === "confirmed" && readyAt ? (
                   <p className="wo-hint">{t("woReadyBy").replace("{time}", readyClock(readyAt))}</p>
+                ) : null}
+                <p className="wo-hint" data-testid="wo-customer-chose">
+                  {customerChose}
+                </p>
+                {soldSale && !saleCancelled ? (
+                  <p className="wo-hint" data-testid="wo-sale-payment">
+                    {t("paymentMethod")}: {t(soldSale.paymentMethod)} ·{" "}
+                    {t(soldSale.paymentStatus === "pending" ? "paymentUnpaid" : "paymentPaid")}
+                  </p>
                 ) : null}
                 {order.cancelReason && order.cancelReason !== "customer" ? (
                   <p className="wo-hint">{t("woReason").replace("{reason}", t(WO_REASON_KEY[order.cancelReason]))}</p>

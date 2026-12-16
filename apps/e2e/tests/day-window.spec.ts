@@ -6,8 +6,11 @@
  */
 import { expect, test } from "@playwright/test";
 import {
+  acknowledgeSuccess,
   commitAdmin,
+  confirmAlert,
   deleteWrite,
+  getDoc,
   karachiDateKey,
   newSession,
   orderSheet,
@@ -111,5 +114,84 @@ test("staff's own order and expense from yesterday are locked for staff; owner c
     await owner.context.close();
   } finally {
     await commitAdmin(paths.map((p) => deleteWrite(p)));
+  }
+});
+
+test("payment of an old order (40 days): the owner changes the method from the Payment row, paid or still pending; staff can't", async ({
+  browser,
+}) => {
+  test.setTimeout(180_000);
+  const staff = await staffToken();
+  const day = shiftDateKey(karachiDateKey(), -40);
+  const run = tag("old-pay");
+  const ids = { paid: `${run}-paid`, pending: `${run}-pending` };
+  const write = (id: string, extra: Record<string, unknown>) =>
+    updateWrite(
+      `orders/${id}`,
+      {
+        clientId: id,
+        branchId: "main",
+        branchName: "Brovo Bites — Main",
+        orderNumber: 9_000_000 + Math.floor(Math.random() * 900_000),
+        orderType: "pickup",
+        customerName: id,
+        items: [{ productId: "WUqxiFi9NxKtBWeZ0Rx0", productName: "Special Sandwich", unitPrice: 500, qty: 1, lineTotal: 500 }],
+        subtotal: 500,
+        total: 500,
+        status: "completed",
+        createdBy: staff.uid,
+        createdByName: "E2E Staff",
+        createdByEmail: "e2e.staff@bravobites.test",
+        createdAt: new Date(`${day}T15:00:00+05:00`).toISOString(),
+        ...extra,
+      },
+      { serverTime: ["syncedAtServer"], exists: false },
+    );
+  const seeded = await commitAdmin([
+    write(ids.paid, { paymentMethod: "cash" }),
+    write(ids.pending, { paymentMethod: "cash", paymentStatus: "pending" }),
+  ]);
+  expect(seeded.status, seeded.body).toBe(200);
+  const field = async (id: string, k: string) => (await getDoc(`orders/${id}`))?.data[k];
+
+  try {
+    const { context, page } = await newSession(browser, "owner");
+    await page.goto("/admin/orders");
+    await page.locator(".admin-filter-panel select").first().selectOption("all");
+    const sheet = orderSheet(page);
+    for (const id of [ids.paid, ids.pending]) {
+      const card = page.getByRole("button").filter({ hasText: id });
+      await expect(card.first()).toBeVisible({ timeout: 30_000 });
+      await card.first().click();
+      await expect(sheet.getByTestId("order-pay-method")).toHaveText("Cash");
+      await sheet.getByTestId("order-pay-change").click();
+      const options = sheet.getByTestId("order-pay-options");
+      await expect(options).toBeInViewport();
+      if (id === ids.paid && process.env.E2E_SHOTS_DIR) await page.screenshot({ path: `${process.env.E2E_SHOTS_DIR}/pay-7-admin-old.png` });
+      await options.getByRole("button", { name: "Online", exact: true }).click();
+      await expect(sheet.getByTestId("order-pay-method")).toHaveText("Online");
+      await sheet.getByRole("button", { name: "Save changes" }).click();
+      await confirmAlert(page, "Save order changes?");
+      await acknowledgeSuccess(page, "Order updated");
+      await expect.poll(() => field(id, "paymentMethod"), { timeout: 60_000 }).toBe("digital");
+      expect(await field(id, "total")).toBe(500);
+      // Only the method: paid stays paid, pending stays pending.
+      expect(await field(id, "paymentStatus")).toBe(id === ids.pending ? "pending" : undefined);
+      if (await sheet.isVisible()) await sheet.locator("header").getByRole("button", { name: "Close" }).click();
+      await expect(sheet).toBeHidden();
+    }
+    await context.close();
+
+    const s = await newSession(browser, "staff");
+    await s.page.goto("/admin/orders");
+    await s.page.locator(".admin-filter-panel select").first().selectOption("all");
+    const old = s.page.getByRole("button").filter({ hasText: ids.paid });
+    await expect(old.first()).toBeVisible({ timeout: 30_000 });
+    await old.first().click();
+    await expect(orderSheet(s.page).getByTestId("order-pay-method")).toHaveText("Online");
+    await expect(orderSheet(s.page).getByTestId("order-pay-change")).toHaveCount(0);
+    await s.context.close();
+  } finally {
+    await commitAdmin(Object.values(ids).map((id) => deleteWrite(`orders/${id}`)));
   }
 });

@@ -2762,13 +2762,159 @@ html[lang="ur"] .landing .wo-field-help {
   color: var(--bb-red-500);
 }
 
-/* Over Place order: how to pay + what happens next (and the notifications heads-up). */
+/* Over Place order, one line: the chosen way to pay (and the notifications heads-up). */
 .landing .wo-cta-note {
   margin: 0;
   font-size: 0.75rem;
   line-height: 1.4;
   text-align: center;
   color: var(--bb-muted-on-dark);
+}
+
+/* Payment (PayOnline): the account rows, shown when EasyPaisa is chosen. */
+.landing .wo-pay-card {
+  border: 1px solid var(--bb-line-on-dark);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--bb-cream-100) 4%, var(--bb-brown-900));
+}
+
+.landing .wo-pay-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-height: 52px;
+  padding: 0.45rem 0.5rem 0.45rem 0.7rem;
+}
+
+html[dir="rtl"] .landing .wo-pay-row {
+  padding: 0.45rem 0.7rem 0.45rem 0.5rem;
+}
+
+.landing .wo-pay-row + .wo-pay-row {
+  border-top: 1px solid var(--bb-line-on-dark);
+}
+
+.landing .wo-pay-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  color: var(--bb-mustard-400);
+}
+
+.landing .wo-pay-icon.is-wa {
+  color: #25d366;
+}
+
+.landing .wo-pay-text {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  justify-items: start;
+}
+
+.landing .wo-pay-sub {
+  color: var(--bb-muted-on-dark);
+  font-size: 0.75rem;
+  line-height: 1.35;
+}
+
+.landing .wo-pay-number {
+  color: var(--bb-cream-100);
+  font-size: 0.9375rem;
+  font-weight: 700;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  user-select: all;
+}
+
+.landing .wo-pay-btn {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  min-width: 84px;
+  min-height: 40px;
+  padding: 0 0.6rem;
+  border: 1px solid var(--landing-cream-24);
+  border-radius: var(--bb-radius-pill);
+  background: var(--landing-cream-08);
+  color: var(--bb-cream-100);
+  font-size: 0.8125rem;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.landing .wo-pay-btn.is-wa {
+  border-color: color-mix(in srgb, #25d366 60%, transparent);
+}
+
+.landing .wo-pay-btn:hover {
+  background: var(--landing-cream-14);
+}
+
+.landing .wo-segment + .wo-pay-card,
+.landing .wo-pay-line + .wo-pay-card {
+  margin-top: 0.7rem;
+}
+
+.landing .wo-checkout .wo-pay-hint,
+.landing .wo-card .wo-pay-hint {
+  margin: 0.55rem 0 0;
+  color: var(--bb-muted-on-dark);
+  font-size: 0.8125rem;
+  line-height: 1.45;
+}
+
+.landing .wo-card .wo-pay-hint.is-lead {
+  margin: -0.25rem 0 0.7rem;
+}
+
+/* Text button with a finger-sized hit area that doesn't grow its line. */
+.landing .wo-pay-change {
+  margin: -0.75rem -0.35rem;
+  padding: 0.75rem 0.35rem;
+  border: 0;
+  background: none;
+  color: var(--bb-mustard-400);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.landing .wo-pay-change:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* Order page: EasyPaisa still to send (first card), and the payment line under the bill. */
+.landing .wo-card.wo-pay-due {
+  border-color: color-mix(in srgb, var(--bb-mustard-500) 55%, transparent);
+}
+
+.landing .wo-card .wo-pay-foot {
+  margin-top: 0.9rem;
+  padding-top: 0.8rem;
+  border-top: 1px solid var(--landing-cream-14);
+  font-size: 0.875rem;
+}
+
+.landing .wo-pay-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem 0.55rem;
+}
+
+.landing .wo-pay-way {
+  flex: 1;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.landing .wo-pay-line.is-paid {
+  color: #6ee7a0;
+  font-weight: 700;
 }
 
 @media (prefers-reduced-motion: reduce) {

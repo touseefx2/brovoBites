@@ -162,6 +162,13 @@ describe("applyVisit", () => {
     const c = applyVisit(noteOnly, { key, name: "Ali", total: 200, at: "2026-11-25T10:00:00Z" });
     expect(c).toMatchObject({ name: "Ali", orderCount: 1, firstOrderAt: "2026-11-25T10:00:00Z", lastOrderAt: "2026-11-25T10:00:00Z", note: "gate 2" });
   });
+  it("a website visit adds to webOrderCount; unknown on the saved customer stays unknown", () => {
+    const v = { key, name: "Ali", total: 100, at: "2026-11-25T10:00:00Z" };
+    const web = applyVisit(null, { ...v, web: true });
+    expect(web).toMatchObject({ orderCount: 1, webOrderCount: 1 });
+    expect(applyVisit(web, v)).toMatchObject({ orderCount: 2, webOrderCount: 1 });
+    expect(applyVisit(C(key, "Ali", { orderCount: 3 }), { ...v, web: true }).webOrderCount).toBeUndefined();
+  });
   it("pushRecent caps the list", () => {
     expect(pushRecent(["a", "b", "c"], "B", 2)).toEqual(["B", "a"]);
   });
@@ -182,6 +189,7 @@ describe("statsFromOrders", () => {
       // The cancelled sale's spelling ("house 1", newer than "House 1") still counts for the address.
       addresses: ["House 2", "house 1"],
       orderCount: 3,
+      webOrderCount: 0,
       totalSpent: 800,
       firstOrderAt: "2026-11-21T10:00:00Z",
       lastOrderAt: "2026-11-23T10:00:00Z",
@@ -197,6 +205,26 @@ describe("statsFromOrders", () => {
         { value: "house 1", at: "2026-11-22T10:00:00Z", by: "counter" },
       ],
     });
+  });
+  it("a pickup after a delivery keeps the saved address (a pickup has none to give)", () => {
+    const s = statsFromOrders([
+      o("web_1", "2026-11-21T10:00:00Z", { customerName: "Ali", deliveryAddress: "House 1" }),
+      o("web_2", "2026-11-22T10:00:00Z", { customerName: "Ali" }),
+    ]);
+    expect(s).toMatchObject({ addresses: ["House 1"], orderCount: 2, webOrderCount: 2 });
+    expect(s!.addressLog).toEqual([{ value: "House 1", at: "2026-11-21T10:00:00Z", by: "web" }]);
+    // The POS's own copy, before the cloud has counted it.
+    const first = applyVisit(null, { key: "03001234567", name: "Ali", address: "House 1", total: 100, at: "2026-11-21T10:00:00Z" });
+    expect(applyVisit(first, { key: "03001234567", name: "Ali", total: 100, at: "2026-11-22T10:00:00Z" }).addresses).toEqual(["House 1"]);
+  });
+  it("website orders are counted apart (cancelled ones not)", () => {
+    const s = statsFromOrders([
+      o("web_1", "2026-11-21T10:00:00Z"),
+      o("web_2", "2026-11-22T10:00:00Z"),
+      o("web_3", "2026-11-23T10:00:00Z", { status: "cancelled" }),
+      o("c", "2026-11-24T10:00:00Z"),
+    ]);
+    expect(s).toMatchObject({ orderCount: 3, webOrderCount: 2 });
   });
   it("a sale cancelled after Confirm keeps its name and address as the latest (counts and spend drop it)", () => {
     const s = statsFromOrders([

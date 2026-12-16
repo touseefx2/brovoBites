@@ -23,7 +23,7 @@
  * AudioContext is resumed on the first one; `soundLocked` = show "Sound is off".
  */
 import { useCallback, useEffect, useRef, useState } from "react";
-import { webOrderRef, type WebOrder } from "@bravobites/domain";
+import { type WebOrder } from "@bravobites/domain";
 import { useLocale } from "@/i18n/locale-context";
 import { holdAppUpdate } from "@/lib/app-update";
 import {
@@ -47,7 +47,7 @@ const TITLE_PREFIX = /^\(\d+\)\s/;
 const RANG_KEY = "bravobites.wo-rang.v1";
 const RANG_KEEP_MS = 5 * 60_000;
 /** About the clip's length: a confirmation ring doesn't start over a ring still playing. */
-const RING_BUSY_MS = 4_000;
+const RING_BUSY_MS = 5_000;
 
 /**
  * Claim the sound for these events (order ids, "c:<id>" for a cancel): true if
@@ -268,7 +268,7 @@ export function useWebOrderAlert(
     // Like orders: a cancel seen while sound was locked is said once it unlocks (until OK).
     // Several at once: one voice line (the newest), not a pile-up.
     const due = takeDueRings(ids, rungCancels.current, canPlayAlert());
-    if (due.length > 0 && claimRing(due.map((id) => `c:${id}`))) playCustomerCancelSound(webOrderRef(due[0]!));
+    if (due.length > 0 && claimRing(due.map((id) => `c:${id}`))) playCustomerCancelSound();
     if (fresh.length > 0 && posInBackground()) {
       for (const o of list) {
         if (fresh.includes(o.id)) showWebOrderNotification({ ...o, id: `cancel-${o.id}` }, cancelText.current, () => onOpenRef.current?.());

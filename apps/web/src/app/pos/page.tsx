@@ -22,6 +22,7 @@ import {
   orderRefundableAmount,
   partText,
   applyVisit,
+  isWebSale,
   formatPhone,
   phoneKey,
   removeFromCart,
@@ -1281,6 +1282,7 @@ function PosApp() {
             address: o ? o.deliveryAddress : q.deliveryAddress,
             total: o ? o.total : q.total,
             at: q.createdAt,
+            web: isWebSale({ id: q.clientId }),
             inCloud,
           });
         }

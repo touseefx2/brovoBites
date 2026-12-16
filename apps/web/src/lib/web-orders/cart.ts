@@ -17,6 +17,7 @@ import {
   type DealPick,
   type Product,
   type WebOrderLineInput,
+  type WebOrderPayBy,
   type WebOrderType,
 } from "@bravobites/domain";
 import { choiceOptionAvailable } from "./deal-choices";
@@ -543,6 +544,7 @@ export interface WebCheckoutDraft {
   phone: string;
   address: string;
   note: string;
+  payBy?: WebOrderPayBy;
   /** The name + number fields were open (not the "Ordering as" card). */
   contactOpen: boolean;
   /** The saved number this draft started from ("" = none): a different one now → the draft is old. */
@@ -578,6 +580,7 @@ export function readCheckoutDraft(): WebCheckoutDraft | null {
       phone: str(d.phone, 32),
       address: str(d.address, WEB_ORDER_LIMITS.addressMax),
       note: str(d.note, WEB_ORDER_LIMITS.noteMax),
+      payBy: d.payBy === "easypaisa" ? "easypaisa" : "cash",
       contactOpen: d.contactOpen === true,
       basePhone: str(d.basePhone, 32),
     };

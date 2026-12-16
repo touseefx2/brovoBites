@@ -6,6 +6,7 @@ import type {
   WebOrderBillLine,
   WebOrderDeliveryPay,
   WebOrderLineInput,
+  WebOrderPayBy,
   WebOrderPublicStatus,
   WebOrderType,
 } from "@bravobites/domain";
@@ -27,6 +28,8 @@ export interface PlaceWebOrderBody {
   phone: string;
   address?: string;
   note?: string;
+  /** Only sent for EasyPaisa; absent = cash. */
+  payBy?: WebOrderPayBy;
   lines: WebOrderLineInput[];
   /** Total the customer saw (without delivery). Different on the server → 409 price_changed. */
   expectedTotal: number;
@@ -100,6 +103,10 @@ export interface PublicWebOrderView {
   /** Money off the counter gave on the sale (after Confirm); only when > 0. */
   discountAmount?: number;
   deliveryPay?: WebOrderDeliveryPay;
+  /** The customer's choice; once the sale exists: the sale's method (the counter may have changed it). */
+  payBy: WebOrderPayBy;
+  /** The sale is marked paid at the counter. */
+  paid?: boolean;
   /** Final bill (confirmed). */
   confirmedTotal?: number;
   /** Receipt number (confirmed + synced). */

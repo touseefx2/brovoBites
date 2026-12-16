@@ -120,6 +120,7 @@ export function statsDoc(key: string, data: DocumentData | undefined, stats: Cus
     addressHistory: stats.addressLog,
     addresses: stats.addresses,
     orderCount: stats.orderCount,
+    webOrderCount: stats.webOrderCount,
     totalSpent: stats.totalSpent,
     firstOrderAt: stats.firstOrderAt,
     lastOrderAt: stats.lastOrderAt,
@@ -143,7 +144,7 @@ function plan(key: string, data: DocumentData | undefined, stats: CustomerStats 
     if (str(data.note) || data.nameLocked || ownerNamesOf(data).length > 0 || ((data.altPhones as unknown[] | undefined)?.length ?? 0) > 0) {
       return data.orderCount === 0 && data.totalSpent === 0
         ? { op: "none" }
-        : { op: "set", fields: { orderCount: 0, totalSpent: 0 } };
+        : { op: "set", fields: { orderCount: 0, webOrderCount: 0, totalSpent: 0 } };
     }
     return { op: "delete" };
   }
@@ -539,6 +540,7 @@ export async function addCustomer(
       otherNames: [],
       addresses: [],
       orderCount: 0,
+      webOrderCount: 0,
       totalSpent: 0,
       firstOrderAt: "",
       lastOrderAt: "",

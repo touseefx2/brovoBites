@@ -287,6 +287,7 @@ export {
 export {
   type WebOrder,
   type WebOrderStatus,
+  type WebOrderPayBy,
   type WebOrderType,
   type WebOrderFulfilment,
   type WebOrderCancelReason,
