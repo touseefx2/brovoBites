@@ -29,9 +29,10 @@ import {
   firstMissing,
   lineMissing,
   menuById,
-  selectOnly,
   setPickQty,
+  slotsOf,
   startPicks,
+  withSlots,
 } from "./deal-choices";
 
 /* A tiny localStorage, so the cart actions run in node (the cart is read once, then kept). */
@@ -41,7 +42,15 @@ const store = new Map<string, string>();
   setItem: (k: string, v: string) => void store.set(k, v),
   removeItem: (k: string) => void store.delete(k),
 };
-const stored = (): WebCartItem[] => JSON.parse(store.get("bravobites.web-cart.v1") ?? "[]") as WebCartItem[];
+/* …and a sessionStorage: the basket lives there (this visit only). */
+const session = new Map<string, string>();
+(globalThis as { sessionStorage?: unknown }).sessionStorage = {
+  getItem: (k: string) => session.get(k) ?? null,
+  setItem: (k: string, v: string) => void session.set(k, v),
+  removeItem: (k: string) => void session.delete(k),
+};
+const stored = (): WebCartItem[] =>
+  (JSON.parse(session.get("bravobites.web-basket.v2") ?? "{}") as { items?: WebCartItem[] }).items ?? [];
 
 const base = {
   branchId: "main",
@@ -125,7 +134,7 @@ describe("dealChoicePlan", () => {
     assert.deepEqual(lineMissing(plan, picks), []);
     // One-item group: a tap replaces the pick.
     const single = dealChoicePlan(deal, menuById(menu));
-    const p1 = selectOnly([pick("cola")], single.ask[0], options[2]);
+    const p1 = withSlots([pick("cola")], single.ask[0]!, [options[2]!]);
     assert.deepEqual(p1, [pick("water")]);
   });
 });
@@ -280,5 +289,35 @@ describe("priceCart with picks", () => {
 
   it("normPicks orders and merges", () => {
     assert.deepEqual(normPicks([pick("fizz"), pick("cola"), pick("cola"), { part: 0, productId: "x", qty: 0 }]), [pick("cola", 2), pick("fizz")]);
+  });
+});
+
+describe("one pick per piece", () => {
+  const two: Product = { ...deal, id: "two", dealItems: [{ label: "Chilled Drinks", qty: 2, choices: options }] };
+  const [g] = dealChoicePlan(two, menuById([cola, fizz, water])).ask;
+  it("two drinks are two questions; the same one twice is one pick of 2", () => {
+    assert.deepEqual(slotsOf([], g!), [null, null]);
+    const mixed = withSlots([], g!, [options[1]!, options[0]!]);
+    assert.deepEqual(mixed.map((p) => [p.productId, p.qty]), [["cola", 1], ["fizz", 1]]);
+    const same = withSlots(mixed, g!, [options[1]!, options[1]!]);
+    assert.deepEqual(same.map((p) => [p.productId, p.qty]), [["fizz", 2]]);
+    assert.deepEqual(slotsOf(same, g!).map((o) => o?.productId), ["fizz", "fizz"]);
+  });
+  it("one of two picked: the deal is still to finish", () => {
+    const half = withSlots([], g!, [options[2]!, null]);
+    assert.equal(firstMissing(dealChoicePlan(two, menuById([cola, fizz, water])), half)?.label, "Chilled Drinks");
+    assert.deepEqual(slotsOf(half, g!).map((o) => o?.productId ?? null), ["water", null]);
+  });
+});
+
+describe("the basket is this visit's", () => {
+  it("is never kept in localStorage, and carries when it was last open", () => {
+    clearCart();
+    addCartLine({ productId: deal.id, picks: [pick("cola")] });
+    assert.equal([...store.keys()].some((k) => k.includes("cart") || k.includes("basket")), false);
+    const saved = JSON.parse(session.get("bravobites.web-basket.v2")!) as { at: number };
+    assert.ok(Math.abs(Date.now() - saved.at) < 5_000);
+    clearCart();
+    assert.equal(session.has("bravobites.web-basket.v2"), false);
   });
 });

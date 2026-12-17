@@ -150,6 +150,36 @@ export function DealChoiceSheet({
     });
   }
 
+  /**
+   * One more of this option. The group already full ("2 of 2"): one comes off
+   * another option first (the one with the most), so a pick is changed with one
+   * tap — never blocked. Stock is only shown, it never stops a pick.
+   */
+  function addOne(g: (typeof groups)[number], o: OptionRef) {
+    setCounts((m) => {
+      const next = new Map(m);
+      const key = optKey(g.part, o);
+      const total = g.options.reduce((s, x) => s + (next.get(optKey(g.part, x)) ?? 0), 0);
+      if (total >= g.qty) {
+        let from: string | null = null;
+        let most = 0;
+        for (const x of g.options) {
+          const k = optKey(g.part, x);
+          const n = next.get(k) ?? 0;
+          if (k !== key && n >= most && n > 0) {
+            from = k;
+            most = n;
+          }
+        }
+        if (!from) return m; // all of the group is this option already
+        if (most > 1) next.set(from, most - 1);
+        else next.delete(from);
+      }
+      next.set(key, (next.get(key) ?? 0) + 1);
+      return next;
+    });
+  }
+
   /** qty 1: this option and none other. */
   function selectOnly(g: (typeof groups)[number], o: OptionRef) {
     setCounts((m) => {
@@ -234,7 +264,24 @@ export function DealChoiceSheet({
                     )}
                   </span>
                 </div>
-                <div className="pos-choice-grid">
+                {g.qty > 1 && total > 0 ? (
+                  // "2 picks": say in words what is picked, so nobody has to read the steppers.
+                  <p className="pos-choice-picked" data-testid="deal-choice-picked">
+                    <span className="pos-choice-picked-label">{t("dealChooseSelected")}</span>{" "}
+                    {g.options
+                      .map((o) => ({ o, n: counts.get(optKey(g.part, o)) ?? 0 }))
+                      .filter((x) => x.n > 0)
+                      .map(({ o, n }, i) => (
+                        <span key={optKey(g.part, o)}>
+                          {i > 0 ? " · " : ""}
+                          <bdi className="pos-choice-picked-item">
+                            {n}× {o.label}
+                          </bdi>
+                        </span>
+                      ))}
+                  </p>
+                ) : null}
+                <div className={`pos-choice-grid${full ? " is-full" : ""}`}>
                   {g.options.map((o) => {
                     const n = counts.get(optKey(g.part, o)) ?? 0;
                     const media = imageOf ? (
@@ -268,13 +315,18 @@ export function DealChoiceSheet({
                         <button
                           type="button"
                           className="pos-choice-opt-tap"
-                          disabled={full}
-                          onClick={() => setCount(g.part, o, n + 1)}
+                          disabled={n >= g.qty}
+                          onClick={() => addOne(g, o)}
                         >
                           {media}
                           <span className="pos-choice-label">{o.label}</span>
                           {badge(o)}
                         </button>
+                        {n > 0 ? (
+                          <span className="pos-choice-check is-count" dir="ltr" aria-hidden>
+                            {n}×
+                          </span>
+                        ) : null}
                         <div className="pos-qty is-big" dir="ltr">
                           <button
                             type="button"
@@ -290,8 +342,8 @@ export function DealChoiceSheet({
                             type="button"
                             className="pos-qty-btn is-plus"
                             aria-label={`+ ${o.label}`}
-                            disabled={full}
-                            onClick={() => setCount(g.part, o, n + 1)}
+                            disabled={n >= g.qty}
+                            onClick={() => addOne(g, o)}
                           >
                             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" aria-hidden><path d="M12 5v14M5 12h14" /></svg>
                           </button>

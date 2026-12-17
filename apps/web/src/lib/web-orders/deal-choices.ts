@@ -6,7 +6,6 @@
  */
 import {
   dealChoiceGroups,
-  isChoicePart,
   type DealChoiceGroup,
   type DealChoiceOption,
   type DealLineItem,
@@ -79,11 +78,6 @@ export function setPickQty(picks: readonly DealPick[], part: number, o: DealChoi
   return [...rest, { part, productId: o.productId, ...(o.variationId ? { variationId: o.variationId } : {}), qty }];
 }
 
-/** A one-item group: this option replaces whatever was picked. */
-export function selectOnly(picks: readonly DealPick[], g: DealChoiceGroup, o: DealChoiceOption): DealPick[] {
-  return [...picks.filter((p) => p.part !== g.part), { part: g.part, productId: o.productId, ...(o.variationId ? { variationId: o.variationId } : {}), qty: g.qty }];
-}
-
 /**
  * The starting picks for the sheet: the line's own picks that still fit (an
  * option gone from the menu is dropped, a group over its count is reset),
@@ -109,6 +103,35 @@ export function startPicks(plan: DealChoicePlan, current: readonly DealPick[] | 
   }
   return out;
 }
+
+/* ── One pick per piece ("2× Chilled Drinks" asks twice) ─────────────── */
+
+/** A choice with more pieces than this keeps − n + per option (12 separate questions help nobody). */
+export const MAX_SLOTS = 4;
+
+export const isSlotGroup = (g: Pick<DealChoiceGroup, "qty">): boolean => g.qty <= MAX_SLOTS;
+
+export type PickSlots = (DealChoiceOption | null)[];
+
+/** The group's picks laid out one per piece, in option order; the rest still to pick. */
+export function slotsOf(picks: readonly DealPick[], g: DealChoiceGroup): PickSlots {
+  const out: PickSlots = [];
+  for (const o of g.options) for (let n = pickedQty(picks, g.part, o); n > 0 && out.length < g.qty; n--) out.push(o);
+  while (out.length < g.qty) out.push(null);
+  return out;
+}
+
+/** Back to picks: the same option twice = one pick of 2. */
+export function withSlots(picks: readonly DealPick[], g: DealChoiceGroup, slots: PickSlots): DealPick[] {
+  let out = picks.filter((p) => p.part !== g.part);
+  for (const o of g.options) {
+    const n = slots.filter((s) => s && sameOption(s, o)).length;
+    if (n > 0) out = setPickQty(out, g.part, o, n);
+  }
+  return out;
+}
+
+export const isSlotOption = (s: DealChoiceOption | null, o: DealChoiceOption): boolean => s !== null && sameOption(s, o);
 
 /** The first asked group not yet picked in full (null: ready to add). */
 export function firstMissing(plan: DealChoicePlan, picks: readonly DealPick[]): DealChoiceGroup | null {

@@ -2068,7 +2068,7 @@ test.describe("web orders", () => {
       await seeded.context.addInitScript(
         (items) => {
           try {
-            localStorage.setItem("bravobites.web-cart.v1", JSON.stringify(items));
+            sessionStorage.setItem("bravobites.web-basket.v2", JSON.stringify({ at: Date.now(), items }));
           } catch {
             /* no storage */
           }
@@ -2235,7 +2235,7 @@ test.describe("web orders", () => {
       await expect(soon).toContainText(/\d+ min left/);
       await expect(strip).toHaveCount(0);
       const b = basket(page);
-      // The basket from (b) is kept (localStorage); fill it if this page lost it.
+      // The basket from (b) is kept (sessionStorage, same tab); fill it if this page lost it.
       if ((await b.getAttribute("data-count")) === "0") await addToCart(page, SIMPLE);
       await expect(b).not.toHaveAttribute("data-count", "0");
       await soon.scrollIntoViewIfNeeded();

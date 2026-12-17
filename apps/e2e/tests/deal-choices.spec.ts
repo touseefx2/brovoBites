@@ -73,7 +73,7 @@ async function seedStock(
 }
 
 /** A new deal: a burger (text only) + one "Chilled Drink" picked from Soft Drink (Half Litre) / Water. */
-async function seedDeal(name: string, softId: string, waterId: string): Promise<string> {
+async function seedDeal(name: string, softId: string, waterId: string, drinks = 1): Promise<string> {
   const [like] = await queryDocs("products", { name: SAME_CATEGORY_AS });
   expect(like, `${SAME_CATEGORY_AS} is in the seeded menu`).toBeTruthy();
   const id = tag("deal-choice");
@@ -91,7 +91,7 @@ async function seedDeal(name: string, softId: string, waterId: string): Promise<
           { label: "E2E Burger", qty: 1, noStock: true },
           {
             label: "Chilled Drink",
-            qty: 1,
+            qty: drinks,
             choices: [
               { productId: softId, variationId: SOFT_SIZE.id, label: SOFT_OPTION },
               { productId: waterId, label: WATER },
@@ -202,13 +202,13 @@ test.describe("deal choices", () => {
     }
   });
 
-  test("website: the customer picks a Half Litre soft drink → the POS confirms → only that size comes off stock", async ({ browser }) => {
+  test("website: a deal with 2 drinks asks twice (Half Litre + Water), the basket lasts for this visit only → tracking page → the POS confirms → both come off stock", async ({ browser }) => {
     test.setTimeout(360_000);
     const owner = await ownerToken();
     const softId = await productId(SOFT);
     const waterId = await productId(WATER);
     const DEAL = `E2E Web Drink Deal ${tag("w").slice(-5)}`;
-    const dealPath = await seedDeal(DEAL, softId, waterId);
+    const dealPath = await seedDeal(DEAL, softId, waterId, 2);
     const softInv = await seedStock(owner, softId, SOFT, 10, SOFT_SIZE);
     const waterInv = await seedStock(owner, waterId, WATER, 10);
     const cleanup = [dealPath, softInv, waterInv];
@@ -248,11 +248,19 @@ test.describe("deal choices", () => {
       await expect(confirm).toBeVisible();
       await expect(confirm).toHaveAttribute("aria-disabled", "true");
       await expect(confirm).toContainText("Choose Chilled Drink");
+      // A forced tap skips the wait for the sheet's rise: let it settle first (else it lands on the backdrop).
+      await page.locator(".wo-choice-sheet").evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished)));
       await confirm.click({ force: true });
       await expect(page.getByTestId("wo-choice-hint")).toHaveText("Choose Chilled Drink first");
       await expect(confirm).toBeVisible();
       await expect(page.getByTestId("wo-basket")).toHaveAttribute("data-count", "0");
-      await page.getByRole("radio", { name: re("Half Litre") }).click();
+      // Two drinks = two questions, nothing copied from the first to the second.
+      const slots = page.getByTestId("wo-choice-slot");
+      await expect(slots).toHaveCount(2);
+      await slots.nth(0).getByRole("radio", { name: re("Half Litre") }).click();
+      await expect(confirm).toHaveAttribute("aria-disabled", "true");
+      await expect(slots.nth(1).getByRole("radio", { checked: true })).toHaveCount(0);
+      await slots.nth(1).getByRole("radio", { name: re(WATER) }).click();
       await expect(page.getByTestId("wo-choice-hint")).toHaveText("");
       await expect(confirm).toBeEnabled();
       await confirm.click();
@@ -264,7 +272,14 @@ test.describe("deal choices", () => {
       const cardStepper = page.getByRole("group", { name: DEAL, exact: true }).first();
       await cardStepper.getByRole("button", { name: `One more ${DEAL}`, exact: true }).click();
       await expect(confirm).toBeVisible();
-      await expect(page.getByRole("radio", { name: re("Half Litre") })).toHaveAttribute("aria-checked", "true");
+      // Both picks shown folded (one line each, "Change" opens the tiles again).
+      await expect(slots.nth(0)).toHaveAttribute("data-picked", softId);
+      await expect(slots.nth(0)).toContainText("Half Litre");
+      await expect(slots.nth(1)).toHaveAttribute("data-picked", waterId);
+      await slots.nth(1).getByRole("button", { name: /^Change/ }).click();
+      await expect(slots.nth(1).getByRole("radio", { name: re(WATER) })).toHaveAttribute("aria-checked", "true");
+      await slots.nth(1).getByRole("radio", { name: re(WATER) }).click();
+      await expect(slots.nth(1)).toHaveAttribute("data-picked", waterId);
       await expect(confirm).not.toHaveAttribute("aria-disabled", "true");
       await confirm.click();
       await expect(confirm).toBeHidden();
@@ -273,10 +288,19 @@ test.describe("deal choices", () => {
       await cardStepper.getByRole("button", { name: `One less ${DEAL}`, exact: true }).click();
       await expect(page.getByTestId("wo-basket-count")).toHaveText("1");
 
+      // A reload keeps the basket; a new tab (the old one closed) starts empty.
+      await page.reload();
+      await expect(page.getByTestId("wo-basket-count")).toHaveText("1", { timeout: 15_000 });
+      const fresh = await cust.newPage();
+      await fresh.goto("/");
+      await expect(fresh.getByTestId("wo-basket")).toHaveAttribute("data-count", "0");
+      await fresh.close();
+
       await page.getByTestId("wo-basket").click();
       const sheet = page.getByRole("dialog", { name: "Your order" });
       await expect(sheet).toBeVisible();
       await expect(sheet).toContainText(SOFT_OPTION);
+      await expect(sheet).toContainText(WATER);
       await sheet.getByTestId("wo-continue").click();
       await sheet.getByRole("radio", { name: "Pickup", exact: true }).click();
       const change = sheet.getByTestId("wo-contact-change");
@@ -290,6 +314,8 @@ test.describe("deal choices", () => {
       await page.waitForURL(/\/orders\/[A-Za-z0-9-]{16,40}$/, { timeout: 30_000 });
       const id = decodeURIComponent(new URL(page.url()).pathname.split("/").pop()!);
       cleanup.push(`webOrders/${id}`);
+      // Straight to this order's own page, with its status.
+      await expect(page.locator(".wo-status-chip").first()).toBeVisible({ timeout: 30_000 });
       const web = await getDoc(`webOrders/${id}`);
       expect(JSON.stringify(web?.data.lines)).toContain(`"choiceOf":"Chilled Drink"`);
       expect(JSON.stringify(web?.data.lines)).toContain(softId);
@@ -311,6 +337,33 @@ test.describe("deal choices", () => {
       const confirmDlg = posP.getByTestId("web-order-confirm");
       await expect(confirmDlg).toBeVisible();
       await expect(confirmDlg).toContainText(SOFT_OPTION);
+      // Before Confirm the counter changes the customer's Water to a second Half Litre (no Edit order needed).
+      const shots = process.env.E2E_SHOTS_DIR;
+      if (shots) {
+        await confirmDlg.screenshot({ path: `${shots}/pos-pick-change-light.png` });
+        await posP.evaluate(() => document.documentElement.setAttribute("data-pos-theme", "dark"));
+        await confirmDlg.screenshot({ path: `${shots}/pos-pick-change-dark.png` });
+        await posP.evaluate(() => document.documentElement.setAttribute("data-pos-theme", "light"));
+      }
+      await confirmDlg.getByRole("button", { name: "Change Chilled Drink", exact: true }).click();
+      const choose = posP.getByRole("dialog", { name: DEAL });
+      await expect(choose).toBeVisible();
+      // Already 2 of 2: one tap on "+" swaps (the Water comes off by itself), never blocked.
+      await expect(choose.getByRole("button", { name: `+ ${SOFT_OPTION}`, exact: true })).toBeEnabled();
+      await expect(choose.getByTestId("deal-choice-picked")).toContainText(`1× ${SOFT_OPTION}`);
+      await expect(choose.getByTestId("deal-choice-picked")).toContainText(`1× ${WATER}`);
+      if (shots) await choose.screenshot({ path: `${shots}/pos-sheet-before.png` });
+      await choose.getByRole("button", { name: `+ ${SOFT_OPTION}`, exact: true }).click();
+      await expect(choose.getByTestId("deal-choice-picked")).toHaveText(`Selected: 2× ${SOFT_OPTION}`);
+      if (shots) {
+        await choose.screenshot({ path: `${shots}/pos-sheet-light.png` });
+        await posP.evaluate(() => document.documentElement.setAttribute("data-pos-theme", "dark"));
+        await choose.screenshot({ path: `${shots}/pos-sheet-dark.png` });
+        await posP.evaluate(() => document.documentElement.setAttribute("data-pos-theme", "light"));
+      }
+      await choose.getByRole("button", { name: /Save/ }).click();
+      await expect(choose).toBeHidden();
+      await expect(confirmDlg.getByTestId("wo-line-pick-value").first()).toContainText(`2× ${SOFT_OPTION}`);
       await confirmDlg.getByRole("button", { name: "20 min", exact: true }).click();
       const confirmBtn = confirmDlg.getByTestId("wo-confirm");
       await expect(confirmBtn).toBeEnabled();
@@ -319,9 +372,10 @@ test.describe("deal choices", () => {
 
       const sale = await waitSynced(`orders/web_${id}`);
       cleanup.push(`stockMovements/web_${id}__${softId}__${SOFT_SIZE.id}`);
+      cleanup.push(`stockMovements/web_${id}__${waterId}`);
       const items = sale.data.items as Json[];
-      expect(items[0]!.parts).toContainEqual({ label: SOFT_OPTION, qty: 1, productId: softId, variationId: SOFT_SIZE.id, choiceOf: "Chilled Drink" });
-      await expect.poll(() => stockOf(softInv), { timeout: 45_000 }).toBe(9);
+      expect(items[0]!.parts).toContainEqual({ label: SOFT_OPTION, qty: 2, productId: softId, variationId: SOFT_SIZE.id, choiceOf: "Chilled Drink" });
+      await expect.poll(() => stockOf(softInv), { timeout: 45_000 }).toBe(8);
       expect(await stockOf(waterInv)).toBe(10);
       await context.close();
     } finally {

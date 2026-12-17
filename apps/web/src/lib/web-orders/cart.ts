@@ -1,6 +1,8 @@
 /**
- * The customer's web cart, details and "My orders" — browser only, kept in
- * localStorage so a reload / app update never loses them. A tiny external
+ * The customer's web cart, details and "My orders" — browser only. The details
+ * and My orders stay on the phone (localStorage). The basket is this visit's
+ * (sessionStorage): a reload, an app update or another page keeps it, closing
+ * the tab / browser empties it. A tiny external
  * store (useSyncExternalStore): the server snapshot is always empty, so the
  * server HTML and the hydrating render match; localStorage is read only on the
  * client, after hydration. Every storage access is wrapped (private mode,
@@ -22,7 +24,15 @@ import {
 } from "@bravobites/domain";
 import { choiceOptionAvailable } from "./deal-choices";
 
-const CART_KEY = "bravobites.web-cart.v1";
+/** { at, items } in sessionStorage: this visit's basket. */
+const CART_KEY = "bravobites.web-basket.v2";
+/** Where the basket used to be (localStorage: it came back days later). Removed on sight. */
+const OLD_CART_KEY = "bravobites.web-cart.v1";
+/**
+ * Some phones bring a closed browser's tabs back with their sessionStorage: a
+ * basket last open longer ago than this is from an earlier visit.
+ */
+export const BASKET_KEEP_MS = 30 * 60_000;
 const ATTEMPT_KEY = "bravobites.web-attempt.v1";
 const CUSTOMER_KEY = "bravobites.web-customer.v1";
 const ORDERS_KEY = "bravobites.web-orders.v1";
@@ -84,6 +94,27 @@ function writeJson(key: string, value: unknown) {
   try {
     if (value == null) localStorage.removeItem(key);
     else localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Storage blocked / full: the cart still works for this page view.
+  }
+}
+
+/** This visit's basket, or nothing: closed since, or left longer than BASKET_KEEP_MS. */
+function readBasket(now: number = Date.now()): WebCartItem[] {
+  writeJson(OLD_CART_KEY, null);
+  try {
+    const raw = JSON.parse(sessionStorage.getItem(CART_KEY) ?? "null") as { at?: unknown; items?: unknown } | null;
+    if (!raw || typeof raw.at !== "number" || now - raw.at > BASKET_KEEP_MS) return [];
+    return cleanItems(raw.items);
+  } catch {
+    return [];
+  }
+}
+
+function writeBasket(items: readonly WebCartItem[]) {
+  try {
+    if (items.length) sessionStorage.setItem(CART_KEY, JSON.stringify({ at: Date.now(), items }));
+    else sessionStorage.removeItem(CART_KEY);
   } catch {
     // Storage blocked / full: the cart still works for this page view.
   }
@@ -234,7 +265,7 @@ const listeners = new Set<() => void>();
 function load(): State {
   if (state) return state;
   state = {
-    items: cleanItems(readJson(CART_KEY)),
+    items: readBasket(),
     myOrders: cleanMyOrders(readJson(ORDERS_KEY)),
     customer: cleanCustomer(readJson(CUSTOMER_KEY)),
   };
@@ -243,26 +274,39 @@ function load(): State {
 
 function set(patch: Partial<State>) {
   state = { ...load(), ...patch };
-  if (patch.items) writeJson(CART_KEY, patch.items);
+  if (patch.items) writeBasket(patch.items);
   if (patch.myOrders) writeJson(ORDERS_KEY, patch.myOrders.length ? patch.myOrders : null);
   if ("customer" in patch) writeJson(CUSTOMER_KEY, patch.customer);
   listeners.forEach((l) => l());
 }
 
 function onStorage(e: StorageEvent) {
-  // Another tab changed the cart / orders: re-read on next snapshot.
-  if (e.key === null || e.key === CART_KEY || e.key === ORDERS_KEY || e.key === CUSTOMER_KEY) {
-    state = null;
+  // Another tab changed the orders / details: re-read on next snapshot (the basket is this tab's own).
+  if (e.key === null || e.key === ORDERS_KEY || e.key === CUSTOMER_KEY) {
+    state = state && { ...state, myOrders: cleanMyOrders(readJson(ORDERS_KEY)), customer: cleanCustomer(readJson(CUSTOMER_KEY)) };
     listeners.forEach((l) => l());
   }
 }
 
+/** Leaving (a reload, another app, a locked phone): the basket was open until now. */
+function onLeave() {
+  if (state?.items.length) writeBasket(state.items);
+}
+
 function subscribe(cb: () => void) {
   listeners.add(cb);
-  if (listeners.size === 1) window.addEventListener("storage", onStorage);
+  if (listeners.size === 1) {
+    window.addEventListener("storage", onStorage);
+    window.addEventListener("pagehide", onLeave);
+    document.addEventListener("visibilitychange", onLeave);
+  }
   return () => {
     listeners.delete(cb);
-    if (listeners.size === 0) window.removeEventListener("storage", onStorage);
+    if (listeners.size === 0) {
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("pagehide", onLeave);
+      document.removeEventListener("visibilitychange", onLeave);
+    }
   };
 }
 

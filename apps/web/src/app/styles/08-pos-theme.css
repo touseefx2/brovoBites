@@ -999,8 +999,13 @@ html[data-pos-theme="dark"] .pos-choice-stock {
   color: var(--muted);
 }
 html[data-pos-theme="dark"] .pos-choice-stock.is-out {
-  background: rgba(245, 158, 11, 0.16);
-  color: #fcd34d;
+  color: var(--muted);
+}
+html[data-pos-theme="dark"] .pos-choice-picked {
+  color: var(--muted);
+}
+html[data-pos-theme="dark"] .pos-choice-picked-item {
+  color: var(--bb-mustard-300);
 }
 html[data-pos-theme="dark"] .pos-cart-pick {
   background: var(--pd-raised);

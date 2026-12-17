@@ -1437,6 +1437,31 @@ html[data-pos-theme="dark"] .wo-disc-amount {
 .wo-line-choose:hover:not(:disabled) {
   border-color: var(--bb-mustard-500, #f0b028);
 }
+/* "Change" beside a customer's pick on the order: quiet, the pick stays the main thing. */
+.wo-line-choose.is-compact {
+  min-height: 28px;
+  padding: 0 0.6rem;
+  border-style: dashed;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.6875rem;
+  font-weight: 700;
+}
+.wo-line-choose.is-compact:hover:not(:disabled) {
+  color: var(--ink);
+}
+@media (pointer: coarse) {
+  .wo-line-choose.is-compact {
+    min-height: 40px;
+  }
+}
+html[data-pos-theme="dark"] .wo-line-choose.is-compact {
+  background: transparent;
+  color: var(--pd-faint);
+}
+html[data-pos-theme="dark"] .wo-line-choose.is-compact:hover:not(:disabled) {
+  color: var(--pd-ink-2);
+}
 .wo-line-choose.is-needed {
   border-color: #f59e0b;
   background: #fffbeb;

@@ -4182,7 +4182,201 @@ html[dir="rtl"] .landing .wo-place-maps svg {
   list-style: none;
 }
 
-/* One option: a big row (thumb, name, radio / stepper). */
+/* One piece of the deal = one question: its options as photo tiles. */
+.landing .wo-slot + .wo-slot {
+  margin-top: 0.9rem;
+}
+
+.landing .wo-slot-nth {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.1rem 0.5rem;
+  margin: 0 0 0.45rem;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  color: var(--bb-mustard-300);
+}
+
+.landing .wo-slot-nth.is-done {
+  color: var(--bb-muted-on-dark);
+}
+
+.landing .wo-slot-picked {
+  color: #c8f7da;
+}
+
+/* A picked piece, folded: thumb · "Choice 1 of 2" + name · tick · Change. */
+.landing .wo-slot.is-folded {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  min-height: 60px;
+  padding: 0.5rem 0.55rem 0.5rem 0.5rem;
+  border: 1.5px solid color-mix(in srgb, var(--bb-mustard-500) 55%, transparent);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--bb-mustard-500) 9%, transparent);
+  animation: wo-slot-fold-in 0.18s ease-out;
+}
+
+.landing .wo-slot + .wo-slot.is-folded,
+.landing .wo-slot.is-folded + .wo-slot {
+  margin-top: 0.5rem;
+}
+
+.landing .wo-slot.is-folded .wo-thumb {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  border-radius: 10px;
+}
+
+.landing .wo-slot-fold-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+  line-height: 1.25;
+}
+
+.landing .wo-slot-fold-nth {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--bb-muted-on-dark);
+}
+
+.landing .wo-slot-fold-name {
+  font-size: 0.9375rem;
+  font-weight: 700;
+  color: var(--bb-cream-100);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.landing .wo-slot-fold-tick {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--bb-mustard-500);
+  color: var(--bb-brown-950);
+}
+
+.landing button.wo-slot-change {
+  flex: none;
+  min-height: 40px;
+  padding: 0 0.85rem;
+  border: 1.5px solid var(--landing-cream-24);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--bb-mustard-300);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.landing button.wo-slot-change:hover {
+  background: var(--landing-cream-08);
+}
+
+.landing button.wo-slot-change:focus-visible {
+  outline: 2px solid var(--bb-mustard-500);
+  outline-offset: 2px;
+}
+
+@keyframes wo-slot-fold-in {
+  from {
+    opacity: 0.4;
+    transform: scale(0.98);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .landing .wo-slot.is-folded {
+    animation: none;
+  }
+}
+
+.landing .wo-tiles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+.landing .wo-tiles[data-cols="2"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.landing .wo-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.45rem;
+  min-height: 104px;
+  padding: 0.65rem 0.4rem 0.6rem;
+  border: 1.5px solid var(--landing-cream-14);
+  border-radius: 14px;
+  background: var(--landing-cream-08);
+  color: var(--bb-cream-100);
+  font: inherit;
+  text-align: center;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease;
+}
+
+.landing .wo-tile:hover {
+  background: var(--landing-cream-14);
+}
+
+.landing .wo-tile:focus-visible {
+  outline: 2px solid var(--bb-mustard-500);
+  outline-offset: 2px;
+}
+
+.landing .wo-tile.is-on {
+  border-color: var(--bb-mustard-500);
+  background: color-mix(in srgb, var(--bb-mustard-500) 14%, transparent);
+}
+
+.landing .wo-tile .wo-thumb {
+  width: 54px;
+  height: 54px;
+  border-radius: 12px;
+}
+
+.landing .wo-tile-name {
+  font-size: 0.8125rem;
+  font-weight: 700;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.landing .wo-tile-tick {
+  position: absolute;
+  top: 0.4rem;
+  inset-inline-end: 0.4rem;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid var(--landing-cream-24);
+  color: var(--bb-brown-950);
+}
+
+.landing .wo-tile.is-on .wo-tile-tick {
+  border-color: var(--bb-mustard-500);
+  background: var(--bb-mustard-500);
+}
+
+/* One option: a big row (thumb, name, stepper): many pieces. */
 .landing .wo-choice-opt {
   display: flex;
   align-items: center;
@@ -4199,19 +4393,6 @@ html[dir="rtl"] .landing .wo-place-maps svg {
   transition:
     border-color 0.15s ease,
     background-color 0.15s ease;
-}
-
-.landing button.wo-choice-opt {
-  cursor: pointer;
-}
-
-.landing button.wo-choice-opt:hover {
-  background: var(--landing-cream-14);
-}
-
-.landing .wo-choice-opt:focus-visible {
-  outline: 2px solid var(--bb-mustard-500);
-  outline-offset: 2px;
 }
 
 .landing .wo-choice-opt.is-on {
@@ -4232,24 +4413,6 @@ html[dir="rtl"] .landing .wo-place-maps svg {
   font-weight: 700;
   line-height: 1.3;
   overflow-wrap: anywhere;
-}
-
-/* The radio dot (a tick when picked). */
-.landing .wo-choice-radio {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
-  border: 2px solid var(--landing-cream-24);
-  color: var(--bb-brown-950);
-}
-
-.landing .wo-choice-opt.is-on .wo-choice-radio {
-  border-color: var(--bb-mustard-500);
-  background: var(--bb-mustard-500);
 }
 
 .landing .wo-choice-opt .wo-stepper {

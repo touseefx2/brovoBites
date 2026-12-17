@@ -2126,11 +2126,36 @@ html[data-pos-theme="dark"] .order-sheet-cust .pos-cust-trigger {
   font-weight: 700;
   color: var(--bb-muted);
 }
+/* Only a note (stock never stops a pick): quiet, so it never reads as "picked". */
 .pos-choice-stock.is-out {
-  padding: 0.1rem 0.5rem;
-  border-radius: 999px;
-  background: #fef3c7;
-  color: #92400e;
+  font-weight: 600;
+  color: var(--bb-muted);
+}
+/* "Selected: 1× Cola Next · 1× Fizzup" under a "Pick 2" heading. */
+.pos-choice-picked {
+  margin: -0.15rem 0 0.55rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--bb-muted);
+}
+.pos-choice-picked-item {
+  font-weight: 800;
+  color: var(--bb-red-700);
+}
+/* Group full: the options not in it step back (still tappable — a tap swaps). */
+.pos-choice-grid.is-full .pos-choice-opt:not(.is-active) {
+  opacity: 0.6;
+}
+.pos-choice-grid.is-full .pos-choice-opt:not(.is-active):hover {
+  opacity: 1;
+}
+.pos-choice-check.is-count {
+  width: auto;
+  min-width: 34px;
+  height: 30px;
+  padding: 0 0.5rem;
+  font-size: 0.9375rem;
+  font-weight: 900;
 }
 .pos-choice-check {
   position: absolute;

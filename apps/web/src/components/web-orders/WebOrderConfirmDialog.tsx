@@ -634,13 +634,18 @@ export function WebOrderConfirmDialog({
       parts.map((p) => ({ text: partShort(p, t("woEdPartNone")), dir: p.qty <= 0 && dir === "rtl" ? "rtl" : undefined })),
     );
   }
-  /** "Choose Chilled Drink" (amber: still to pick) / "Change Chilled Drink" — opens the full choice sheet. */
-  function chooseButton(l: CartLine, g: LinePickGroup) {
+  /**
+   * "Choose Chilled Drink" (amber: still to pick) / "Change Chilled Drink" — opens the full choice sheet.
+   * `compact`: beside the customer's pick on the order (before Confirm), just "Change".
+   */
+  function chooseButton(l: CartLine, g: LinePickGroup, compact = false) {
+    const full = (g.picked ? t("woEdChangePick") : t("dealChooseNeeded")).replace("{label}", g.label);
     return (
       <button
         type="button"
-        className={`wo-line-choose${g.picked ? "" : " is-needed"}`}
+        className={`wo-line-choose${g.picked ? "" : " is-needed"}${compact ? " is-compact" : ""}`}
         disabled={busy}
+        aria-label={compact ? full : undefined}
         data-testid="wo-line-choose"
         onClick={() => {
           setSizeFor(null);
@@ -650,7 +655,7 @@ export function WebOrderConfirmDialog({
         {g.picked ? null : (
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M12 8v5M12 16.5v.01" /><circle cx="12" cy="12" r="9" /></svg>
         )}
-        {(g.picked ? t("woEdChangePick") : t("dealChooseNeeded")).replace("{label}", g.label)}
+        {compact ? t("dealChooseChange") : full}
       </button>
     );
   }
@@ -714,7 +719,8 @@ export function WebOrderConfirmDialog({
           </div>
         );
       }
-      const button = live && g.mode !== "value" && (inEdit || !g.picked) ? chooseButton(l, g) : null;
+      // Before Confirm the counter can change the customer's pick right here (no Edit order needed).
+      const button = live && g.mode !== "value" ? chooseButton(l, g, !inEdit && g.picked) : null;
       const value = pickValue(g);
       if (!value && !button) return null;
       return (
