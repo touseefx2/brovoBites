@@ -132,10 +132,11 @@ export function useWebOrderAlert(
   }, [unlock, soundReady]);
 
   const lastRingAt = useRef(0);
-  const ring = useCallback(() => {
+  /** The tune; with `say`, the voice names those orders too ("New web order. Ref … . Ali"). */
+  const ring = useCallback((say: readonly WebOrder[] = []) => {
     if (!canPlayAlert()) return;
     lastRingAt.current = Date.now();
-    playNewOrderRingtone();
+    playNewOrderRingtone(say);
   }, []);
 
   const orders = opts.orders ?? [];
@@ -153,8 +154,11 @@ export function useWebOrderAlert(
       rung.current,
       canPlayAlert(),
     );
-    if (due.length > 0) claimRing(due);
-    else if (Date.now() - lastRingAt.current < RING_BUSY_MS) return;
+    if (due.length > 0 && claimRing(due)) {
+      ring(ordersRef.current.filter((o) => due.includes(o.id)));
+      return;
+    }
+    if (due.length === 0 && Date.now() - lastRingAt.current < RING_BUSY_MS) return;
     ring();
   }, [ring]);
 
@@ -226,7 +230,7 @@ export function useWebOrderAlert(
     // clicked yet) keeps them for its first click and leaves the claim to a tab
     // that can ring now.
     const due = takeDueRings(ids, rung.current, canPlayAlert());
-    if (due.length > 0 ? claimRing(due) : countUp) ring();
+    if (due.length > 0 ? claimRing(due) : countUp) ring(list.filter((o) => due.includes(o.id)));
 
     if (fresh.length > 0 && posInBackground()) {
       const freshSet = new Set(fresh);
@@ -268,7 +272,7 @@ export function useWebOrderAlert(
     // Like orders: a cancel seen while sound was locked is said once it unlocks (until OK).
     // Several at once: one voice line (the newest), not a pile-up.
     const due = takeDueRings(ids, rungCancels.current, canPlayAlert());
-    if (due.length > 0 && claimRing(due.map((id) => `c:${id}`))) playCustomerCancelSound();
+    if (due.length > 0 && claimRing(due.map((id) => `c:${id}`))) playCustomerCancelSound(list.filter((o) => due.includes(o.id)));
     if (fresh.length > 0 && posInBackground()) {
       for (const o of list) {
         if (fresh.includes(o.id)) showWebOrderNotification({ ...o, id: `cancel-${o.id}` }, cancelText.current, () => onOpenRef.current?.());

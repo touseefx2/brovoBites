@@ -1,38 +1,25 @@
 /**
- * The POS "new web order" sound. Main: the bundled clip
- * /sounds/web-order-chime.m4a — a bright bell chime, G5 C6 E6 → a ringing C major
- * chord, three times (~4.6 s; synthesised, mastered loud for a noisy counter:
- * about -9 LUFS, peaks under 0 dB so it never clips).
- * It is a plain public file, so the staff build's service worker precaches it
- * and it plays offline. It is decoded once into the shared AudioContext.
- * Fallback (clip not loaded yet / failed): a synthesised bright 4-note
- * arpeggio (sine + a quiet 4th partial), played twice.
- * Played once per NEW order (no repeating reminder while orders wait).
+ * The POS web-order alerts: a short bell, then a voice says which order (Urdu).
+ *  - NEW order: a doorbell "ting-tong" (G6 → C6, ~0.9 s), then
+ *    "Naya order aaya hai. Order number 4 8 2 1, Ali Khan."
+ *  - Customer CANCELLED: a low "dun-dun-dun" (E5 C5 A4, ~0.8 s), then
+ *    "Order number 4 8 2 1, Ali Khan, customer ne cancel kar diya hai."
+ * The tunes are synthesised (no file to load: instant, works offline), loud
+ * through a compressor for a noisy counter. The voice is the browser's speech:
+ * an Urdu voice, else Hindi (same spoken words; Mac: Lekha, offline), else
+ * English (see alert-speech.ts). Played once per order (no repeating reminder).
  * Browsers keep audio locked until a click / key press: `unlockAlertAudio()`
- * must run from one (see useWebOrderAlert); it also starts loading the clip.
+ * must run from one (see useWebOrderAlert).
  */
-
-export const RINGTONE_URL = "/sounds/web-order-chime.m4a";
-/** A customer cancelled their web order: a lower, falling chime (E6 C6 G5), twice (~3 s). The banner says which order. */
-export const CANCEL_SOUND_URL = "/sounds/web-order-cancelled.m4a";
-/** The clip is already loudness-normalised; this is just headroom. */
-const CLIP_GAIN = 1;
+import { cancelSpeech, newOrderSpeech, pickVoice, type SpeechLang, type SpokenOrder } from "./alert-speech";
 
 let ctx: AudioContext | null = null;
 let bus: AudioNode | null = null;
-let clip: AudioBuffer | null = null;
-let clipLoading: Promise<AudioBuffer | null> | null = null;
-let cancelClip: AudioBuffer | null = null;
-let cancelLoading: Promise<AudioBuffer | null> | null = null;
 
-/** G5 → C6 → E6 → G6: a major arpeggio, rising — reads as "something arrived". */
-const MOTIF_HZ = [783.99, 1046.5, 1318.51, 1567.98];
-const NOTE_STEP_S = 0.11;
-const NOTE_DECAY_S = 0.35;
-/** Second motif starts here (motif ≈ 0.33 s of onsets + decay, then a short gap). */
-const REPEAT_AT_S = 0.85;
-
-const RINGTONE_PEAK = 0.6;
+/** Loud, but under the compressor's ceiling (never clips). */
+const PEAK = 0.85;
+/** The voice starts when the bell has rung out. */
+const SPEAK_AFTER_MS = 900;
 
 /** The shared AudioContext (created on first use; null on the server / no WebAudio). */
 export function alertAudioContext(): AudioContext | null {
@@ -59,123 +46,38 @@ export async function unlockAlertAudio(): Promise<boolean> {
       await c.resume();
     } catch {}
   }
-  const ok = c.state === "running";
-  if (ok) {
-    void loadRingtoneClip(c);
-    void loadCancelClip(c);
-  }
-  return ok;
-}
-
-/** Fetch + decode the clip once (retried on the next unlock if it failed). */
-function loadRingtoneClip(c: AudioContext): Promise<AudioBuffer | null> {
-  if (clip) return Promise.resolve(clip);
-  if (clipLoading) return clipLoading;
-  clipLoading = fetch(RINGTONE_URL)
-    .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`HTTP ${r.status}`))))
-    .then(
-      (data) =>
-        new Promise<AudioBuffer>((resolve, reject) => {
-          // Callback form too: older Safari has no promise-returning decodeAudioData.
-          const p = c.decodeAudioData(data, resolve, reject);
-          if (p && typeof p.then === "function") p.then(resolve, reject);
-        }),
-    )
-    .then((b) => {
-      clip = b;
-      return b;
-    })
-    .catch(() => null)
-    .finally(() => {
-      clipLoading = null;
-    });
-  return clipLoading;
-}
-
-/** Fetch + decode an audio file (callback form too: older Safari). */
-function decodeUrl(c: AudioContext, url: string): Promise<AudioBuffer> {
-  return fetch(url)
-    .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`HTTP ${r.status}`))))
-    .then(
-      (data) =>
-        new Promise<AudioBuffer>((resolve, reject) => {
-          const p = c.decodeAudioData(data, resolve, reject);
-          if (p && typeof p.then === "function") p.then(resolve, reject);
-        }),
-    );
-}
-
-/** The "order cancelled" clip, once (retried on the next unlock if it failed). */
-function loadCancelClip(c: AudioContext): Promise<AudioBuffer | null> {
-  if (cancelClip) return Promise.resolve(cancelClip);
-  if (cancelLoading) return cancelLoading;
-  cancelLoading = decodeUrl(c, CANCEL_SOUND_URL)
-    .then((b) => {
-      cancelClip = b;
-      return b;
-    })
-    .catch(() => null)
-    .finally(() => {
-      cancelLoading = null;
-    });
-  return cancelLoading;
-}
-
-/** Fallback for the cancel clip: three falling notes (G5 → E5 → C5) — "gone". */
-function playSynthCancel(c: AudioContext): void {
-  const out = output(c);
-  const t0 = c.currentTime + 0.03;
-  [783.99, 659.25, 523.25].forEach((hz, i) => note(c, out, hz, t0 + i * 0.16, RINGTONE_PEAK * 0.8, i === 2 ? 0.6 : 0.3));
-}
-
-/** A customer cancelled a web order: the falling chime (or the synth notes). No-op while audio is locked. */
-export function playCustomerCancelSound(): void {
-  const c = running();
-  if (!c) return;
-  if (cancelClip) {
-    playClip(c, cancelClip);
-    return;
-  }
-  let done = false;
-  const fallback = window.setTimeout(() => {
-    done = true;
-    playSynthCancel(c);
-  }, 1200);
-  void loadCancelClip(c).then((b) => {
-    if (done) return;
-    window.clearTimeout(fallback);
-    if (b) playClip(c, b);
-    else playSynthCancel(c);
-  });
+  // Voices load in the background: ask once now so the first alert has one.
+  try {
+    window.speechSynthesis?.getVoices();
+  } catch {}
+  return c.state === "running";
 }
 
 function output(c: AudioContext): AudioNode {
   if (bus) return bus;
   const comp = c.createDynamicsCompressor();
-  comp.threshold.value = -12;
-  comp.knee.value = 12;
+  comp.threshold.value = -10;
+  comp.knee.value = 10;
   comp.ratio.value = 4;
-  comp.attack.value = 0.003;
-  comp.release.value = 0.25;
+  comp.attack.value = 0.002;
+  comp.release.value = 0.2;
   comp.connect(c.destination);
   bus = comp;
   return comp;
 }
 
-function note(c: AudioContext, out: AudioNode, hz: number, at: number, peak: number, decay: number) {
-  // Fundamental + a quiet 4th partial that dies faster (the "tok" of a marimba bar).
-  const partials: { mult: number; level: number; decay: number }[] = [
+/** One bell-like note: the tone + an overtone that dies fast (a clear "ding"). */
+function note(c: AudioContext, out: AudioNode, hz: number, at: number, peak: number, decay: number, overtone: number) {
+  for (const p of [
     { mult: 1, level: 1, decay },
-    { mult: 4, level: 0.14, decay: decay * 0.35 },
-  ];
-  for (const p of partials) {
+    { mult: overtone, level: 0.22, decay: decay * 0.3 },
+  ]) {
     const osc = c.createOscillator();
     const gain = c.createGain();
     osc.type = "sine";
     osc.frequency.value = hz * p.mult;
-    const top = Math.max(0.0002, peak * p.level);
     gain.gain.setValueAtTime(0.0001, at);
-    gain.gain.exponentialRampToValueAtTime(top, at + 0.008);
+    gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak * p.level), at + 0.006);
     gain.gain.exponentialRampToValueAtTime(0.0001, at + p.decay);
     osc.connect(gain).connect(out);
     osc.start(at);
@@ -183,54 +85,79 @@ function note(c: AudioContext, out: AudioNode, hz: number, at: number, peak: num
   }
 }
 
-function motif(c: AudioContext, out: AudioNode, start: number, peak: number, lastDecay = NOTE_DECAY_S) {
-  MOTIF_HZ.forEach((hz, i) => {
-    const last = i === MOTIF_HZ.length - 1;
-    note(c, out, hz, start + i * NOTE_STEP_S, peak, last ? lastDecay : NOTE_DECAY_S);
-  });
-}
-
 function running(): AudioContext | null {
   const c = ctx;
   return c && c.state === "running" ? c : null;
 }
 
-/** The synthesised fallback: the motif twice, loud (~1.6 s). */
-function playSynthRingtone(c: AudioContext): void {
+/** NEW order: a doorbell "ting-tong" — G6 then C6, bell overtone (~0.9 s). */
+function newOrderTune(c: AudioContext) {
   const out = output(c);
   const t0 = c.currentTime + 0.03;
-  motif(c, out, t0, RINGTONE_PEAK);
-  // The second time the top note rings a little longer — a clear "end".
-  motif(c, out, t0 + REPEAT_AT_S, RINGTONE_PEAK, 0.45);
+  note(c, out, 1567.98, t0, PEAK, 0.5, 2.76);
+  note(c, out, 1046.5, t0 + 0.28, PEAK, 0.65, 2.76);
 }
 
-/** NEW order: the bell chime (or the synth tone). No-op while audio is locked. */
-export function playNewOrderRingtone(): void {
+/** CANCEL: a low falling "dun-dun-dun" — E5 C5 A4 (~0.8 s), clearly not a new order. */
+function cancelTune(c: AudioContext) {
+  const out = output(c);
+  const t0 = c.currentTime + 0.03;
+  [659.25, 523.25, 440].forEach((hz, i) => note(c, out, hz, t0 + i * 0.16, PEAK, i === 2 ? 0.5 : 0.22, 3));
+}
+
+let voiceWait: Promise<void> | null = null;
+/** The voices list (it is empty for a moment after the page loads). */
+function voicesReady(): Promise<void> {
+  const s = window.speechSynthesis;
+  if (!s || s.getVoices().length > 0) return Promise.resolve();
+  voiceWait ??= new Promise<void>((resolve) => {
+    const done = () => {
+      s.removeEventListener("voiceschanged", done);
+      resolve();
+    };
+    s.addEventListener("voiceschanged", done);
+    window.setTimeout(done, 1500);
+  });
+  return voiceWait;
+}
+
+/** Say it (after the bell), in the picked voice's language. Nothing when the browser has no speech. */
+function speak(line: (lang: SpeechLang) => string) {
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+  window.setTimeout(() => {
+    void voicesReady().then(() => {
+      try {
+        const s = window.speechSynthesis;
+        const picked = pickVoice(s.getVoices());
+        const lang: SpeechLang = picked?.lang ?? "ur";
+        const text = line(lang);
+        if (!text) return;
+        const u = new SpeechSynthesisUtterance(text);
+        if (picked) u.voice = picked.voice;
+        u.lang = picked?.voice.lang ?? "ur-PK";
+        u.rate = 1.1;
+        u.pitch = 1;
+        u.volume = 1;
+        // Chrome can stay paused after the tab was in the background.
+        s.resume();
+        s.speak(u);
+      } catch {}
+    });
+  }, SPEAK_AFTER_MS);
+}
+
+/** NEW order(s): the tune, then the voice names them. No-op while audio is locked. */
+export function playNewOrderRingtone(orders: readonly SpokenOrder[] = []): void {
   const c = running();
   if (!c) return;
-  if (!clip) {
-    // First ring right after the unlock: wait briefly for the clip, else the synth.
-    let done = false;
-    const fallback = window.setTimeout(() => {
-      done = true;
-      playSynthRingtone(c);
-    }, 1200);
-    void loadRingtoneClip(c).then((b) => {
-      if (done) return;
-      window.clearTimeout(fallback);
-      if (b) playClip(c, b);
-      else playSynthRingtone(c);
-    });
-    return;
-  }
-  playClip(c, clip);
+  newOrderTune(c);
+  if (orders.length) speak((lang) => newOrderSpeech(orders, lang));
 }
 
-function playClip(c: AudioContext, b: AudioBuffer): void {
-  const src = c.createBufferSource();
-  const gain = c.createGain();
-  src.buffer = b;
-  gain.gain.value = CLIP_GAIN;
-  src.connect(gain).connect(c.destination);
-  src.start(c.currentTime + 0.03);
+/** A customer cancelled: the cancel tune, then the voice says which. No-op while audio is locked. */
+export function playCustomerCancelSound(orders: readonly SpokenOrder[] = []): void {
+  const c = running();
+  if (!c) return;
+  cancelTune(c);
+  if (orders.length) speak((lang) => cancelSpeech(orders, lang));
 }

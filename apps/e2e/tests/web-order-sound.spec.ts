@@ -65,6 +65,15 @@ function lockedAudioScript() {
     }
   }
   window.AudioContext = GestureLockedAudioContext;
+  // What the voice says after the tune ("New web order. Ref 4 8 2 1. Ali").
+  (w as Window & { __woSpoken?: string[] }).__woSpoken = [];
+  if (window.speechSynthesis) {
+    const speak = window.speechSynthesis.speak.bind(window.speechSynthesis);
+    window.speechSynthesis.speak = (u: SpeechSynthesisUtterance) => {
+      (w as Window & { __woSpoken?: string[] }).__woSpoken!.push(u.text);
+      return speak(u);
+    };
+  }
   const clip = AudioBufferSourceNode.prototype.start;
   AudioBufferSourceNode.prototype.start = function (this: AudioBufferSourceNode, ...a: number[]) {
     log("clip");
@@ -75,6 +84,11 @@ function lockedAudioScript() {
     log("osc");
     return osc.apply(this, a as []);
   };
+}
+
+/** Everything the voice said so far. */
+async function spoken(page: Page): Promise<string[]> {
+  return page.evaluate(() => (window as Window & { __woSpoken?: string[] }).__woSpoken ?? []);
 }
 
 /** Rings heard so far: sounds started within 2.5 s of each other are one ring. */
@@ -184,9 +198,27 @@ test("POS: 'Sound is off' after a load; the first click unlocks it and rings a w
     await page.locator("input.pos-menu-search").click();
     await expect.poll(() => rings(page), { timeout: 10_000 }).toBe(1);
     await expect(banner.getByRole("button", { name: "Enable sound" })).toHaveCount(0);
+    // After the short bell the voice says "new order", its number (digit by digit) and the name.
+    // (Urdu; a Hindi voice gets the same words in Devanagari; no such voice → English.)
+    const NEW = /^(نیا آرڈر آیا ہے۔ آرڈر نمبر|नया ऑर्डर आया है। ऑर्डर नंबर|New web order\. Order number) (\d \d \d \d)[،,] Sound Test[۔।.]$/;
+    await expect.poll(() => spoken(page), { timeout: 10_000 }).toEqual([expect.stringMatching(NEW)]);
     // Once: no second ring for the same order (no repeating reminder).
     await page.waitForTimeout(6_000);
     expect(await rings(page)).toBe(1);
+
+    // The customer cancels: the other bell, then "Order number … , Sound Test, customer ne cancel kar diya hai."
+    const cancel = await fetch(`${BASE_URL}/api/public/web-order/cancel`, {
+      method: "POST",
+      headers: { Origin: BASE_URL, "Content-Type": "application/json" },
+      body: JSON.stringify({ id: requestId, secret: "s".repeat(40) }),
+    });
+    expect(cancel.status, await cancel.clone().text()).toBe(200);
+    await expect.poll(() => rings(page), { timeout: 30_000 }).toBe(2);
+    const CANCEL = /^(آرڈر نمبر|ऑर्डर नंबर|Order number) (\d \d \d \d)[،,] Sound Test[،,] (کسٹمر نے کینسل کر دیا ہے۔|कस्टमर ने कैंसल कर दिया है।|cancelled by the customer\.)$/;
+    await expect.poll(async () => (await spoken(page))[1] ?? "", { timeout: 10_000 }).toMatch(CANCEL);
+    const said = await spoken(page);
+    console.log("SPOKEN:", JSON.stringify(said));
+    expect(said[0]!.match(NEW)![2]).toBe(said[1]!.match(CANCEL)![2]);
   } finally {
     if (placed.length) await commitAdmin(placed.map((id) => deleteWrite(`webOrders/${id}`)));
     const restore = Object.fromEntries(Object.entries(saved).filter(([, v]) => v !== null));
